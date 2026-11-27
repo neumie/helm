@@ -245,6 +245,13 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 				},
 				{
 					type: 'field',
+					path: ['solver', 'piApiKey'],
+					label: 'Pi API key',
+					input: 'text',
+					placeholder: 'Placeholder for a local proxy, e.g. x (never a real key)',
+				},
+				{
+					type: 'field',
 					path: ['solver', 'timeoutMinutes'],
 					label: 'Idle timeout (min)',
 					input: 'number',

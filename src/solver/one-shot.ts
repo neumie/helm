@@ -1,7 +1,10 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { oneLine } from '../agent-dock/text.js'
 import { isCancellation } from '../util/errors.js'
+import { log } from '../util/logger.js'
+import { piApiKeyArgs } from './agent-adapter.js'
 import type { SolverAgent } from './agent.js'
 import { spawnClaude } from './spawn-claude.js'
 
@@ -26,6 +29,8 @@ export interface OneShotOptions {
 	 * the prompt. Ignored for `codex` and `pi` (falls back to text-only).
 	 */
 	images?: OneShotImage[]
+	/** `solver.piApiKey`: passed as `--api-key` to a Pi one-shot. */
+	piApiKey?: string
 }
 
 // Generous enough to absorb agent-CLI cold start (auth + config/MCP load) plus a
@@ -54,10 +59,15 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 	// format; images are heavier, so allow a longer default timeout.
 	const vision = agent === 'claude' && (opts.images?.length ?? 0) > 0
 	const timeoutMs = opts.timeoutMs ?? (vision ? VISION_ONE_SHOT_TIMEOUT_MS : DEFAULT_ONE_SHOT_TIMEOUT_MS)
-	const { command, args } = vision ? buildVisionInvocation(model) : buildOneShotInvocation(agent, model)
+	const { command, args } = vision ? buildVisionInvocation(model) : buildOneShotInvocation(agent, model, opts.piApiKey)
 	// For vision the stdin is a streaming-JSON user message carrying text + image
 	// blocks; for text it's the raw prompt. spawnClaude writes stdin verbatim.
 	const stdin = vision ? buildStreamJsonInput(prompt, opts.images ?? []) : prompt
+	// Pi answers in its JSON event stream so a provider error is visible at once.
+	// Its print mode writes nothing until the end and silently auto-retries a
+	// rate-limited/unavailable model (up to 8 times with backoff), so the helper
+	// used to sit until the timeout killed it with no output and no reason.
+	const piStream = agent === 'pi' ? new PiOneShotStream() : null
 	const cwd = mkdtempSync(join(tmpdir(), 'helm-naming-'))
 	try {
 		const result = await spawnClaude({
@@ -69,7 +79,17 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 			signal,
 			label: `${command}-oneshot`,
 			displayName: `${command} (one-shot${vision ? ', vision' : ''})`,
+			...(piStream ? { onStdout: (chunk: Buffer) => piStream.push(chunk) } : {}),
 		})
+		if (piStream) {
+			piStream.end()
+			if (piStream.providerError) {
+				logPiProviderError(model, piStream.providerError)
+				return null
+			}
+			if (result.exitCode !== 0) return null
+			return piStream.answer
+		}
 		if (result.exitCode !== 0) return null
 		// Vision uses stream-json output — the answer is the final `result` event;
 		// text output is the raw stdout.
@@ -77,6 +97,7 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 		return text && text.length > 0 ? text : null
 	} catch (err) {
 		if (isCancellation(err, signal)) throw err
+		if (piStream?.providerError) logPiProviderError(model, piStream.providerError)
 		return null
 	} finally {
 		try {
@@ -87,12 +108,17 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 	}
 }
 
-function buildOneShotInvocation(agent: SolverAgent, model: string): { command: string; args: string[] } {
+function buildOneShotInvocation(
+	agent: SolverAgent,
+	model: string,
+	piApiKey?: string,
+): { command: string; args: string[] } {
 	if (agent === 'pi') {
 		return {
 			command: 'pi',
 			args: [
-				'-p',
+				'--mode',
+				'json',
 				'--no-approve',
 				'--no-tools',
 				'--no-extensions',
@@ -100,6 +126,7 @@ function buildOneShotInvocation(agent: SolverAgent, model: string): { command: s
 				'--no-prompt-templates',
 				'--no-themes',
 				'--no-context-files',
+				...piApiKeyArgs({ piApiKey }),
 				'--model',
 				model,
 			],
@@ -180,4 +207,123 @@ function parseStreamJsonResult(stdout: string): string | null {
 		}
 	}
 	return null
+}
+
+/** A Pi provider error stops the one-shot at once instead of waiting through Pi's retries. */
+class PiProviderError extends Error {}
+
+const PI_LINE_LIMIT = 1024 * 1024
+const PI_ERROR_LOG_LIMIT = 300
+
+/**
+ * Incremental reader for Pi's `--mode json` event stream (one JSON event per
+ * line). It keeps the text of the last completed assistant message as the
+ * answer. The first assistant message that ends in an error, or the first
+ * `auto_retry_start`, records that error and throws, which makes spawnClaude
+ * stop the process: a one-shot helper has a fallback and its callers retry on
+ * their own schedule, so waiting through Pi's backoff only delays the run.
+ */
+export class PiOneShotStream {
+	answer: string | null = null
+	providerError: string | null = null
+	private line = ''
+	private skipping = false
+	private readonly decoder = new TextDecoder()
+
+	push(chunk: Buffer): void {
+		if (this.providerError) throw new PiProviderError(this.providerError)
+		const text = this.decoder.decode(chunk, { stream: true })
+		let start = 0
+		for (let newline = text.indexOf('\n'); newline !== -1; newline = text.indexOf('\n', start)) {
+			this.append(text.slice(start, newline))
+			start = newline + 1
+			const line = this.line
+			const skipped = this.skipping
+			this.line = ''
+			this.skipping = false
+			if (!skipped) this.event(line)
+		}
+		this.append(text.slice(start))
+	}
+
+	/** The process closed: read a final line that had no trailing newline. */
+	end(): void {
+		const rest = this.line + this.decoder.decode()
+		const skipped = this.skipping
+		this.line = ''
+		this.skipping = false
+		if (!skipped && !this.providerError) {
+			try {
+				this.event(rest)
+			} catch (err) {
+				if (!(err instanceof PiProviderError)) throw err
+			}
+		}
+	}
+
+	private append(part: string): void {
+		if (this.skipping) return
+		if (this.line.length + part.length > PI_LINE_LIMIT) {
+			this.line = ''
+			this.skipping = true
+			return
+		}
+		this.line += part
+	}
+
+	private event(line: string): void {
+		const trimmed = line.trim()
+		if (!trimmed) return
+		let event: unknown
+		try {
+			event = JSON.parse(trimmed)
+		} catch {
+			return
+		}
+		if (!event || typeof event !== 'object') return
+		const { type, message, errorMessage } = event as { type?: unknown; message?: unknown; errorMessage?: unknown }
+		if (type === 'auto_retry_start') {
+			this.fail(typeof errorMessage === 'string' ? errorMessage : 'Pi started retrying the model request')
+			return
+		}
+		if (type !== 'message_end' || !message || typeof message !== 'object') return
+		const { role, stopReason, content } = message as { role?: unknown; stopReason?: unknown; content?: unknown }
+		if (role !== 'assistant') return
+		if (stopReason === 'error' || stopReason === 'aborted') {
+			const reason = (message as { errorMessage?: unknown }).errorMessage
+			this.fail(typeof reason === 'string' ? reason : `Pi model request ended with ${stopReason}`)
+			return
+		}
+		// Only a finished answer counts: 'length' is a cut-off answer (print mode
+		// failed it too), and a no-tool helper has no other way to finish.
+		if (stopReason !== 'stop') {
+			this.answer = null
+			return
+		}
+		const answer = Array.isArray(content)
+			? content
+					.filter(
+						(part): part is { type: 'text'; text: string } =>
+							!!part &&
+							typeof part === 'object' &&
+							(part as { type?: unknown }).type === 'text' &&
+							typeof (part as { text?: unknown }).text === 'string',
+					)
+					.map(part => part.text)
+					.join('\n')
+					.trim()
+			: ''
+		this.answer = answer.length > 0 ? answer : null
+	}
+
+	private fail(reason: string): never {
+		this.providerError = reason
+		throw new PiProviderError(reason)
+	}
+}
+
+function logPiProviderError(model: string, reason: string): void {
+	// Provider text is untrusted and may be long: one bounded line, no controls or bidi marks.
+	const line = oneLine(reason.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ''), PI_ERROR_LOG_LIMIT)
+	log.warn('pi-oneshot', `pi one-shot (${model}) stopped on a model error: ${line}`)
 }

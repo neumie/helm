@@ -5344,6 +5344,130 @@ test('Drainer auto-retries a solve Item whose source context hit a provider outa
 	})
 })
 
+test('Drainer auto-retry starts a transiently failed Item while the queue is paused', async () => {
+	await withTempDb(async db => {
+		const worktreeRoot = mkdtempSync(join(tmpdir(), 'helm-drainer-paused-retry-'))
+		const singleSolveConfig = { ...config, solver: { ...config.solver, concurrency: 1 } }
+		const commands = new ItemCommands(db.items, singleSolveConfig)
+		const item = commands.createSolveItem({
+			title: 'Paused retry solve',
+			projectSlug: 'helm',
+			prompt: 'Load the source task context.',
+			source: { provider: 'fake', externalId: 'task-context-flaky' },
+		})
+		let reads = 0
+		const flakyProvider = {
+			...provider,
+			getTaskContext: async () => {
+				reads++
+				if (reads === 1) {
+					throw new ProviderUnavailableError('Contember (clientcare)', 'timeout', {
+						cause: new TypeError('fetch failed'),
+					})
+				}
+				return { title: 'Paused retry solve', description: 'Context is back.' }
+			},
+		}
+		const solver = new FakeSolveSolver(worktreeRoot)
+		const drainer = new Drainer(singleSolveConfig, db, flakyProvider, solver)
+		;(drainer as unknown as { retryBackoffMs: number }).retryBackoffMs = 20
+
+		try {
+			drainer.start()
+			assert.equal(drainer.isPaused(), true, 'a fresh database keeps the queue paused')
+			assert.equal(drainer.processOneItem(item.id), true, 'Start agent admits the Item')
+			await waitFor(() => solver.calls.length === 1, 'the paused auto-retry never started the Item again')
+			await waitFor(() => db.items.get(item.id)?.status === 'review', 'the retried run did not finish')
+			assert.equal(db.items.countEvents(item.id, 'item_started'), 2)
+			assert.equal(db.items.countEvents(item.id, 'item_retried'), 1)
+		} finally {
+			drainer.stop()
+			rmSync(worktreeRoot, { recursive: true, force: true })
+		}
+	})
+})
+
+test('Drainer auto-retry of a queue-pulled run re-queues it and Pause holds it', async () => {
+	await withTempDb(async db => {
+		const worktreeRoot = mkdtempSync(join(tmpdir(), 'helm-drainer-queued-retry-'))
+		const commands = new ItemCommands(db.items, config)
+		const item = commands.createSolveItem({
+			title: 'Queue-pulled retry',
+			projectSlug: 'helm',
+			prompt: 'Load the source task context.',
+			source: { provider: 'fake', externalId: 'task-context-flaky' },
+		})
+		const flakyProvider = {
+			...provider,
+			getTaskContext: async () => {
+				throw new ProviderUnavailableError('Contember (clientcare)', 'timeout', {
+					cause: new TypeError('fetch failed'),
+				})
+			},
+		}
+		const solver = new FakeSolveSolver(worktreeRoot)
+		const drainer = new Drainer(config, db, flakyProvider, solver)
+		;(drainer as unknown as { retryBackoffMs: number }).retryBackoffMs = 250
+
+		try {
+			drainer.start()
+			commands.approveItem(item.id) // Source Items start in Inbox; approve queues them.
+			db.items.update(item.id, { workMode: 'agent' })
+			drainer.resume()
+			await waitFor(() => db.items.get(item.id)?.status === 'failed', 'the queue-pulled run did not fail')
+			drainer.pause()
+			await waitFor(() => db.items.countEvents(item.id, 'item_retried') === 1, 'no retry was scheduled')
+			await sleep(300)
+			assert.equal(db.items.get(item.id)?.status, 'ready', 'the retry waits in the paused Queue')
+			assert.equal(db.items.countEvents(item.id, 'item_started'), 1)
+		} finally {
+			drainer.stop()
+			rmSync(worktreeRoot, { recursive: true, force: true })
+		}
+	})
+})
+
+test('Drainer auto-retry keeps the Item failed until a lane slot is free', async () => {
+	await withTempDb(async db => {
+		const worktreeRoot = mkdtempSync(join(tmpdir(), 'helm-drainer-full-retry-'))
+		const singleSolveConfig = { ...config, solver: { ...config.solver, concurrency: 1 } }
+		const commands = new ItemCommands(db.items, singleSolveConfig)
+		const item = commands.createSolveItem({ title: 'Full lane retry', projectSlug: 'helm', prompt: 'Retry later.' })
+		const solver = new FakeSolveSolver(worktreeRoot)
+		const drainer = new Drainer(singleSolveConfig, db, provider, solver)
+		;(drainer as unknown as { retryBackoffMs: number }).retryBackoffMs = 20
+
+		try {
+			drainer.start()
+			commands.startItem(item.id)
+			commands.failItem(
+				item.id,
+				'Project knowledge unavailable: Knowledge provider request timed out',
+				'knowledge_retryable',
+			)
+			assert.equal(drainer.reserveExternalSolve('scheduled-run'), true)
+			// As if Start agent had admitted the failed run (the paused queue never pulls it).
+			const internals = drainer as unknown as {
+				directStarts: Set<string>
+				maybeScheduleRetry(id: string, db: DB): void
+			}
+			internals.directStarts.add(item.id)
+			internals.maybeScheduleRetry(item.id, db)
+			await sleep(80)
+			assert.equal(db.items.get(item.id)?.status, 'failed', 'no slot: the Item stays failed, not queued')
+			assert.equal(db.items.countEvents(item.id, 'item_retried'), 0)
+			assert.equal(solver.calls.length, 0)
+			drainer.releaseExternalSolve('scheduled-run')
+			await waitFor(() => db.items.get(item.id)?.status === 'review', 'the retry did not start once a slot freed')
+			assert.equal(db.items.countEvents(item.id, 'item_retried'), 1)
+			assert.equal(solver.calls.length, 1)
+		} finally {
+			drainer.stop()
+			rmSync(worktreeRoot, { recursive: true, force: true })
+		}
+	})
+})
+
 test('ItemCommands approve and reject Inbox Items with lifecycle events', async () => {
 	await withTempDb(db => {
 		const commands = new ItemCommands(db.items, config)
