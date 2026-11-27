@@ -66,6 +66,10 @@ export class Drainer {
 	/** Held during daemon startup until durable scheduled runs occupy solve capacity. */
 	private startupAdmissionFenced = false
 	private paused: boolean
+	/** Delay before the first automatic retry; later retries wait a multiple of it. Tests shorten it. */
+	private retryBackoffMs = RETRY_BACKOFF_MS
+	/** Items whose current run Start agent admitted (processOneItem), not the queue. */
+	private readonly directStarts = new Set<string>()
 	private readonly recoveredProfiles = new Set<string>()
 	private readonly itemCommands: ItemCommands
 
@@ -101,6 +105,7 @@ export class Drainer {
 	stop() {
 		this.running = false
 		this.clearRetryTimers()
+		this.directStarts.clear()
 		log.info('drainer', 'Drainer stopped')
 	}
 
@@ -215,9 +220,12 @@ export class Drainer {
 		if (!admission.ok) return false
 		const item = this.admissionDb().items.get(itemId)
 		if (!item) return false // Defensive only: processAdmission just read it synchronously.
-		return itemExecutionMode(item) === 'loop'
-			? this.startLoopItem(itemId, item.profileId)
-			: this.startSolveItem(itemId, item.profileId)
+		const started =
+			itemExecutionMode(item) === 'loop'
+				? this.startLoopItem(itemId, item.profileId)
+				: this.startSolveItem(itemId, item.profileId)
+		if (started) this.directStarts.add(itemId)
+		return started
 	}
 
 	retryItem(itemId: string): ItemRecord {
@@ -345,12 +353,21 @@ export class Drainer {
 	}
 
 	/**
-	 * After a run finishes, auto-requeue an Item that failed transiently
-	 * (network/okena/worktree) with a backoff, up to {@link MAX_ATTEMPTS} total
-	 * starts. Real solve failures and cancellations are left alone.
+	 * After a run finishes, auto-retry an Item that failed transiently
+	 * (network/okena/worktree/knowledge) with a backoff, up to {@link MAX_ATTEMPTS}
+	 * total starts. Real solve failures and cancellations are left alone.
+	 *
+	 * A running queue, or a run the queue itself pulled, gets the Item back in
+	 * Queue (FIFO order, active profile, Pause holds it). A run Start agent
+	 * admitted while the queue is paused (the default) is continued directly,
+	 * like Start agent: a paused queue would leave it waiting in Queue forever.
+	 * Without a free lane slot that Item stays failed and the retry waits another
+	 * backoff, so it never lands in a paused Queue by itself.
 	 */
 	private maybeScheduleRetry(itemId: string, itemDb: DB): void {
 		this.clearItemRetryTimer(itemId)
+		// The run that just ended: was it admitted by Start agent rather than pulled by the queue?
+		const direct = this.directStarts.delete(itemId)
 		if (!this.running || this.quiescing || this.startupAdmissionFenced) return
 		const item = itemDb.items.get(itemId)
 		if (!item || item.status !== 'failed' || !isItemAssigned(item) || !isTransientFailure(item)) return
@@ -366,12 +383,12 @@ export class Drainer {
 		const failureCount = itemDb.items.countEvents(itemId, 'item_failed')
 		const retryCount = itemDb.items.countEvents(itemId, 'item_retried')
 		const statusCount = itemDb.items.countEvents(itemId, 'item_status_set')
-		const backoff = RETRY_BACKOFF_MS * attempts
+		const backoff = this.retryBackoffMs * attempts
 		log.warn(
 			'drainer',
 			`Item ${itemId} failed transiently (${item.errorPhase}); auto-retry ${attempts + 1}/${MAX_ATTEMPTS} in ${Math.round(backoff / 1000)}s`,
 		)
-		const timer = setTimeout(() => {
+		const fire = () => {
 			if (this.retryTimers.get(itemId) !== timer) return
 			this.retryTimers.delete(itemId)
 			try {
@@ -392,13 +409,44 @@ export class Drainer {
 					itemDb.items.countEvents(itemId, 'item_status_set') !== statusCount
 				)
 					return
-				new ItemCommands(itemDb.items, this.config).retryItem(itemId)
+				const commands = new ItemCommands(itemDb.items, this.config)
+				if (!this.paused || !direct) {
+					// A running queue (or a queue-pulled run) re-queues it: the queue then
+					// pulls it in FIFO order, from the active profile, and Pause holds it.
+					commands.retryItem(itemId)
+					this.wake()
+					return
+				}
+				// Start agent admitted this run and the paused queue would never pull it
+				// again, so the retry continues the run itself.
+				const lane = itemExecutionMode(current)
+				if (!this.laneHasCapacity(lane)) {
+					// Keep the Item failed (its error stays visible) and try again later.
+					timer = setTimeout(fire, this.retryBackoffMs)
+					this.retryTimers.set(itemId, timer)
+					return
+				}
+				commands.retryItem(itemId)
+				// Same synchronous turn as the capacity check: nothing can take the slot.
+				const started =
+					lane === 'loop'
+						? this.startLoopItem(itemId, current.profileId)
+						: this.startSolveItem(itemId, current.profileId)
+				if (started) this.directStarts.add(itemId)
+				else log.warn('drainer', `Auto-retry of ${itemId} could not start; it waits in Queue`)
 				this.wake()
 			} catch (err) {
 				log.warn('drainer', `Auto-retry of ${itemId} failed: ${err instanceof Error ? err.message : err}`)
 			}
-		}, backoff)
+		}
+		let timer = setTimeout(fire, backoff)
 		this.retryTimers.set(itemId, timer)
+	}
+
+	private laneHasCapacity(lane: ExecutionLane): boolean {
+		return lane === 'loop'
+			? this.activeLoopCount() < this.loopCapacity()
+			: this.activeSolveCount() < this.solveCapacity()
 	}
 
 	private startLoopItem(itemId: string, profileId?: string): boolean {

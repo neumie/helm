@@ -129,7 +129,9 @@ export const holdKnowledgeProviderSchema = z
 		capabilityFile: absolutePrivateLocator,
 		timeouts: z
 			.object({
-				handshakeMs: z.number().int().min(100).max(30_000).default(2_000),
+				// Hold answered a cold handshake after ~5.6s on a loaded machine (2026-11-27);
+				// 2s failed the run before Hold could reply.
+				handshakeMs: z.number().int().min(100).max(30_000).default(10_000),
 				briefMs: z.number().int().min(100).max(120_000).default(15_000),
 				candidatesMs: z.number().int().min(100).max(120_000).default(5_000),
 			})
