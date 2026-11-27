@@ -1,6 +1,6 @@
 // Signals in Helm Remote over the in-memory fixture host (signals-fixture.ts): the production
-// RemoteWorkspace, its transport-facing controller and all three D28 presentations. Fixture proof,
-// not a daemon, an agent terminal or a physical phone.
+// RemoteWorkspace, its transport-facing controller and the pushed page with its desktop split (§9
+// ruling 126). Fixture proof, not a daemon, an agent terminal or a physical phone.
 import { type Locator, type Page, expect, test } from '@playwright/test'
 import { openRemoteDestination } from './remote-navigation.js'
 
@@ -92,7 +92,7 @@ test('an older host without Signals has no Signals item', async ({ page }) => {
 
 test('rows show the kind glyph, ref, title, preview and age; an answer is marked and not counted', async ({ page }) => {
 	await page.setViewportSize(PHONE)
-	await page.goto(story('page'))
+	await page.goto(story('default'))
 	const review = page.locator('[data-signal-row="105"]')
 	await expect(review.locator('.remote-signal-glyph')).toHaveText('◇')
 	await expect(review.locator('.remote-signal-glyph')).toHaveAttribute('data-tone', 'warn')
@@ -110,7 +110,7 @@ test('rows show the kind glyph, ref, title, preview and age; an answer is marked
 
 test('Done today opens in place of the list and Back returns', async ({ page }) => {
 	await page.setViewportSize(PHONE)
-	await page.goto(story('page'))
+	await page.goto(story('default'))
 	await page.getByRole('button', { name: 'Done today 4' }).click()
 	await expect(page.getByRole('heading', { name: 'Done today', level: 2 })).toBeFocused()
 	await expect(page.locator('[data-signal-row="202"] .remote-signal-row-reason')).toHaveText(' · read in Mail')
@@ -154,10 +154,10 @@ test('health lines and the resting words', async ({ page }) => {
 	await expect(trigger.locator('.remote-navigation-count')).toHaveText(`${NEEDS_YOU}+`)
 })
 
-test.describe('A · page', () => {
+test.describe('page', () => {
 	test('a quick answer sends at once and the receipt follows the delivery', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page'))
+		await page.goto(story('default'))
 		const row = page.locator('[data-signal-row="102"]')
 		await row.click()
 		const detail = page.locator('[data-signal-detail="102"]')
@@ -180,7 +180,7 @@ test.describe('A · page', () => {
 
 	test('browser Back and Escape close the page and restore the row', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page'))
+		await page.goto(story('default'))
 		const row = page.locator('[data-signal-row="105"]')
 		await row.click()
 		await expect(page.getByRole('button', { name: 'Open on GitHub' })).toBeVisible()
@@ -194,7 +194,7 @@ test.describe('A · page', () => {
 
 	test('opening a new agent thread marks it seen once; free text keeps its draft and sends', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page'))
+		await page.goto(story('default'))
 		await page.locator('[data-signal-row="101"]').click()
 		const detail = page.locator('[data-signal-detail="101"]')
 		const field = detail.getByRole('textbox', { name: 'Your answer' })
@@ -216,7 +216,7 @@ test.describe('A · page', () => {
 
 	test('links open only through a new tab with no opener', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page-design-ask'))
+		await page.goto(story('design-ask'))
 		await page.evaluate(() => {
 			const opened: unknown[][] = []
 			;(window as unknown as { __opened: unknown[][] }).__opened = opened
@@ -230,17 +230,13 @@ test.describe('A · page', () => {
 		await detail.locator('.remote-signal-link').first().click()
 		const opened = await page.evaluate(() => (window as unknown as { __opened: unknown[][] }).__opened)
 		expect(opened).toEqual([
-			[
-				'https://storybook.helm.local/?path=/story/proposals-d28-remote-signals-variants--a',
-				'_blank',
-				'noopener,noreferrer',
-			],
+			['https://storybook.helm.local/?path=/story/views-helm-remote-signals--default', '_blank', 'noopener,noreferrer'],
 		])
 	})
 
 	test('an answer reads its full body and Done marks it read', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page-answer'))
+		await page.goto(story('answer'))
 		const detail = page.locator('[data-signal-detail="104"]')
 		await expect(detail.getByText(/Doporučuju A, protože/)).toBeVisible()
 		await expect(detail.getByRole('textbox')).toHaveCount(0)
@@ -297,7 +293,7 @@ test.describe('A · page', () => {
 
 	test('a pending answer keeps the field and quick answers locked until it is typed in', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page-ask'))
+		await page.goto(story('ask'))
 		const detail = page.locator('[data-signal-detail="102"]')
 		await detail.getByRole('button', { name: 'Ano', exact: true }).click()
 		await expect(detail.getByText('Saved. Helm on your Mac types it into fakturoid-digisign.')).toBeVisible()
@@ -312,7 +308,7 @@ test.describe('A · page', () => {
 
 	test('Back after Forward still closes the page', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page'))
+		await page.goto(story('default'))
 		await page.locator('[data-signal-row="105"]').click()
 		await expect(page.locator('[data-signal-detail="105"]')).toBeVisible()
 		await page.goBack()
@@ -333,7 +329,7 @@ test.describe('A · page', () => {
 
 	test('Escape with the drawer open closes only the drawer', async ({ page }) => {
 		await page.setViewportSize(DESKTOP)
-		await page.goto(story('page-design-ask'))
+		await page.goto(story('design-ask'))
 		const detail = page.locator('[data-signal-detail="101"]')
 		await expect(detail).toBeVisible()
 		await page.locator('.remote-navigation-trigger:visible').click()
@@ -372,11 +368,11 @@ test.describe('A · page', () => {
 
 	test('a page with no composer clears the home indicator', async ({ page }) => {
 		await page.setViewportSize(PHONE)
-		await page.goto(story('page-answer'))
+		await page.goto(story('answer'))
 		await expect(page.locator('[data-signal-detail="104"]')).toBeVisible()
 		await safeArea(page, 47, 34)
 		await expect(page.locator('[data-signal-detail="104"] .remote-signal-measure')).toHaveCSS('padding-bottom', '34px')
-		await page.goto(story('page-ask'))
+		await page.goto(story('ask'))
 		await expect(page.locator('[data-signal-detail="102"] .remote-signal-page-composer')).toBeVisible()
 		await safeArea(page, 47, 34)
 		// The composer below owns that inset; the body keeps its own 24px.
@@ -395,70 +391,17 @@ test.describe('A · page', () => {
 
 	test('the desktop splits into a list column and the thread', async ({ page }) => {
 		await page.setViewportSize(DESKTOP)
-		await page.goto(story('page-design-ask'))
+		await page.goto(story('design-ask'))
 		const list = await page.locator('.remote-signals-list').boundingBox()
 		const detail = await page.locator('[data-signal-detail="101"]').boundingBox()
 		expect(list?.width ?? 0).toBeCloseTo(320, 0)
 		expect(detail?.x ?? 0).toBeGreaterThanOrEqual(320)
 		await expect(page.locator('[data-signal-row="101"]')).toHaveAttribute('aria-current', 'true')
 	})
-})
 
-test.describe('B · inline', () => {
-	test('one row open at a time with its answer in the list', async ({ page }) => {
-		await page.setViewportSize(PHONE)
-		await page.goto(story('inline'))
-		const first = page.locator('[data-signal-row="102"]')
-		await first.click()
-		await expect(first).toHaveAttribute('aria-expanded', 'true')
-		const panel = page.locator('[data-signal-detail="102"]')
-		await expect(panel.getByRole('button', { name: 'Ne', exact: true })).toBeVisible()
-		await page.locator('[data-signal-row="105"]').click()
-		await expect(first).toHaveAttribute('aria-expanded', 'false')
-		await expect(
-			page.locator('[data-signal-detail="105"]').getByRole('button', { name: 'Open on GitHub' }),
-		).toBeVisible()
-		await page.keyboard.press('Escape')
-		await expect(page.locator('[data-signal-detail]')).toHaveCount(0)
-		await first.click()
-		await panel.getByRole('textbox', { name: 'Your answer' }).fill('Ne, počkej na review')
-		await panel.getByRole('button', { name: 'Send', exact: true }).click()
-		await expect(
-			panel.getByText(/^(Saved\. Helm on your Mac types it into fakturoid-digisign\.|✓ Sent to fakturoid-digisign)$/),
-		).toBeVisible()
-	})
-})
-
-test.describe('C · sheet', () => {
-	test('the sheet opens over the list, Escape closes it and focus returns to the row', async ({ page }) => {
-		await page.setViewportSize(PHONE)
-		await page.goto(story('sheet'))
-		const row = page.locator('[data-signal-row="102"]')
-		await row.click()
-		const sheet = page.getByRole('dialog', { name: 'fakturoid-digisign' })
-		await expect(sheet).toBeVisible()
-		await settled(sheet)
-		const option = await sheet.getByRole('button', { name: 'Ano', exact: true }).boundingBox()
-		expect(option?.height ?? 0).toBeGreaterThanOrEqual(52)
-		const box = await sheet.boundingBox()
-		expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(PHONE.height)
-		await page.keyboard.press('Escape')
-		await expect(sheet).toBeHidden()
-		await expect(row).toBeFocused()
-		await row.click()
-		await sheet.getByRole('button', { name: 'Close signal' }).click()
-		await expect(sheet).toBeHidden()
-	})
-})
-
-for (const [name, id] of [
-	['page', 'page-design-ask'],
-	['inline', 'inline-design-ask'],
-	['sheet', 'sheet-design-ask'],
-] as const) {
-	test(`${name}: fits 320px with 44px targets`, async ({ page }) => {
+	test('fits 320px with 44px targets', async ({ page }) => {
 		await page.setViewportSize(NARROW)
-		await page.goto(story(id))
+		await page.goto(story('design-ask'))
 		const detail = page.locator('[data-signal-detail="101"]')
 		await expect(detail).toBeVisible()
 		await settled(detail)
@@ -478,21 +421,4 @@ for (const [name, id] of [
 		expect(fit).toBe(true)
 		expect((await long.boundingBox())?.height ?? 0).toBeGreaterThan(44)
 	})
-}
-
-test('the D28 proposal frames load the Views stories in the state each caption names', async ({ page }) => {
-	await page.setViewportSize({ width: 1400, height: 1000 })
-	for (const [variant, label] of [
-		['a', 'A · stránka (doporučuji)'],
-		['b', 'B · v seznamu'],
-		['c', 'C · list a sheet'],
-	] as const) {
-		await page.goto(`/iframe.html?id=proposals-d28-remote-signals-variants--${variant}&viewMode=story`)
-		await expect(page.locator('iframe')).toHaveCount(4)
-		await expect(page.frameLocator(`iframe[title="${label}: Seznam"]`).locator('.remote-signals')).toBeVisible()
-		for (const frame of ['Otevřený ask', 'Úzký telefon 320 px', 'Široký displej 1200 × 800'])
-			await expect(
-				page.frameLocator(`iframe[title="${label}: ${frame}"]`).locator('[data-signal-detail="101"]'),
-			).toBeVisible()
-	}
 })

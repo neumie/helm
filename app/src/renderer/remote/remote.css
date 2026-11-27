@@ -1742,7 +1742,7 @@ body.remote-page {
 /*
  * Signals (docs/remote/signals-v1.md). The list mirrors the desktop column's sections
  * (§3.25): colour only on a new row's glyph, a dim preview line, the age on the right.
- * How a thread opens is open decision D28 (data-presentation page / inline / sheet).
+ * A thread opens as a pushed page; from 800px list and thread sit side by side (§9 ruling 126).
  */
 .remote-navigation-trigger .remote-navigation-count {
 	position: absolute;
@@ -1801,7 +1801,7 @@ body.remote-page {
 	overflow-x: hidden;
 	overscroll-behavior: contain;
 }
-/* B and C on a wide screen: one list at the reading measure. */
+/* The list's content, never wider than the reading measure. */
 .remote-signals-measure {
 	width: 100%;
 	max-width: 800px;
@@ -1875,8 +1875,7 @@ body.remote-page {
 		background: var(--fill-subtle);
 	}
 }
-.remote-signal-row[aria-current="true"],
-.remote-signal-entry[data-open] > .remote-signal-row {
+.remote-signal-row[aria-current="true"] {
 	--text-2: var(--text-1);
 	background: var(--fill-raised);
 }
@@ -2057,9 +2056,8 @@ body.remote-page {
 	text-align: left;
 	font-size: calc(16px * var(--ui-scale, 1));
 }
-/* Every quick answer wraps its whole label (A and B): nothing is clipped, 44px at least. */
-.remote-signals .remote-signal-choice,
-.remote-signals .remote-signal-choices-wrap > .btn {
+/* Every quick answer wraps its whole label: nothing is clipped, 44px at least. */
+.remote-signals .remote-signal-choice {
 	height: auto;
 	min-height: 44px;
 	max-width: 100%;
@@ -2068,10 +2066,6 @@ body.remote-page {
 	white-space: normal;
 	overflow-wrap: anywhere;
 	text-align: left;
-}
-.remote-signal-choices-wrap {
-	display: flex;
-	flex-wrap: wrap;
 }
 .remote-signal-receipt {
 	display: grid;
@@ -2096,7 +2090,7 @@ body.remote-page {
 	padding-left: 12px;
 }
 
-/* A · page: the list fills the screen and a thread pushes over it; split from 800px. */
+/* The list fills the screen and a thread pushes over it; split from 800px. */
 .remote-signal-page {
 	min-width: 0;
 	min-height: 0;
@@ -2154,140 +2148,36 @@ body.remote-page {
 	max-width: 800px;
 	margin: 0 auto;
 }
-.remote-signals[data-presentation="page"] > .remote-signal-unselected {
+.remote-signals > .remote-signal-unselected {
 	display: none;
 }
 @media (max-width: 799px) {
-	.remote-signals[data-presentation="page"][data-open] > .remote-signals-list {
+	.remote-signals[data-open] > .remote-signals-list {
 		display: none;
 	}
-	.remote-signals[data-presentation="page"] > .remote-signal-page {
+	.remote-signals > .remote-signal-page {
 		animation: remote-reading-view-in var(--motion-enter) var(--ease-out) both;
 	}
 }
 @media (min-width: 800px) {
-	.remote-signals[data-presentation="page"] {
+	.remote-signals {
 		grid-template-columns: 320px minmax(0, 1fr);
 	}
-	.remote-signals[data-presentation="page"] > .remote-signals-list {
+	.remote-signals > .remote-signals-list {
 		border-right: 1px solid var(--hairline);
 	}
-	.remote-signals[data-presentation="page"] > .remote-signal-unselected {
+	.remote-signals > .remote-signal-unselected {
 		display: flex;
 	}
 	/* The split keeps the list in view; Back is only for the phone's pushed page. */
-	.remote-signals[data-presentation="page"] .remote-signal-page-header .remote-back {
+	.remote-signals .remote-signal-page-header .remote-back {
 		visibility: hidden;
 	}
 }
 
-/* B · inline: the open row unfolds below itself, one at a time. */
-.remote-signal-inline {
-	/* The row's own columns, so the thread's text lines up under its title. */
-	padding: 0 16px 16px;
-	display: grid;
-	grid-template-columns: 20px minmax(0, 1fr);
-	gap: 12px 8px;
-	--text-2: var(--text-1);
-	background: var(--fill-raised);
-}
-.remote-signal-inline > * {
-	grid-column: 2;
-}
-.remote-signal-inline-actions {
-	display: flex;
-	align-items: flex-end;
-	gap: 8px;
-}
-.remote-signal-inline-actions > .btn {
-	flex: 0 0 auto;
-}
-.remote-signal-inline-field {
-	flex: 1 1 auto;
-	min-width: 0;
-	display: block;
-}
-.remote-workspace .remote-signal-inline-field textarea {
-	display: block;
-	width: 100%;
-	min-height: 44px;
-	max-height: min(144px, 24dvh);
-	padding: 10px 12px;
-	resize: none;
-	line-height: 1.45;
-	overflow-y: auto;
-}
-
-/* C · sheet: the list stays put; the thread rises over it in the shared sheet. */
-.remote-signal-sheet-scrim {
-	/* Inside the workspace, so a measured keyboard edge also lifts the sheet. */
-	position: absolute;
-}
-.remote-signal-sheet {
-	width: min(calc(100% - 16px), 560px);
-	max-height: min(calc(100% - 24px), 680px);
-	padding-top: 16px;
-}
-.remote-signal-sheet:focus {
-	outline: none;
-}
-.remote-signal-sheet-header {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) 44px;
-	align-items: center;
-	gap: 8px;
-	padding: 0 8px 0 0;
-}
-.remote-signal-sheet-header .remote-sheet-title {
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-}
-.remote-signal-sheet-header .icon-btn {
-	width: 44px;
-	height: 44px;
-	color: var(--text-1);
-}
-.remote-signal-sheet-body {
-	flex: 1 1 auto;
-	min-height: 0;
-	padding: 0 16px 12px;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	align-content: start;
-	gap: 12px;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
-.remote-signal-sheet-choices {
-	flex: 0 0 auto;
-	margin: 0;
-	padding: 0;
-	border: 0;
-	min-width: 0;
-	border-top: 1px solid var(--hairline);
-}
-/* C: a quick answer's whole label wraps; the shared sheet option elsewhere keeps one line. */
-.remote-signal-sheet-choices .remote-sheet-option-label {
-	overflow: visible;
-	text-overflow: clip;
-	white-space: normal;
-	overflow-wrap: anywhere;
-}
-.remote-signal-sheet .remote-signal-answer {
-	flex: 0 0 auto;
-	padding: 8px 12px 0;
-}
-.remote-signal-sheet-footer {
-	flex: 0 0 auto;
-	padding: 8px 16px 0;
-}
-.remote-signal-sheet-footer:empty {
-	display: none;
-}
 @media (prefers-reduced-motion: reduce) {
 	.remote-signals,
-	.remote-signals[data-presentation="page"] > .remote-signal-page {
+	.remote-signals > .remote-signal-page {
 		animation: none;
 	}
 }

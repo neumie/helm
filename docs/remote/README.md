@@ -555,10 +555,11 @@ or browser**. Source admission, negotiated transport, authentication, replay and
 expiry proofs, UI and actual current-conversation display remain unfinished.
 No existing live/history/command response shape changes in this checkpoint.
 
-## Signals (built, not deployed)
+## Signals (merged, not deployed)
 
 Design and wire contract: [`signals-v1.md`](signals-v1.md) and `src/remote/signals-protocol.ts`.
-The phone presentation is the open decision D28.
+The phone presentation is D28 A · stránka (§9 ruling 126): a pushed page below 800px, a list
+column beside the thread from 800px.
 
 - `src/remote/signals.ts` (`RemoteSignals`) is the host's only daemon client. It calls only
   `DAEMON_SIGNALS_PATHS` on a loopback http origin (`HELM_REMOTE_DAEMON_URL`, default

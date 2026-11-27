@@ -1,8 +1,8 @@
 # Signals in Helm Remote (v1)
 
-Status: built on `feat/remote-signals`, not deployed. The phone presentation is the open
-design decision **D28** (Proposals / D28 Remote signals). Nothing here reaches `main` before
-Jakub picks a variant.
+Status: merged to `main`, not deployed: it works only after the daemon, the Remote host and the
+Helm app restart on the new build. The phone presentation is D28 A · stránka (Jakub
+2026-11-27, design-system §9 ruling 126).
 
 ## What it does
 
@@ -121,19 +121,19 @@ Remote route `remote`; both clear the claim (the Remote route only once the clai
 fresh, see above). Renewing an ask clears all three (as it already
 clears the reply). Contract fields `replyVia?`, `replyClaimedAt?` (optional for older daemons).
 
-## Phone UI (D28, open)
+## Phone UI (D28 A · stránka, §9 ruling 126)
 
-Entry is the same in every variant: **Signals** in the navigation drawer (Sessions, Signals,
-Usage) and a small count on the navigation control while something needs Jakub. The variants
-differ in how an ask is answered:
+Entry: **Signals** in the navigation drawer (Sessions, Signals, Usage) and a small count on the
+navigation control while something needs Jakub.
 
-- **A · stránka** — the list fills the screen; a row opens a pushed page (Back returns) with the
-  body, links, quick answers as 44px buttons and the Remote composer capsule for a free answer,
-  Done in the page header.
-- **B · v seznamu** — an ask row expands in place: body, quick answers and an answer field right
-  in the list; Done beside them. No page change.
-- **C · list + sheet** — the list stays; a row opens a bottom sheet (52px quick-answer rows, the
-  answer field, Done) over it.
+- Below 800px the list fills the screen; a row opens a pushed page with the body, links, quick
+  answers as 44px buttons that wrap their whole label, the Remote composer capsule for a free
+  answer, and Done in the page header. Back (the header button, browser Back or Escape) returns
+  to the same row; the page owns one history entry, and leaving Signals through the drawer
+  consumes it.
+- From 800px the list is a 320px column and the open thread sits beside it (`Choose a signal`
+  while nothing is open); the header Back is hidden there.
+- Stories: **Views / Helm Remote / Signals**; browser proof `app/browser-tests/remote-signals.spec.ts`.
 
 ## Not covered (v1)
 

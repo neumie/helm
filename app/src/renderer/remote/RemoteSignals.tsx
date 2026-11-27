@@ -1,17 +1,11 @@
 // The Signals destination of Helm Remote (docs/remote/signals-v1.md): Jakub's inbox on the phone,
-// in the sections of the desktop column (design-system §3.25). How a thread opens is open
-// decision D28 (`SignalsPresentation`); everything else is shared.
+// in the sections of the desktop column (design-system §3.25). A thread opens as a pushed page with
+// Back; from 800px the list and the open thread sit side by side (D28 A, §9 ruling 126).
 import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { type RemoteSignalThread, SIGNALS_DONE_MAX } from '../../../../src/remote/signals-protocol.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
-import {
-	RemoteSignalInline,
-	RemoteSignalPage,
-	RemoteSignalPagePlaceholder,
-	RemoteSignalSheet,
-	type SignalsPresentation,
-} from './RemoteSignalsDetail.js'
+import { RemoteSignalPage, RemoteSignalPagePlaceholder } from './RemoteSignalsDetail.js'
 import {
 	type RemoteSignalsController,
 	type RemoteSignalsState,
@@ -28,10 +22,8 @@ import {
 	signalRowAge,
 } from './signals-controller.js'
 
-export type { SignalsPresentation } from './RemoteSignalsDetail.js'
-
 /**
- * The pushed page's history entry (A) carries `<per-mount owner>:<push sequence>` under this key.
+ * The pushed page's history entry carries `<per-mount owner>:<push sequence>` under this key.
  * Only the exact token this component pushed last is its own: a stale entry reached through
  * Forward is never mistaken for the open page (the same idea as `REMOTE_HISTORY_KEY`).
  */
@@ -106,8 +98,6 @@ function SignalRowContent({ thread, now, done }: { thread: RemoteSignalThread; n
 
 interface ListProps {
 	state: RemoteSignalsState
-	controller: RemoteSignalsController
-	presentation: SignalsPresentation
 	now: number
 	open: number | null
 	onOpen: (id: number) => void
@@ -115,9 +105,6 @@ interface ListProps {
 
 function SignalRow({
 	thread,
-	state,
-	controller,
-	presentation,
 	now,
 	open,
 	onOpen,
@@ -127,31 +114,18 @@ function SignalRow({
 	done: boolean
 }) {
 	const age = signalRowAge(thread, now)
-	const expanded = presentation === 'inline' && open === thread.id
-	const panelId = `remote-signal-inline-${thread.id}`
 	return (
-		<li className="remote-signal-entry" data-open={expanded || undefined}>
+		<li className="remote-signal-entry">
 			<button
 				type="button"
 				className="remote-signal-row"
 				data-signal-row={thread.id}
-				aria-current={presentation === 'page' && open === thread.id ? 'true' : undefined}
-				aria-expanded={presentation === 'inline' ? expanded : undefined}
-				aria-controls={expanded ? panelId : undefined}
+				aria-current={open === thread.id ? 'true' : undefined}
 				aria-label={rowLabel(thread, age.text, done)}
 				onClick={() => onOpen(thread.id)}
 			>
 				<SignalRowContent thread={thread} now={now} done={done} />
 			</button>
-			{expanded && (
-				<RemoteSignalInline
-					id={panelId}
-					thread={controller.thread(thread.id) ?? thread}
-					state={state}
-					controller={controller}
-					now={now}
-				/>
-			)}
 		</li>
 	)
 }
@@ -300,7 +274,6 @@ function SignalList({
 export function RemoteSignals({
 	state,
 	controller,
-	presentation = 'page',
 	initialThread,
 	onOpenNavigation,
 	navigationOpen = false,
@@ -308,8 +281,6 @@ export function RemoteSignals({
 }: {
 	state: RemoteSignalsState
 	controller: RemoteSignalsController
-	/** Proposal-only (D28): the pick keeps one presentation and removes this prop. */
-	presentation?: SignalsPresentation
 	/** Story/test-only: a thread to open once the first list has arrived. */
 	initialThread?: number
 	onOpenNavigation: () => void
@@ -325,11 +296,10 @@ export function RemoteSignals({
 	const root = useRef<HTMLElement>(null)
 	const heading = useRef<HTMLHeadingElement>(null)
 	const pageHeading = useRef<HTMLHeadingElement>(null)
-	// The token of the entry this component pushed last (A), or null when it owns none.
+	// The token of the entry this component pushed last, or null when it owns none.
 	const historyOwner = useRef(`signal-${crypto.randomUUID()}`).current
 	const pushSequence = useRef(0)
 	const pushed = useRef<string | null>(null)
-	const restore = useRef<number | null>(null)
 
 	const focusRow = useCallback((id: number | null) => {
 		requestAnimationFrame(() => {
@@ -339,11 +309,7 @@ export function RemoteSignals({
 	}, [])
 
 	function openThread(id: number) {
-		if (presentation === 'inline' && openRef.current === id) {
-			setOpen(null)
-			return
-		}
-		if (presentation === 'page' && !entryOnTop(pushed.current)) {
+		if (!entryOnTop(pushed.current)) {
 			const token = `${historyOwner}:${++pushSequence.current}`
 			try {
 				history.pushState({ ...(history.state ?? {}), [SIGNAL_HISTORY_KEY]: token }, '', window.location.href)
@@ -352,7 +318,6 @@ export function RemoteSignals({
 				pushed.current = null
 			}
 		}
-		restore.current = id
 		setOpen(id)
 		controller.open(id)
 	}
@@ -360,7 +325,7 @@ export function RemoteSignals({
 	function close() {
 		const prior = openRef.current
 		if (prior === null) return
-		if (presentation === 'page' && entryOnTop(pushed.current)) {
+		if (entryOnTop(pushed.current)) {
 			history.back()
 			return
 		}
@@ -369,9 +334,8 @@ export function RemoteSignals({
 		focusRow(prior)
 	}
 
-	// Browser Back closes the page (A); the entry we pushed is the only one we answer to.
+	// Browser Back closes the page; the entry we pushed is the only one we answer to.
 	useEffect(() => {
-		if (presentation !== 'page') return
 		const onPopState = (event: PopStateEvent) => {
 			if (pushed.current === null) return
 			// Still on our own entry (Forward back onto it); any other entry, including an older
@@ -384,7 +348,7 @@ export function RemoteSignals({
 		}
 		window.addEventListener('popstate', onPopState)
 		return () => window.removeEventListener('popstate', onPopState)
-	}, [presentation, focusRow])
+	}, [focusRow])
 
 	// The workspace leaving Signals (drawer) consumes our entry in its own traversal; we only
 	// forget it here so neither our popstate nor our unmount touches it again.
@@ -413,15 +377,15 @@ export function RemoteSignals({
 		[],
 	)
 
-	// Escape: the page (A) and the open row (B) close; the sheet (C) handles its own. Registered
-	// once (reading the latest values through a ref), so its order among window listeners is fixed.
-	const escapeState = useRef({ close, presentation, navigationOpen })
-	escapeState.current = { close, presentation, navigationOpen }
+	// Escape closes the page. Registered once (reading the latest values through a ref), so its
+	// order among window listeners is fixed.
+	const escapeState = useRef({ close, navigationOpen })
+	escapeState.current = { close, navigationOpen }
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || openRef.current === null) return
 			const current = escapeState.current
-			if (current.presentation === 'sheet' || current.navigationOpen) return
+			if (current.navigationOpen) return
 			const target = event.target
 			if (target instanceof Element && target.closest('dialog, [role="dialog"], .remote-navigation-scrim')) return
 			event.preventDefault()
@@ -433,8 +397,8 @@ export function RemoteSignals({
 
 	// A pushed page takes the heading; the list keeps reading position underneath it.
 	useLayoutEffect(() => {
-		if (presentation === 'page' && open !== null) pageHeading.current?.focus({ preventScroll: true })
-	}, [presentation, open])
+		if (open !== null) pageHeading.current?.focus({ preventScroll: true })
+	}, [open])
 
 	// Story/test only: open a thread once it is listed.
 	const initial = useRef(initialThread)
@@ -454,14 +418,11 @@ export function RemoteSignals({
 			ref={root}
 			className="remote-signals"
 			aria-label="Signals"
-			data-presentation={presentation}
-			data-open={open !== null && presentation === 'page' ? true : undefined}
+			data-open={open !== null ? true : undefined}
 			data-count={count}
 		>
 			<SignalList
 				state={state}
-				controller={controller}
-				presentation={presentation}
 				now={now}
 				open={open}
 				onOpen={openThread}
@@ -473,30 +434,18 @@ export function RemoteSignals({
 				headingRef={heading}
 				onOpenNavigation={onOpenNavigation}
 			/>
-			{presentation === 'page' &&
-				(thread ? (
-					<RemoteSignalPage
-						key={thread.id}
-						thread={thread}
-						state={state}
-						controller={controller}
-						now={now}
-						onBack={close}
-						headingRef={pageHeading}
-					/>
-				) : (
-					<RemoteSignalPagePlaceholder />
-				))}
-			{presentation === 'sheet' && thread && (
-				<RemoteSignalSheet
+			{thread ? (
+				<RemoteSignalPage
 					key={thread.id}
 					thread={thread}
 					state={state}
 					controller={controller}
 					now={now}
-					onClose={() => setOpen(null)}
-					onRestoreFocus={() => focusRow(restore.current)}
+					onBack={close}
+					headingRef={pageHeading}
 				/>
+			) : (
+				<RemoteSignalPagePlaceholder />
 			)}
 		</section>
 	)

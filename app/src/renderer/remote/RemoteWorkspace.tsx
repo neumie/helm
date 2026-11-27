@@ -31,7 +31,7 @@ import {
 	RemoteSignalsCount,
 } from './RemoteNavigationMenu.js'
 import { RemoteSessionMenu } from './RemoteSessionMenu.js'
-import { RemoteSignals, SIGNAL_HISTORY_KEY, type SignalsPresentation } from './RemoteSignals.js'
+import { RemoteSignals, SIGNAL_HISTORY_KEY } from './RemoteSignals.js'
 import { RemoteUsagePanel } from './RemoteUsagePanel.js'
 import { RemoteHistoryController } from './history-controller.js'
 import { ImageDraftResources, disposeImageBundle } from './image-draft.js'
@@ -160,14 +160,11 @@ const RECEIPT_COPY: Record<Operation['status'], string> = {
 export function RemoteWorkspace({
 	transport,
 	onReconnect,
-	signalsPresentation,
 	initialDestination,
 	initialSignal,
 }: {
 	transport: RemoteTransport
 	onReconnect?: () => void
-	/** Proposal-only (open decision D28): the pick keeps one presentation and removes this prop. */
-	signalsPresentation?: SignalsPresentation
 	/** Story/test-only: the destination shown on mount (production always starts at Sessions). */
 	initialDestination?: RemoteDestination
 	/** Story/test-only: a Signals thread to open once listed. */
@@ -209,7 +206,6 @@ export function RemoteWorkspace({
 			available={directory.error === null}
 			freshness={freshness}
 			favorites={favorites}
-			signalsPresentation={signalsPresentation}
 			initialDestination={initialDestination}
 			initialSignal={initialSignal}
 		/>
@@ -222,7 +218,6 @@ function Workspace({
 	available,
 	freshness,
 	favorites,
-	signalsPresentation,
 	initialDestination,
 	initialSignal,
 }: {
@@ -231,7 +226,6 @@ function Workspace({
 	available: boolean
 	freshness: RemoteSubagentFreshnessController
 	favorites: RemoteFavoriteControls
-	signalsPresentation?: SignalsPresentation
 	initialDestination?: RemoteDestination
 	initialSignal?: number
 }) {
@@ -746,7 +740,6 @@ function Workspace({
 					<RemoteSignals
 						state={signals.state}
 						controller={signals.controller}
-						presentation={signalsPresentation}
 						initialThread={initialSignal}
 						onOpenNavigation={openNavigation}
 						navigationOpen={navigationOpen}

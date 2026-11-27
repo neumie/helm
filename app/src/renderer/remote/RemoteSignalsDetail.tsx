@@ -1,9 +1,7 @@
-// One Signals thread opened on the phone, in the three presentations of open decision D28
-// (docs/plans/design-system/spec.md § Open decisions): a pushed page (A), an expanded list row
-// (B) or a bottom sheet (C). The parts are shared; only the arrangement differs. All agent text is
-// untrusted plain text (never Markdown, never an `href`), and every write goes through the one
-// `RemoteSignalsController` admission.
-import { type ReactNode, type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
+// One Signals thread opened on the phone: a pushed page with Back, the answer capsule at its bottom
+// (D28 A, §9 ruling 126). All agent text is untrusted plain text (never Markdown, never an `href`),
+// and every write goes through the one `RemoteSignalsController` admission.
+import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteSignalThread } from '../../../../src/remote/signals-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
@@ -29,9 +27,6 @@ import {
 	signalReplyWords,
 	signalTime,
 } from './signals-controller.js'
-
-/** D28 decides one of these; the pick removes the other two and this type. */
-export type SignalsPresentation = 'page' | 'inline' | 'sheet'
 
 interface SignalProps {
 	thread: RemoteSignalThread
@@ -170,26 +165,17 @@ function DoneButton({
 	state,
 	controller,
 	onDone,
-	sm,
-	block,
-	className,
 }: {
 	thread: RemoteSignalThread
 	state: RemoteSignalsState
 	controller: RemoteSignalsController
 	onDone?: () => void
-	sm?: boolean
-	block?: boolean
-	className?: string
 }) {
 	if (thread.state === 'done' || !state.canAnswer) return null
 	const write = state.writes.get(thread.id)
 	const busy = write?.kind === 'done' && write.status === 'sending'
 	return (
 		<Btn
-			sm={sm}
-			block={block}
-			className={className}
 			ariaLabel={doneLabel(thread)}
 			busy={busy}
 			disabled={write?.status === 'sending' || write?.status === 'unknown'}
@@ -221,11 +207,7 @@ function useAutosize(value: string): Ref<HTMLTextAreaElement> {
 	return ref
 }
 
-function AnswerCapsule({
-	thread,
-	answer,
-	autoFocus,
-}: { thread: RemoteSignalThread; answer: ReturnType<typeof useSignalAnswer>; autoFocus?: boolean }) {
+function AnswerCapsule({ thread, answer }: { thread: RemoteSignalThread; answer: ReturnType<typeof useSignalAnswer> }) {
 	const field = useAutosize(answer.draft)
 	const disabled = answer.blocked || answer.delivering
 	const ready = answer.draft.trim() !== '' && !disabled
@@ -245,8 +227,6 @@ function AnswerCapsule({
 							maxLength={SIGNAL_REPLY_MAX}
 							placeholder={answer.delivering ? 'Wait until it is typed in' : 'Write an answer'}
 							value={answer.draft}
-							// biome-ignore lint/a11y/noAutofocus: only an explicit open of the answer asks for it.
-							autoFocus={autoFocus}
 							onChange={event => answer.setDraft(event.target.value)}
 							onKeyDown={event => {
 								if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && ready) {
@@ -275,9 +255,7 @@ function choicesOf(thread: RemoteSignalThread): string[] {
 	return isAgentAsk(thread) ? thread.choices.map(choice => signalLine(choice, 80)).filter(choice => choice !== '') : []
 }
 
-// ---------- A · page ----------
-
-/** A · stránka: a pushed page with Back, the answer capsule at its bottom and Done in the header. */
+/** A pushed page with Back, the answer capsule at its bottom and Done in the header. */
 export function RemoteSignalPage({
 	thread,
 	state,
@@ -337,7 +315,7 @@ export function RemoteSignalPage({
 	)
 }
 
-/** A on the desktop split: nothing chosen yet. */
+/** The desktop split from 800px: nothing chosen yet. */
 export function RemoteSignalPagePlaceholder() {
 	return (
 		<section className="remote-empty remote-signal-unselected">
@@ -345,179 +323,4 @@ export function RemoteSignalPagePlaceholder() {
 			<p>Answer an agent, or close what you have dealt with.</p>
 		</section>
 	)
-}
-
-// ---------- B · inline ----------
-
-/** B · v seznamu: the row opens in place, its answer right in the list. */
-export function RemoteSignalInline({ thread, state, controller, now, id }: SignalProps & { id: string }) {
-	const answer = useSignalAnswer(thread, state, controller)
-	const choices = choicesOf(thread)
-	const field = useAutosize(answer.draft)
-	const disabled = answer.blocked || answer.delivering
-	const ready = answer.draft.trim() !== '' && !disabled
-	return (
-		<div className="remote-signal-inline" id={id} data-signal-detail={thread.id}>
-			<p className="remote-signal-facts">{signalFacts(thread, now)}</p>
-			{thread.source !== 'agent' && <p className="remote-signal-head">{signalLine(thread.head, 300)}</p>}
-			<SignalBody thread={thread} reading={!state.details.has(thread.id)} />
-			{thread.note && <p className="remote-signal-facts">Note: {signalLine(thread.note, 300)}</p>}
-			<SignalLinks thread={thread} />
-			{answer.answerable && choices.length > 0 && (
-				<fieldset className="remote-signal-choices remote-signal-choices-wrap" aria-label="Quick answers">
-					{choices.map(choice => (
-						<Btn key={choice} sm disabled={disabled} onClick={() => answer.send(choice)}>
-							{choice}
-						</Btn>
-					))}
-				</fieldset>
-			)}
-			<SignalReceipt thread={thread} write={answer.write} onCheck={() => controller.check(thread.id)} />
-			<ReadOnlyNote thread={thread} state={state} />
-			<div className="remote-signal-inline-actions">
-				{answer.answerable && (
-					<label className="remote-signal-inline-field remote-signal-answer" htmlFor={`${id}-answer`}>
-						<span className="sr-only">Your answer</span>
-						<textarea
-							ref={field}
-							id={`${id}-answer`}
-							rows={1}
-							maxLength={SIGNAL_REPLY_MAX}
-							placeholder={answer.delivering ? 'Wait until it is typed in' : 'Write an answer'}
-							value={answer.draft}
-							onChange={event => answer.setDraft(event.target.value)}
-						/>
-					</label>
-				)}
-				{answer.answerable && (
-					<Btn sm tone={ready ? 'primary' : 'quiet'} disabled={!ready} onClick={() => answer.send(answer.draft)}>
-						Send
-					</Btn>
-				)}
-				<DoneButton thread={thread} state={state} controller={controller} sm />
-			</div>
-		</div>
-	)
-}
-
-// ---------- C · sheet ----------
-
-/** C · list a sheet: the list stays; the thread opens in a bottom sheet over it. */
-export function RemoteSignalSheet({
-	thread,
-	state,
-	controller,
-	now,
-	onClose,
-	onRestoreFocus,
-}: SignalProps & { onClose: () => void; onRestoreFocus: () => void }) {
-	const answer = useSignalAnswer(thread, state, controller)
-	const choices = choicesOf(thread)
-	const scrim = useRef<HTMLDivElement>(null)
-	const surface = useRef<HTMLDivElement>(null)
-	const callbacks = useRef({ onClose, onRestoreFocus })
-	callbacks.current = { onClose, onRestoreFocus }
-	const headingId = `remote-signal-sheet-${thread.id}`
-	useLayoutEffect(() => {
-		const root = scrim.current
-		if (!root) return
-		// The sheet lives inside the Signals panel: fence every sibling along its ancestor path.
-		const background = new Map<HTMLElement, boolean>()
-		for (let node: HTMLElement | null = root; node?.parentElement; node = node.parentElement) {
-			for (const sibling of node.parentElement.children) {
-				if (sibling === node || !(sibling instanceof HTMLElement)) continue
-				background.set(sibling, sibling.inert)
-				sibling.inert = true
-			}
-		}
-		const key = (event: KeyboardEvent) => {
-			if (event.key === 'Escape') {
-				event.preventDefault()
-				event.stopImmediatePropagation()
-				callbacks.current.onClose()
-			} else if (event.key === 'Tab') {
-				const controls = [...root.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled)')]
-				const first = controls[0]
-				const last = controls.at(-1)
-				const active = document.activeElement
-				const inside = controls.some(control => control === active)
-				if (event.shiftKey && (active === first || !inside)) {
-					event.preventDefault()
-					last?.focus()
-				} else if (!event.shiftKey && (active === last || !inside)) {
-					event.preventDefault()
-					first?.focus()
-				}
-			}
-		}
-		window.addEventListener('keydown', key, true)
-		surface.current?.focus({ preventScroll: true })
-		return () => {
-			const active = document.activeElement
-			const owned = active === document.body || root.contains(active)
-			window.removeEventListener('keydown', key, true)
-			for (const [node, inert] of background) node.inert = inert
-			if (owned) callbacks.current.onRestoreFocus()
-		}
-	}, [])
-	const disabled = answer.blocked || answer.delivering
-	return (
-		<div className="remote-sheet-scrim remote-signal-sheet-scrim" ref={scrim}>
-			<button type="button" className="remote-sheet-dismiss" aria-label="Close signal" onClick={onClose} />
-			<div
-				ref={surface}
-				className="remote-sheet remote-signal-sheet"
-				// biome-ignore lint/a11y/useSemanticElements: the in-tree sheet owns focus containment and sibling inertness explicitly, like RemoteChoiceSheet.
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby={headingId}
-				tabIndex={-1}
-				data-signal-detail={thread.id}
-			>
-				<header className="remote-signal-sheet-header">
-					<h2 id={headingId} className="remote-sheet-title">
-						{signalLine(thread.ref, 80)}
-					</h2>
-					<IconBtn label="Close signal" onClick={onClose}>
-						{GLYPH.close}
-					</IconBtn>
-				</header>
-				<div className="remote-signal-sheet-body">
-					<p className="remote-signal-facts">{signalFacts(thread, now)}</p>
-					<h3 className="remote-signal-title">{signalLine(thread.title, 300)}</h3>
-					{thread.source !== 'agent' && signalLine(thread.head, 300) !== signalLine(thread.title, 300) && (
-						<p className="remote-signal-head">{signalLine(thread.head, 300)}</p>
-					)}
-					<SignalBody thread={thread} reading={!state.details.has(thread.id)} />
-					{thread.note && <p className="remote-signal-facts">Note: {signalLine(thread.note, 300)}</p>}
-					<SignalLinks thread={thread} />
-					<SignalReceipt thread={thread} write={answer.write} onCheck={() => controller.check(thread.id)} />
-					<ReadOnlyNote thread={thread} state={state} />
-				</div>
-				{answer.answerable && choices.length > 0 && (
-					<fieldset className="remote-sheet-options remote-signal-sheet-choices" aria-label="Quick answers">
-						{choices.map(choice => (
-							<button
-								key={choice}
-								type="button"
-								className="remote-sheet-option"
-								disabled={disabled}
-								onClick={() => answer.send(choice)}
-							>
-								<span className="remote-sheet-option-label">{choice}</span>
-							</button>
-						))}
-					</fieldset>
-				)}
-				{answer.answerable && <AnswerCapsule thread={thread} answer={answer} />}
-				<SheetFooter>
-					<DoneButton thread={thread} state={state} controller={controller} onDone={onClose} block />
-				</SheetFooter>
-			</div>
-		</div>
-	)
-}
-
-function SheetFooter({ children }: { children: ReactNode }) {
-	return <footer className="remote-signal-sheet-footer">{children}</footer>
 }

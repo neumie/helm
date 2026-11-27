@@ -63,19 +63,4 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
-	{
-		decision: 'D28',
-		name: 'Signals v Helm Remote',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D28 Remote signals/Variants',
-				decision: 'D28',
-				topic: 'Otevření vlákna',
-				question:
-					'Signals jsou nově i v Remote (stejné sekce jako na Macu, odpověď na ask, rychlé odpovědi, Done, odkazy). Jak se otevře vlákno (ask, odpověď agenta, review, mail)? Jedna volba platí pro telefon i široký displej: každá varianta ukazuje oba telefony nahoře a stejnou variantu na širokém displeji pod nimi.',
-				height: 1980,
-			},
-		],
-	},
 ]

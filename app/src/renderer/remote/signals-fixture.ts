@@ -160,11 +160,11 @@ export function signalsFixtureThreads(now: number, options: SignalsFixtureOption
 			preview: 'Připravil jsem tři varianty, jak se v Remote otevře vlákno ze Signals.',
 			body: 'Připravil jsem tři varianty, jak se v Remote otevře vlákno ze Signals.\nA se otevře jako stránka, B přímo v seznamu, C jako sheet zespodu.\nVšechny jsou ve Storybooku, odkazy níže.',
 			links: [
-				'https://storybook.helm.local/?path=/story/proposals-d28-remote-signals-variants--a',
-				'https://storybook.helm.local/?path=/story/proposals-d28-remote-signals-variants--b',
-				'https://storybook.helm.local/?path=/story/proposals-d28-remote-signals-variants--c',
+				'https://storybook.helm.local/?path=/story/views-helm-remote-signals--default',
+				'https://storybook.helm.local/?path=/story/views-helm-remote-signals--ask',
+				'https://storybook.helm.local/?path=/story/views-helm-remote-signals--answer',
 			],
-			// The last one is close to the 80-unit limit: every variant must wrap it, never clip it.
+			// The last one is close to the 80-unit limit: the page must wrap it, never clip it.
 			choices: [
 				'A · stránka',
 				'B · v seznamu',

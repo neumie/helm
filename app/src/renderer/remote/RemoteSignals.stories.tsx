@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
 import type { RemoteDestination } from './RemoteNavigationMenu.js'
-import type { SignalsPresentation } from './RemoteSignals.js'
 import { RemoteWorkspace } from './RemoteWorkspace.js'
 import { createRemoteFixture } from './remote-fixtures.js'
 import type { SignalsFixture, SignalsFixtureOptions } from './signals-fixture.js'
@@ -15,10 +14,10 @@ declare global {
 /**
  * The production `RemoteWorkspace` over the in-memory Signals host (signals-fixture.ts). Nothing
  * here reaches a daemon or an agent: an answer goes pending and the fixture "types it in" after
- * 1.5 s. `presentation` is open decision D28 (Proposals / D28 Remote signals).
+ * 1.5 s. A row pushes the thread as a page with Back; from 800px the list and the thread sit side by
+ * side (§9 ruling 126).
  */
 function Harness({
-	presentation = 'page',
 	destination = 'signals',
 	thread,
 	unhealthy = false,
@@ -30,7 +29,6 @@ function Harness({
 	omitted = 0,
 	unconfirmed = false,
 }: {
-	presentation?: SignalsPresentation
 	destination?: RemoteDestination
 	thread?: number
 	unhealthy?: boolean
@@ -59,14 +57,7 @@ function Harness({
 		return { fixture, signals }
 	})
 	useEffect(() => () => state.signals.dispose(), [state])
-	return (
-		<RemoteWorkspace
-			transport={state.fixture.transport}
-			signalsPresentation={presentation}
-			initialDestination={destination}
-			initialSignal={thread}
-		/>
-	)
+	return <RemoteWorkspace transport={state.fixture.transport} initialDestination={destination} initialSignal={thread} />
 }
 
 const meta = {
@@ -74,7 +65,6 @@ const meta = {
 	component: Harness,
 	parameters: { layout: 'fullscreen' },
 	argTypes: {
-		presentation: { control: 'inline-radio', options: ['page', 'inline', 'sheet'] },
 		destination: { control: 'inline-radio', options: ['sessions', 'signals', 'usage'] },
 		thread: { control: 'number' },
 	},
@@ -82,28 +72,16 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** A · stránka: the list; a row pushes the thread. */
-export const Page: Story = { args: { presentation: 'page' } }
-/** A with the merge ask open (quick answers Ano / Ne, the answer capsule at the bottom). */
-export const PageAsk: Story = { args: { presentation: 'page', thread: 102 } }
-/** A with the design ask open (three quick answers and three links). */
-export const PageDesignAsk: Story = { args: { presentation: 'page', thread: 101 } }
-/** A with the dispatcher's long answer open: read, then Done. */
-export const PageAnswer: Story = { args: { presentation: 'page', thread: 104 } }
-/** A with a GitHub review: its head and Open on GitHub. */
-export const PageReview: Story = { args: { presentation: 'page', thread: 105 } }
-
-/** B · v seznamu: one row open at a time, its answer in the list. */
-export const Inline: Story = { args: { presentation: 'inline' } }
-export const InlineAsk: Story = { args: { presentation: 'inline', thread: 102 } }
-export const InlineDesignAsk: Story = { args: { presentation: 'inline', thread: 101 } }
-export const InlineAnswer: Story = { args: { presentation: 'inline', thread: 104 } }
-
-/** C · list a sheet: the list stays, the thread rises in a bottom sheet. */
-export const Sheet: Story = { args: { presentation: 'sheet' } }
-export const SheetAsk: Story = { args: { presentation: 'sheet', thread: 102 } }
-export const SheetDesignAsk: Story = { args: { presentation: 'sheet', thread: 101 } }
-export const SheetAnswer: Story = { args: { presentation: 'sheet', thread: 104 } }
+/** The list; a row pushes the thread. */
+export const Default: Story = { args: {} }
+/** The merge ask open (quick answers Ano / Ne, the answer capsule at the bottom). */
+export const Ask: Story = { args: { thread: 102 } }
+/** The design ask open (four quick answers, the last one near the 80-unit limit, and three links). */
+export const DesignAsk: Story = { args: { thread: 101 } }
+/** The dispatcher's long answer open: read, then Done. */
+export const Answer: Story = { args: { thread: 104 } }
+/** A GitHub review: its head and Open on GitHub. */
+export const Review: Story = { args: { thread: 105 } }
 
 /** Mail needs permission and Slack failed: one dim line each above the sections, the tone on its glyph. */
 export const Unhealthy: Story = { args: { unhealthy: true } }
