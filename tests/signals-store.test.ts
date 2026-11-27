@@ -6,6 +6,7 @@ import test from 'node:test'
 import Database from 'better-sqlite3'
 import { DB } from '../src/db/client.js'
 import { MIGRATIONS } from '../src/db/schema.js'
+import { SIGNALS_UNCONFIRMED_MS } from '../src/remote/signals-protocol.js'
 import type {
 	SignalFilteredObservation,
 	SignalObservation,
@@ -1389,7 +1390,10 @@ test('a reply is kept on the ask, marks it seen and never lands in the event log
 		assert.equal(replied.state, 'seen')
 		const event = db.signals.events(0).at(-1)
 		assert.equal(event?.type, 'reply')
-		assert.deepEqual(event?.detail, { owner: 'jakub', state: 'seen' })
+		// Where it was written (the desktop by default), never what.
+		assert.deepEqual(event?.detail, { owner: 'jakub', state: 'seen', via: 'helm' })
+		assert.equal(replied.replyVia, 'helm')
+		assert.equal(replied.replyClaimedAt, null)
 		assert.equal(JSON.stringify(db.signals.events(0)).includes('Variant'), false)
 
 		// A second answer replaces the first; a snoozed ask stays snoozed.
@@ -1686,5 +1690,77 @@ test('an ask keeps its quick answers: cleaned, bounded, refreshed in place; an a
 			() => db.signals.upsertAsk({ kind: 'answer', title: 'A', choices: ['Ok'] }, T0),
 			/An answer takes no reply, so no choices/,
 		)
+	})
+})
+
+test('migration 47: reply_via is helm, remote or null; reply_claimed_at starts null', () => {
+	withDb(db => {
+		const raw = (db.signals as unknown as { db: Database.Database }).db
+		const ask = db.signals.upsertAsk({ key: 'via', title: 'Which variant?' }, T0).thread
+		assert.equal(ask.replyVia, null)
+		assert.equal(ask.replyClaimedAt, null)
+		assert.throws(() => raw.prepare("UPDATE signal_threads SET reply_via = 'phone' WHERE id = ?").run(ask.id), /CHECK/)
+		const remote = db.signals.reply(ask.id, 'B', at(1), 'remote')
+		assert.equal(remote.replyVia, 'remote')
+		assert.throws(() => db.signals.reply(ask.id, 'B', at(2), 'phone' as never), SignalInvalidError)
+		const claimed = db.signals.claimReply(ask.id, at(1).toISOString(), at(2))
+		assert.equal(claimed.replyClaimedAt, at(2).toISOString())
+		assert.throws(() => db.signals.claimReply(ask.id, at(1).toISOString(), at(3)), SignalConflictError)
+	})
+})
+
+test('a replied receipt bound to its reply: a newer reply refuses it and nothing is recorded', () => {
+	withDb(db => {
+		const ask = db.signals.upsertAsk({ key: 'bound', title: 'Which variant?' }, T0).thread
+		assert.throws(
+			() => db.signals.setRouted(ask.id, { agent: 'a', how: 'replied', replyAt: at(1).toISOString() }, at(1)),
+			SignalConflictError,
+		)
+		db.signals.reply(ask.id, 'A', at(1), 'remote')
+		db.signals.reply(ask.id, 'B', at(2), 'helm')
+		const before = db.signals.get(ask.id)
+		assert.throws(
+			() => db.signals.setRouted(ask.id, { agent: 'a', how: 'replied', replyAt: at(1).toISOString() }, at(3)),
+			SignalConflictError,
+		)
+		const after = db.signals.get(ask.id)
+		assert.equal(after?.routedAt, before?.routedAt)
+		assert.equal(after?.updatedAt, before?.updatedAt)
+		const routed = db.signals.setRouted(ask.id, { agent: 'a', how: 'replied', replyAt: at(2).toISOString() }, at(3))
+		assert.equal(routed.routedHow, 'replied')
+		assert.throws(
+			() => db.signals.setRouted(ask.id, { agent: 'a', how: 'sent', replyAt: at(2).toISOString() }, at(4)),
+			SignalInvalidError,
+		)
+	})
+})
+
+test('a fresh claim refuses a new phone answer; an unconfirmed, delivered or desktop one does not', () => {
+	withDb(db => {
+		const ask = db.signals.upsertAsk({ key: 'busy', title: 'Which variant?', terminal: TERMINAL }, T0).thread
+		const shown = ask.lastActivityAt
+		db.signals.reply(ask.id, 'A', at(1), 'remote', shown)
+		db.signals.claimReply(ask.id, at(1).toISOString(), at(2))
+		const claimedAt = at(2).getTime()
+		const plus = (ms: number) => new Date(claimedAt + ms)
+		assert.throws(
+			() => db.signals.reply(ask.id, 'B', plus(SIGNALS_UNCONFIRMED_MS - 1), 'remote', shown),
+			SignalConflictError,
+		)
+		assert.equal(db.signals.get(ask.id)?.reply, 'A')
+		// Unconfirmed after SIGNALS_UNCONFIRMED_MS: a new answer replaces it. The desktop is never refused.
+		const replaced = db.signals.reply(ask.id, 'B', plus(SIGNALS_UNCONFIRMED_MS), 'remote', shown)
+		assert.equal(replaced.reply, 'B')
+		assert.equal(replaced.replyClaimedAt, null)
+		db.signals.claimReply(ask.id, replaced.replyAt as string, plus(SIGNALS_UNCONFIRMED_MS + 1))
+		assert.equal(db.signals.reply(ask.id, 'C', plus(SIGNALS_UNCONFIRMED_MS + 2), 'helm').reply, 'C')
+		const phone = db.signals.reply(ask.id, 'D', plus(SIGNALS_UNCONFIRMED_MS + 3), 'remote', shown)
+		db.signals.claimReply(ask.id, phone.replyAt as string, plus(SIGNALS_UNCONFIRMED_MS + 4))
+		db.signals.setRouted(
+			ask.id,
+			{ agent: 'a', how: 'replied', replyAt: phone.replyAt as string },
+			plus(SIGNALS_UNCONFIRMED_MS + 5),
+		)
+		assert.equal(db.signals.reply(ask.id, 'E', plus(SIGNALS_UNCONFIRMED_MS + 6), 'remote', shown).reply, 'E')
 	})
 })

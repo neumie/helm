@@ -32,6 +32,7 @@ import { type OwnedHostStatus, hostOwnedStartInspection, recoverOwnedRuntime } f
 import { readOwnerPrivateFile } from './private-file.js'
 import { remoteRegistrationRequestSchema, remoteSourceConfirmationSchema } from './protocol.js'
 import { reclaimDeadRuntime } from './reclaim.js'
+import { RemoteSignals } from './signals.js'
 import { RemoteUsage } from './usage.js'
 
 const RUNTIME_PROTOCOL = 1
@@ -194,7 +195,14 @@ export async function startRemoteRuntime(options: RemoteRuntimeOptions): Promise
 			console.warn('Remote favorites unavailable; saved preferences were left untouched.')
 		}
 		const usage = new RemoteUsage({ now: options.now })
-		const host = new RemoteHost({ origin: config.origin, access, catalog, favorites, usage, now: options.now })
+		// Construction does no IO: the daemon is asked only when a paired browser opens Signals.
+		let signals: RemoteSignals | undefined
+		try {
+			signals = new RemoteSignals({ now: options.now })
+		} catch {
+			console.warn('Remote Signals unavailable: HELM_REMOTE_DAEMON_URL must be a loopback http origin.')
+		}
+		const host = new RemoteHost({ origin: config.origin, access, catalog, favorites, usage, signals, now: options.now })
 		const assets = createRemoteAssets(options.assetsDirectory)
 		browser = createServer(
 			{ maxHeaderSize: 8192 },

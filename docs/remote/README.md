@@ -24,7 +24,8 @@ Helm Remote browser workspace — no Electron preload, PTY or daemon authority
 
 - `src/remote/protocol.ts`: one strict schema for the browser and local wire.
 - `src/remote/host.ts`: scoped registration, authentication, bounded queue/receipts,
-  freshness and explicit stale-owner replacement. No DB, daemon, Item or terminal imports.
+  freshness and explicit stale-owner replacement. No DB, daemon, Item or terminal imports;
+  its one daemon contact is the Signals-only loopback client `src/remote/signals.ts` (below).
 - `src/remote/admission.ts`: Pi-side reserve-before-effect command deduplication.
 - `src/remote/private-file.ts`: bounded, owner-private, no-follow enrollment reader.
 - `packages/helm-remote-bridge/`: ordinary TUI opt-in only; reads the active branch,
@@ -553,6 +554,43 @@ The independent footer/sidebar schemas and pure projections are documented in
 or browser**. Source admission, negotiated transport, authentication, replay and
 expiry proofs, UI and actual current-conversation display remain unfinished.
 No existing live/history/command response shape changes in this checkpoint.
+
+## Signals (built, not deployed)
+
+Design and wire contract: [`signals-v1.md`](signals-v1.md) and `src/remote/signals-protocol.ts`.
+The phone presentation is the open decision D28.
+
+- `src/remote/signals.ts` (`RemoteSignals`) is the host's only daemon client. It calls only
+  `DAEMON_SIGNALS_PATHS` on a loopback http origin (`HELM_REMOTE_DAEMON_URL`, default
+  `http://localhost:7474`; any other host refuses construction and the runtime then serves
+  no Signals). It sends the Signals-only capability `~/.helm/remote-signals-token`, read per
+  request through the same private-file checks as the local control token and never logged or
+  echoed; a 401 re-reads it once and resends only when the file changed (rotation). Construction
+  does no IO, so a runtime start never contacts the daemon.
+- Every request has one absolute deadline (`SIGNALS_REQUEST_TIMEOUT_MS`, covering capability read,
+  request and body), refuses redirects, counts actual body bytes (`SIGNALS_LIST_BYTES`,
+  `SIGNALS_THREAD_BYTES`; a declared length is only an early refusal) and strictly parses the
+  daemon's `{data}` envelope with the protocol schemas before anything is cached or served.
+- One list read is shared by every device for `SIGNALS_CACHE_MS`; concurrent asks join it. A write
+  that may have applied (ok, stale, unknown) invalidates it, and a read begun before that write is
+  neither joined nor cached. A failed read is not repeated within `SIGNALS_CACHE_MS` and keeps
+  serving the last good list until it is `SIGNALS_STALE_MS` (30 s) old; past that the list is
+  `unavailable` rather than an old picture shown as current.
+- Outcomes: `stale` (daemon 409), `not_found` (404), `invalid` (400), `unavailable` (nothing
+  applied: refused connection, missing/rejected capability, 5xx, unreadable read) and `unknown`
+  (a write that was sent and whose answer never came or could not be read; it may have applied).
+  Writes are never retried.
+- Host routes `GET /v1/signals`, `GET /v1/signals/:id`, `POST /v1/signals/:id/{reply,done,seen}`
+  negotiate `X-Helm-Signals: 1` (absent or no dependency → 404 `unsupported`), check authority
+  with scope `null` (no personal read → 404; writes need `answer` → 403 `forbidden`; `canAnswer`
+  in the list), carry `hostEpoch` on writes (409 `stale_target`), take a positive safe-integer id
+  (400 `invalid`), have their own `SIGNALS_REQUEST_BYTES` body limit (413) and re-attest the
+  device, grant revision and host epoch after every await (401). Outcome statuses: 409 `stale`,
+  404 `not_found`, 400 `invalid`, 503 `unavailable`, 504 `unknown`. Bodies are never logged.
+- Tests: `tests/remote-signals.test.ts` (routes, authority, fences, shared cache, rotation,
+  runtime laziness) and `tests/maintenance-remote-signals.test.ts` (deadline, dispose, byte caps,
+  strict schemas, loopback-only URL, real loopback refused connection and redirects). These use a
+  fake or disposable loopback daemon, never the real one or `~/.helm`.
 
 ## Next slices (not silently dropped from the vision)
 

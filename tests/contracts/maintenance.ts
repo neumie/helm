@@ -40,3 +40,4 @@ export type SignalIncludeResultDesktop = Assert<Compatible<Signals.SignalInclude
 export type SignalMuteResultDesktop = Assert<Compatible<Signals.SignalMuteResult, Desktop.SignalMuteResult>>
 export type SignalReplyDesktop = Assert<Compatible<Signals.SignalReply, Desktop.SignalReply>>
 export type SignalAnsweredDesktop = Assert<Compatible<Signals.SignalAnswered, Desktop.SignalAnswered>>
+export type SignalReplyClaimDesktop = Assert<Compatible<Signals.SignalReplyClaim, Desktop.SignalReplyClaim>>

@@ -81,6 +81,7 @@ import {
 } from './side-by-side'
 import { SignalsAskResolver } from './signals-ask-resolver'
 import { SignalsMain, createSignalsDaemonRequest } from './signals-main'
+import { SignalsRemoteReplies } from './signals-remote-replies'
 import { isTabGroupColor } from './tab-group-colors'
 import { TerminalPreferencesStore, type TerminalPreferencesUpdate } from './terminal-preferences'
 import { createTerminalTransferIpcGate } from './terminal-transfer-ipc-gate'
@@ -389,6 +390,16 @@ const agentDock = createAgentDockMain({
 	}),
 	...(signalsAskResolver ? { prompts: signalsAskResolver } : {}),
 })
+// Signals answers Jakub gave on his phone (Helm Remote saves them with replyVia 'remote'): claimed
+// from the daemon and typed into the asking agent through the dock's own CAS paths
+// (signals-remote-replies.ts). Only the operator's own Helm with the dock (startupPolicy).
+const signalsRemoteReplies = launchPolicy.signalsRemoteReplies
+	? new SignalsRemoteReplies({
+			request: createSignalsDaemonRequest(daemonUrl, { controlToken: () => readLocalControlToken() }),
+			dock: agentDock,
+			log: message => console.info(`[helm] signals: ${message}`),
+		})
+	: null
 /**
  * Helm's own terminal lifecycle tells the hub a terminal (and its Claude session) is gone.
  * `profileId` is the terminal's owner, captured before the asynchronous kill/reap (a profile
@@ -3175,6 +3186,7 @@ void app.whenReady().then(async () => {
 	if (launchPolicy.scheduledResidency) void scheduledResidency.start()
 	createWindow()
 	agentDock.start()
+	signalsRemoteReplies?.start()
 	// After sleep or a locked screen the Okena stream may be half-open: reconnect and sweep now.
 	powerMonitor.on('resume', () => agentDock.resume())
 	powerMonitor.on('unlock-screen', () => agentDock.resume())
@@ -3351,7 +3363,13 @@ app.on('before-quit', event => {
 	}
 	if (!residencyStoppedForQuit) {
 		event.preventDefault()
-		void Promise.all([scheduledResidency.stop(), scheduledAttentionNotifier?.stop()]).finally(() => {
+		// Phone answers (signals-remote-replies.ts): drain the delivery in flight and hand back owed
+		// claims/receipts while the dock and daemon are still up; bounded (REMOTE_REPLY_STOP_MS).
+		void Promise.all([
+			scheduledResidency.stop(),
+			scheduledAttentionNotifier?.stop(),
+			signalsRemoteReplies?.stop(),
+		]).finally(() => {
 			residencyStoppedForQuit = true
 			app.quit()
 		})
@@ -3362,6 +3380,9 @@ app.on('before-quit', event => {
 
 app.on('will-quit', () => {
 	profileSwitchCoordinator?.stop()
+	// Already stopped and drained by before-quit (the same promise again); a backstop for a quit
+	// that skipped it. Before the dock: it starts no new delivery.
+	void signalsRemoteReplies?.stop()
 	agentDock.stop()
 	signalsMain.stop()
 	// before-quit waits for stop/revoke before re-entering app.quit, so bridge

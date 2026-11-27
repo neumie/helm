@@ -15,7 +15,13 @@ import { describeOkenaRaise, raiseOkenaApp } from '../../src/extensions/okena/ac
 import { OkenaClient } from '../../src/extensions/okena/client'
 import { ClaudeTranscriptTail } from './agent-dock/claude-transcript-tail'
 import { CompositeDockSource } from './agent-dock/composite-source'
-import type { AgentDockObservation, AgentDockSnapshot } from './agent-dock/model'
+import type {
+	AgentDockActRequest,
+	AgentDockActResult,
+	AgentDockObservation,
+	AgentDockPromptRequest,
+	AgentDockSnapshot,
+} from './agent-dock/model'
 import { AgentDockNotifier, type AgentDockNotifierOptions, type AgentDockUpdate } from './agent-dock/notifier'
 import { OkenaClaudeSource } from './agent-dock/okena-claude-source'
 import { createOkenaRaiser } from './agent-dock/okena-raise'
@@ -98,6 +104,19 @@ export interface AgentDockMain {
 	/** Never blocks startup: an absent Okena is just a "source down" dock. */
 	start(): void
 	stop(): void
+	/**
+	 * Main-only, never an IPC channel (signals-remote-replies.ts types phone answers through these):
+	 * the dock's current snapshot (null while the dock is off) and the same validated, CAS-checked
+	 * act/prompt paths the renderer's channels reach, including the prompt watcher's `promptSending`.
+	 */
+	snapshot(): AgentDockSnapshot | null
+	act(request: AgentDockActRequest): Promise<AgentDockActResult>
+	prompt(request: AgentDockPromptRequest): Promise<AgentDockActResult>
+}
+
+const DOCK_OFF: AgentDockActResult = {
+	ok: false,
+	outcome: { status: 'failed', detail: 'The agent dock is off in this run.' },
 }
 
 export function createAgentDockMain(options: AgentDockMainOptions): AgentDockMain {
@@ -248,6 +267,9 @@ export function createAgentDockMain(options: AgentDockMainOptions): AgentDockMai
 				if (watcher) options.prompts?.start()
 			}),
 		notificationsEnabled: () => notifier?.isEnabled() ?? false,
+		snapshot: () => watcher?.snapshot() ?? null,
+		act: request => (watcher ? watcher.act(request) : Promise.resolve(DOCK_OFF)),
+		prompt: request => (watcher ? watcher.prompt(request) : Promise.resolve(DOCK_OFF)),
 		stop: () => {
 			options.prompts?.stop()
 			okenaStream?.stop()

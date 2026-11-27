@@ -173,5 +173,5 @@ test('production main wires the main-only notifier beside resident startup and s
 		main,
 		/createWindow\(\)[\s\S]*if \(launchPolicy\.scheduledAttentionNotifier\) scheduledAttentionNotifier\?\.start\(\)/,
 	)
-	assert.match(main, /Promise\.all\(\[scheduledResidency\.stop\(\), scheduledAttentionNotifier\?\.stop\(\)\]\)/)
+	assert.match(main, /Promise\.all\(\[\s*scheduledResidency\.stop\(\),\s*scheduledAttentionNotifier\?\.stop\(\),/)
 })

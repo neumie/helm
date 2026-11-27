@@ -1309,4 +1309,15 @@ ALTER TABLE signal_threads ADD COLUMN choices TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE items ADD COLUMN github_issue TEXT;
 `,
 	},
+	{
+		// Where Jakub's answer to an agent ask was written (`reply_via`: `helm` = the desktop, which
+		// delivers it itself; `remote` = the phone, delivered later by Helm on the Mac) and when Helm on
+		// the Mac claimed a phone answer for typing (`reply_claimed_at`, never re-taken). Null for every
+		// row written before. Additive: ids and events untouched. docs/remote/signals-v1.md.
+		version: 47,
+		sql: `
+ALTER TABLE signal_threads ADD COLUMN reply_via TEXT CHECK (reply_via IS NULL OR reply_via IN ('helm','remote'));
+ALTER TABLE signal_threads ADD COLUMN reply_claimed_at TEXT;
+`,
+	},
 ]

@@ -782,6 +782,8 @@ export type SignalOwner = 'jakub' | 'managed'
 export type SignalRouteHow = 'sent' | 'started' | 'replied'
 /** Who closed a done thread by hand: Jakub through Helm, or an agent through `helm signal`. */
 export type SignalCloser = 'jakub' | 'agent'
+/** Where Jakub's answer to an ask was written: the desktop (`helm`) or the phone (`remote`). */
+export type SignalReplyVia = 'helm' | 'remote'
 export type SignalSourceStatus = 'ok' | 'disabled' | 'unavailable' | 'needs_permission' | 'error'
 
 /** One thread from `GET /api/signals` (heads only; title/head are third-party data). */
@@ -823,6 +825,10 @@ export interface SignalThread {
 	/** Agent asks only: Jakub's answer, kept on the thread whether or not it was delivered. */
 	reply: string | null
 	replyAt: string | null
+	/** Where the reply was written (null without one or before this was recorded; absent from an older daemon). */
+	replyVia?: SignalReplyVia | null
+	/** When Helm on the Mac took a phone reply for typing (never re-taken; absent from an older daemon). */
+	replyClaimedAt?: string | null
 	createdAt: string
 	updatedAt: string
 }
@@ -918,11 +924,18 @@ export interface SignalUpdate {
 export interface SignalRouted {
 	agent: string
 	how: SignalRouteHow
+	/** `replied` only: the reply it typed in, as read; a newer reply refuses the receipt (409). */
+	replyAt?: string
 }
 
 /** `POST /api/signals/:id/reply` body: Jakub's answer to an agent ask. */
 export interface SignalReply {
 	text: string
+}
+
+/** `POST /api/signals/:id/reply-claim` and `…/reply-claim/release` body (Helm only): the reply read. */
+export interface SignalReplyClaim {
+	replyAt: string
 }
 
 /**
