@@ -162,6 +162,7 @@ test('a normal launch owns every singleton effect', () => {
 		daemonWrites: true,
 		remotePairingWrites: true,
 		agentDock: true,
+		signalsRemoteReplies: true,
 		windowTitle: 'Helm',
 	})
 })
@@ -177,6 +178,7 @@ test('side-by-side skips every owner effect but keeps the agent dock', () => {
 		daemonWrites: false,
 		remotePairingWrites: false,
 		agentDock: true,
+		signalsRemoteReplies: false,
 		windowTitle: SIDE_BY_SIDE_TITLE,
 	})
 	assert.equal(startupPolicy({ ...base, sideBySide: true, customUserData: true, agentDockEnv: '0' }).agentDock, false)
@@ -216,6 +218,25 @@ test('existing harness gating is preserved', () => {
 	assert.equal(startupPolicy({ ...base, customUserData: true }).agentDock, false)
 	assert.equal(startupPolicy({ ...base, tmpUserData: true }).agentDock, false)
 	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).agentDock, false)
+})
+
+test("only the operator's own Helm with the dock types Remote's Signals answers into agents", () => {
+	assert.equal(startupPolicy(base).signalsRemoteReplies, true)
+	assert.equal(startupPolicy({ ...base, sideBySide: true, customUserData: true }).signalsRemoteReplies, false)
+	assert.equal(
+		startupPolicy({ ...base, sideBySide: true, customUserData: true, isolatedHome: true }).signalsRemoteReplies,
+		false,
+	)
+	for (const harness of [{ screenshot: true }, { attestation: true }]) {
+		assert.equal(startupPolicy({ ...base, ...harness }).signalsRemoteReplies, false)
+		assert.equal(startupPolicy({ ...base, ...harness, agentDockEnv: '1' }).signalsRemoteReplies, false)
+	}
+	// A dev profile (custom/tmp userData) never takes Jakub's phone answers, even with the dock forced on.
+	assert.equal(startupPolicy({ ...base, customUserData: true, agentDockEnv: '1' }).signalsRemoteReplies, false)
+	assert.equal(startupPolicy({ ...base, tmpUserData: true, agentDockEnv: '1' }).signalsRemoteReplies, false)
+	// Nothing to type through without the dock.
+	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).signalsRemoteReplies, false)
+	assert.match(main, /launchPolicy\.signalsRemoteReplies\s*\?\s*new SignalsRemoteReplies\(/)
 })
 
 test('a read-only bridge refuses every daemon write but still reads', async () => {

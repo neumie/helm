@@ -44,6 +44,24 @@ import {
 	informationResponseSchema,
 } from '../../../../src/remote/information-protocol.js'
 import { type RemoteTarget, sameRemoteTarget } from '../../../../src/remote/protocol.js'
+import {
+	REMOTE_SIGNALS_PATHS,
+	type RemoteSignalDoneRequest,
+	type RemoteSignalReplyRequest,
+	type RemoteSignalSeenRequest,
+	type RemoteSignalThreadResponse,
+	type RemoteSignalsResponse,
+	SIGNALS_HEADER,
+	SIGNALS_LIST_BYTES,
+	SIGNALS_REQUEST_BYTES,
+	SIGNALS_REQUEST_TIMEOUT_MS,
+	SIGNALS_THREAD_BYTES,
+	remoteSignalDoneRequestSchema,
+	remoteSignalReplyRequestSchema,
+	remoteSignalSeenRequestSchema,
+	remoteSignalThreadResponseSchema,
+	remoteSignalsResponseSchema,
+} from '../../../../src/remote/signals-protocol.js'
 import { SUBAGENT_ACTIVITY_HEADER } from '../../../../src/remote/subagent-activity-protocol.js'
 import {
 	USAGE_HEADER,
@@ -71,6 +89,18 @@ export interface RemoteTransport {
 	information?(request: InformationTarget, signal: AbortSignal): Promise<InformationResponse>
 	/** Optional only for legacy/workbench adapters; production negotiates through the separate endpoint. */
 	history?(request: HistoryRequest, signal: AbortSignal): Promise<HistoryResult>
+	/**
+	 * Jakub's Signals inbox (docs/remote/signals-v1.md). Negotiated like usage: an adapter without
+	 * `signals`, or a host that answers 404, has no Signals destination at all. Failures throw a
+	 * `RemoteSignalsError` carrying the host's own word.
+	 */
+	signals?(signal: AbortSignal): Promise<RemoteSignalsResponse>
+	/** One thread with its full body (an agent answer's body is only served here). */
+	signalThread?(id: number, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
+	/** Saves Jakub's answer to an open agent ask; Helm on the Mac types it in. Never retried. */
+	replySignal?(id: number, request: RemoteSignalReplyRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
+	closeSignal?(id: number, request: RemoteSignalDoneRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
+	seenSignal?(id: number, request: RemoteSignalSeenRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
 	access(signal: AbortSignal): Promise<RemoteAccessDocument>
 	directory(signal: AbortSignal): Promise<RemoteDirectory>
 	catalog(cursor: string | null, query: string, signal: AbortSignal): Promise<RemoteCatalogPage>
@@ -116,6 +146,21 @@ export class RemoteHistoryError extends RemoteAccessError {
 }
 
 /**
+ * The host's own word for a Signals failure (`{error}` in its JSON body): `stale` (the ask changed,
+ * 409), `stale_target` (another host epoch, 409), `not_found`, `forbidden` (no answer grant),
+ * `unavailable` (daemon down: nothing applied), `unknown` (a write that may have applied; also a
+ * write whose response never arrived), `unsupported`, `invalid`, `unauthorized`.
+ */
+export class RemoteSignalsError extends RemoteAccessError {
+	constructor(
+		status: number,
+		readonly reason: string,
+	) {
+		super(status)
+	}
+}
+
+/**
  * HTTPS runtime uses its HttpOnly same-origin cookie. Passing a token is supported
  * only by the explicit loopback development fixture; no persistent HTTP fallback.
  */
@@ -146,7 +191,93 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 		if (!response.ok) throw new RemoteAccessError(response.status)
 		return { value: await readJson(response, maxBytes), headers: response.headers }
 	}
+	/**
+	 * One Signals round trip. The deadline outlives the host's own daemon deadline so a slow daemon
+	 * answers with its word (504 `unknown`) rather than the phone guessing. A write whose response
+	 * never came may have applied: it is `unknown`, never `unavailable`.
+	 */
+	async function signalsRequest(path: string, signal: AbortSignal, maxBytes: number, body?: unknown): Promise<unknown> {
+		let response: Response
+		try {
+			response = await fetch(path, {
+				method: body ? 'POST' : 'GET',
+				signal: AbortSignal.any([signal, AbortSignal.timeout(SIGNALS_REQUEST_TIMEOUT_MS + 4000)]),
+				credentials: developmentToken ? 'omit' : 'same-origin',
+				cache: 'no-store',
+				redirect: 'error',
+				headers: {
+					[SIGNALS_HEADER]: '1',
+					...(developmentToken ? { Authorization: `Bearer ${developmentToken}` } : {}),
+					...(body ? { 'Content-Type': 'application/json', 'X-Helm-Remote': '1' } : {}),
+				},
+				...(body ? { body: JSON.stringify(body) } : {}),
+			})
+		} catch (error) {
+			if (signal.aborted) throw error
+			throw new RemoteSignalsError(0, body ? 'unknown' : 'unavailable')
+		}
+		if (!response.ok) {
+			const value = (await readJson(response, 4096).catch(() => null)) as { error?: unknown } | null
+			const word = typeof value?.error === 'string' ? value.error.slice(0, 40) : ''
+			throw new RemoteSignalsError(
+				response.status,
+				word || (response.status === 404 ? 'unsupported' : body ? 'unknown' : 'unavailable'),
+			)
+		}
+		if (response.headers.get(SIGNALS_HEADER) !== '1') {
+			void response.body?.cancel().catch(() => {})
+			throw new RemoteSignalsError(404, 'unsupported')
+		}
+		try {
+			return await readJson(response, maxBytes)
+		} catch (error) {
+			if (signal.aborted) throw error
+			throw new RemoteSignalsError(0, body ? 'unknown' : 'unavailable')
+		}
+	}
+	async function signalsWrite<T extends { hostEpoch: string }>(
+		path: string,
+		id: number,
+		input: T,
+		schema: { parse(value: unknown): T },
+		signal: AbortSignal,
+	): Promise<RemoteSignalThreadResponse> {
+		if (!Number.isSafeInteger(id) || id < 1) throw new RemoteSignalsError(400, 'invalid')
+		let body: T
+		try {
+			body = schema.parse(input)
+		} catch {
+			// Refused before anything was sent.
+			throw new RemoteSignalsError(400, 'invalid')
+		}
+		if (new TextEncoder().encode(JSON.stringify(body)).length > SIGNALS_REQUEST_BYTES)
+			throw new RemoteSignalsError(413, 'invalid')
+		const value = await signalsRequest(path, signal, SIGNALS_THREAD_BYTES, body)
+		const result = remoteSignalThreadResponseSchema.safeParse(value)
+		// It reached the host and may have applied; an answer we cannot read is not a refusal.
+		if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.thread.id !== id)
+			throw new RemoteSignalsError(0, 'unknown')
+		return result.data
+	}
 	return {
+		signals: async signal => {
+			const value = await signalsRequest(REMOTE_SIGNALS_PATHS.list, signal, SIGNALS_LIST_BYTES)
+			return remoteSignalsResponseSchema.parse(value)
+		},
+		signalThread: async (id, signal) => {
+			if (!Number.isSafeInteger(id) || id < 1) throw new RemoteSignalsError(400, 'invalid')
+			const value = remoteSignalThreadResponseSchema.parse(
+				await signalsRequest(REMOTE_SIGNALS_PATHS.thread(id), signal, SIGNALS_THREAD_BYTES),
+			)
+			if (value.thread.id !== id) throw new Error('Signal response mismatch')
+			return value
+		},
+		replySignal: (id, request, signal) =>
+			signalsWrite(REMOTE_SIGNALS_PATHS.reply(id), id, request, remoteSignalReplyRequestSchema, signal),
+		closeSignal: (id, request, signal) =>
+			signalsWrite(REMOTE_SIGNALS_PATHS.done(id), id, request, remoteSignalDoneRequestSchema, signal),
+		seenSignal: (id, request, signal) =>
+			signalsWrite(REMOTE_SIGNALS_PATHS.seen(id), id, request, remoteSignalSeenRequestSchema, signal),
 		favorites: async signal => {
 			const response = await request(
 				'/v1/favorites',

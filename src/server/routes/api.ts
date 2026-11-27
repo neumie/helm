@@ -2295,7 +2295,14 @@ export function apiRoutes({
 		'/signals',
 		signalRoutes(
 			db,
-			profileContext?.signals && { ...profileContext.signals, controlAuthorized: localControlAuthorized },
+			profileContext?.signals && {
+				...profileContext.signals,
+				controlAuthorized: localControlAuthorized,
+				// Remote's Signals capability only: the local control token never opens `/signals/remote/*`.
+				remoteAuthorized: profileContext.signals.remoteAuthorized
+					? (c: Context) => !localControlAuthorized(c) && !!profileContext.signals?.remoteAuthorized?.(c)
+					: undefined,
+			},
 		),
 	)
 

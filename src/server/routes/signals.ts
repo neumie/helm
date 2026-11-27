@@ -10,6 +10,11 @@ import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod'
 import type { DB } from '../../db/client.js'
 import {
+	SIGNALS_REQUEST_BYTES,
+	daemonSignalDoneSchema,
+	daemonSignalReplySchema,
+} from '../../remote/signals-protocol.js'
+import {
 	SIGNAL_ASK_KEY,
 	SIGNAL_OWNERS,
 	SIGNAL_SOURCES,
@@ -26,6 +31,7 @@ import {
 	signalAskSchema,
 	signalDoneSchema,
 	signalNoteSchema,
+	signalReplyClaimSchema,
 	signalReplySchema,
 	signalRoutedSchema,
 	signalSlackReplySchema,
@@ -37,6 +43,7 @@ import {
 	IncludeSenderError,
 	type MuteSender,
 } from '../../signals/include-sender.js'
+import { projectRemoteSignalList, projectRemoteSignalThreadResult } from '../../signals/remote-projection.js'
 import {
 	SignalConflictError,
 	SignalInvalidError,
@@ -67,6 +74,12 @@ export interface SignalRouteDependencies {
 	 * is recorded as closed by Jakub, any other close as closed by an agent (`helm signal`).
 	 */
 	controlAuthorized?: (c: Context) => boolean
+	/**
+	 * Whether a request carries Helm Remote's Signals capability (`~/.helm/remote-signals-token`):
+	 * the only credential `/remote/*` accepts (never the local control token). Absent = Remote
+	 * Signals is not configured: those routes answer 503.
+	 */
+	remoteAuthorized?: (c: Context) => boolean
 	/** Posts Jakub's reply to a Slack thread/DM (Helm only), then the store closes it. */
 	slackReply?: (thread: SignalThread, text: string) => Promise<{ ok: boolean; error?: string }>
 	/** Adds a Slack user id to the exclude list (`x`; config file + live config). */
@@ -179,6 +192,90 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 			filteredCount: store.filteredCount(at),
 		}
 		return c.json({ data: snapshot })
+	})
+
+	// ---------- Helm Remote (the phone, through the Remote host): docs/remote/signals-v1.md ----------
+	// Only Remote's Signals capability opens these, never the control token or no token at all.
+	// Not configured (no capability loaded) answers 503, a missing or wrong capability 401 (the same
+	// answer for both). Mounted before `/:id` so `remote` never parses as an id.
+	const remoteBody = bodyLimit({ maxSize: SIGNALS_REQUEST_BYTES })
+	const remoteRefused = (c: Context): Response | null => {
+		if (!deps?.remoteAuthorized) return c.json({ error: 'Remote Signals is not configured' }, 503)
+		return deps.remoteAuthorized(c) ? null : c.json({ error: 'Unauthorized' }, 401)
+	}
+
+	routes.get('/remote', c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const store = storeFor()
+		const at = now()
+		store.wakeSnoozed(at)
+		const list = projectRemoteSignalList({
+			open: store.list({ states: ['new', 'seen', 'snoozed'] }, at),
+			openTotal: store.openCount(),
+			done: store.doneSince(new Date(at.getTime() - 24 * 60 * 60 * 1000), 300),
+			sources: deps?.watcher ? deps.watcher.health(store.sources()) : store.sources(),
+			filteredCount: store.filteredCount(at),
+			now: at,
+		})
+		return c.json({ data: list })
+	})
+
+	routes.get('/remote/:id', c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		const thread = storeFor().get(id)
+		if (!thread) return c.json({ error: 'Signal not found' }, 404)
+		return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, now().toISOString()) } })
+	})
+
+	routes.post('/remote/:id/reply', remoteBody, async c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		const body = await parseBody(c, daemonSignalReplySchema)
+		if ('error' in body) return body.error
+		try {
+			const at = now()
+			const thread = storeFor().reply(id, body.data.text, at, 'remote', body.data.expectedActivityAt)
+			return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, at.toISOString()) } })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// The phone is Jakub: a close from it is recorded as his.
+	routes.post('/remote/:id/done', remoteBody, async c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		const body = await parseBody(c, daemonSignalDoneSchema)
+		if ('error' in body) return body.error
+		try {
+			const at = now()
+			const thread = storeFor().done(id, undefined, at, 'jakub', body.data.expectedActivityAt)
+			return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, at.toISOString()) } })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	routes.post('/remote/:id/seen', remoteBody, c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		try {
+			const at = now()
+			const thread = storeFor().markSeen(id, at)
+			return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, at.toISOString()) } })
+		} catch (err) {
+			return failure(c, err)
+		}
 	})
 
 	// Static paths come before `/:id` so they never parse as an id.
@@ -380,7 +477,38 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		const body = await parseBody(c, signalReplySchema)
 		if ('error' in body) return body.error
 		try {
-			return c.json({ data: storeFor().reply(id, body.data.text, now()) })
+			return c.json({ data: storeFor().reply(id, body.data.text, now(), 'helm') })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// Helm on the Mac takes a reply written from Remote for typing into the asking agent (and gives
+	// it back after a refusal known not to have typed anything). Helm only: the claim decides who
+	// types it, so no agent may take or release it. docs/remote/signals-v1.md.
+	routes.post('/:id/reply-claim', signalsBody, async c => {
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		const refused = jakubOnly(c, 'claim a reply')
+		if (refused) return refused
+		const body = await parseBody(c, signalReplyClaimSchema)
+		if ('error' in body) return body.error
+		try {
+			return c.json({ data: storeFor().claimReply(id, body.data.replyAt, now()) })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	routes.post('/:id/reply-claim/release', signalsBody, async c => {
+		const id = signalId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid signal id' }, 400)
+		const refused = jakubOnly(c, 'release a reply')
+		if (refused) return refused
+		const body = await parseBody(c, signalReplyClaimSchema)
+		if ('error' in body) return body.error
+		try {
+			return c.json({ data: storeFor().releaseReplyClaim(id, body.data.replyAt, now()) })
 		} catch (err) {
 			return failure(c, err)
 		}

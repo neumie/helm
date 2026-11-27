@@ -5,7 +5,8 @@
 // handlers, the daemon scheduled-run lease, scheduled attention adoption and
 // notifications, the shared document-review control host, daemon writes
 // (task watch, protocol-mismatch restart, profile activation, Item commands),
-// Remote pairing writes, or the live dtach socket namespace. It keeps
+// Remote pairing writes, typing Remote's Signals answers into agents, or the
+// live dtach socket namespace. It keeps
 // terminals (own namespace), the read-only task sidebar and the agent dock.
 //
 // Pure (no Electron import) so the gating is unit-testable; main.ts applies it
@@ -192,6 +193,11 @@ export interface StartupPolicy {
 	remotePairingWrites: boolean
 	/** Poll Okena and spool to `<userData>/agent-dock`. */
 	agentDock: boolean
+	/**
+	 * Claim Signals answers saved from Helm Remote and type them into the asking agent through the dock
+	 * (signals-remote-replies.ts): only the operator's own Helm, with the dock, on its own profile.
+	 */
+	signalsRemoteReplies: boolean
 	windowTitle: string
 }
 
@@ -205,6 +211,10 @@ export function startupPolicy(input: StartupPolicyInput): StartupPolicy {
 	const owner = !harness && !input.sideBySide
 	const dockForced = input.agentDockEnv === '1'
 	const dockDisabled = input.agentDockEnv === '0'
+	const agentDock =
+		!input.attestation &&
+		!dockDisabled &&
+		(dockForced || input.sideBySide || (!input.screenshot && !input.customUserData && !input.tmpUserData))
 	return {
 		protocolHandlers: owner,
 		scheduledResidency: owner,
@@ -213,10 +223,8 @@ export function startupPolicy(input: StartupPolicyInput): StartupPolicy {
 		documentReviewControl: owner || (input.sideBySide && !harness && input.isolatedHome === true),
 		daemonWrites: !input.sideBySide,
 		remotePairingWrites: !input.sideBySide,
-		agentDock:
-			!input.attestation &&
-			!dockDisabled &&
-			(dockForced || input.sideBySide || (!input.screenshot && !input.customUserData && !input.tmpUserData)),
+		agentDock,
+		signalsRemoteReplies: owner && agentDock && !input.customUserData && !input.tmpUserData,
 		windowTitle: input.sideBySide ? SIDE_BY_SIDE_TITLE : 'Helm',
 	}
 }

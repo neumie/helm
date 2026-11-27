@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { loadOrCreateLocalControlToken } from './auth/local-control.js'
+import { loadOrCreateRemoteSignalsCapability, remoteSignalsAuthorized } from './auth/remote-signals-capability.js'
 import { ResidentLeaseManager } from './auth/scoped-capability.js'
 import { unknownConfigPaths } from './config-document.js'
 import { loadConfig } from './config.js'
@@ -124,6 +125,12 @@ async function main() {
 	// still starts before HTTP and queue admission, even while recurrence is disabled.
 	const residentLeases = new ResidentLeaseManager()
 	const localControlToken = await loadOrCreateLocalControlToken()
+	// Helm Remote's Signals-only capability (docs/remote/signals-v1.md). Its failure only leaves
+	// Remote Signals off (503); never log the value.
+	const remoteSignalsCapability = await loadOrCreateRemoteSignalsCapability().catch((err: unknown) => {
+		log.warn('signals', `Remote Signals is off: ${err instanceof Error ? err.message : 'capability unavailable'}`)
+		return undefined
+	})
 	const scheduledRuns = new ScheduledRunService(config, db, queue, {
 		profiles: () => profiles.getState().profiles.map(profile => profiles.runtimeFor(profile.id)),
 		hasResidentLease: () => residentLeases.isActive(),
@@ -161,6 +168,9 @@ async function main() {
 				muteSlackUser: createMuteSlackUser(configPath, config),
 				includeSlackUser: createIncludeSlackUser(configPath, config),
 				canUnmuteSlackUser: createCanUnmuteSlackUser(config),
+				remoteAuthorized: remoteSignalsCapability
+					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
+					: undefined,
 			},
 		},
 		scheduledRuns,

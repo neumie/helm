@@ -48,6 +48,16 @@ import {
 	remoteImageReadRequestSchema,
 	sameRemoteTarget,
 } from './protocol.js'
+import {
+	SIGNALS_HEADER,
+	SIGNALS_REQUEST_BYTES,
+	remoteSignalDoneRequestSchema,
+	remoteSignalReplyRequestSchema,
+	remoteSignalSeenRequestSchema,
+	remoteSignalThreadResponseSchema,
+	remoteSignalsResponseSchema,
+} from './signals-protocol.js'
+import type { RemoteSignals, RemoteSignalsError } from './signals.js'
 import { SUBAGENT_ACTIVITY_HEADER } from './subagent-activity-protocol.js'
 import { USAGE_HEADER } from './usage-protocol.js'
 import type { RemoteUsage } from './usage.js'
@@ -145,6 +155,7 @@ export class RemoteHost {
 			catalog?: PiSessionCatalog
 			favorites?: RemoteFavorites
 			usage?: RemoteUsage
+			signals?: RemoteSignals
 			now?: () => number
 		},
 	) {
@@ -195,6 +206,7 @@ export class RemoteHost {
 	revoke(): void {
 		this.revoked = true
 		this.options.usage?.dispose()
+		this.options.signals?.dispose()
 		this.historyReads.cancel(() => true)
 		this.revokeAccess?.()
 		this.imageBody.dispose()
@@ -356,6 +368,10 @@ export class RemoteHost {
 			'/v1/favorites',
 			bodyLimit({ maxSize: FAVORITES_REQUEST_BYTES, onError: c => c.json({ error: 'payload_too_large' }, 413) }),
 		)
+		this.browser.use(
+			'/v1/signals/*',
+			bodyLimit({ maxSize: SIGNALS_REQUEST_BYTES, onError: c => c.json({ error: 'payload_too_large' }, 413) }),
+		)
 		this.browser.use('*', bodyLimit({ maxSize: 24 * 1024, onError: c => c.json({ error: 'payload_too_large' }, 413) }))
 		this.browser.post('/v1/pair', async c => {
 			if (!this.takeUnauthenticatedAllowance()) return c.json({ error: 'rate_limited' }, 429)
@@ -389,6 +405,7 @@ export class RemoteHost {
 		})
 		this.installFavoriteRoutes()
 		this.installUsageRoutes()
+		this.installSignalRoutes()
 		const principal = (c: { req: { raw: Request } }) => this.browserPrincipals.get(c.req.raw)
 		this.browser.get('/v1/access', c => {
 			const value = principal(c)
@@ -646,6 +663,137 @@ export class RemoteHost {
 			c.header(USAGE_HEADER, '1')
 			return c.json({ hostEpoch: this.epoch, refreshedAt: read.refreshedAt, providers: read.providers })
 		})
+	}
+
+	/**
+	 * Jakub's Signals inbox, read through the Signals-only daemon client. Personal, not tied to a
+	 * Pi session: authority is checked with scope null, like the catalog. Reading needs `read`,
+	 * every write needs `answer`, and a reply also needs `prompt` (it is typed into an agent's
+	 * terminal). No body is logged.
+	 */
+	private installSignalRoutes(): void {
+		const negotiated = (c: { req: { header(name: string): string | undefined } }) =>
+			this.options.signals !== undefined && c.req.header(SIGNALS_HEADER) === '1'
+		const signalAllowed = (principal: RemotePrincipal | undefined, operation: 'read' | 'answer' | 'prompt') =>
+			!this.access || (!!principal && this.access.allows(principal, null, operation))
+		// Every await is a chance for the device or host to lose authority: re-attest the same
+		// device, grant revision and host epoch before anything leaves.
+		const current = (raw: Request, admitted: RemotePrincipal | undefined, epoch: string) => {
+			const authorization = this.browserAuthorization(raw)
+			if (
+				this.revoked ||
+				this.epoch !== epoch ||
+				!authorization ||
+				authorization.principal?.deviceId !== admitted?.deviceId ||
+				authorization.principal?.grantRevision !== admitted?.grantRevision
+			)
+				return null
+			return authorization
+		}
+		const signalId = (value: string) => {
+			if (!/^[1-9][0-9]{0,15}$/.test(value)) return null
+			const id = Number(value)
+			return Number.isSafeInteger(id) ? id : null
+		}
+		const failure = (error: RemoteSignalsError) =>
+			error === 'stale'
+				? ({ body: { error: 'stale' }, status: 409 } as const)
+				: error === 'not_found'
+					? ({ body: { error: 'not_found' }, status: 404 } as const)
+					: error === 'invalid'
+						? ({ body: { error: 'invalid' }, status: 400 } as const)
+						: error === 'unknown'
+							? ({ body: { error: 'unknown' }, status: 504 } as const)
+							: ({ body: { error: 'unavailable' }, status: 503 } as const)
+
+		this.browser.get('/v1/signals', async c => {
+			const signals = this.options.signals
+			if (!signals || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			if (!signalAllowed(admitted, 'read')) return c.json({ error: 'not_found' }, 404)
+			const epoch = this.epoch
+			const read = await signals.list()
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			if (!signalAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			if (!read.ok) {
+				const { body, status } = failure(read.error)
+				return c.json(body, status)
+			}
+			const response = remoteSignalsResponseSchema.safeParse({
+				...read.value,
+				hostEpoch: this.epoch,
+				canAnswer: signalAllowed(authorization.principal, 'answer'),
+				canReply: signalAllowed(authorization.principal, 'answer') && signalAllowed(authorization.principal, 'prompt'),
+			})
+			if (!response.success) return c.json({ error: 'unavailable' }, 503)
+			c.header(SIGNALS_HEADER, '1')
+			return c.json(response.data)
+		})
+
+		this.browser.get('/v1/signals/:id', async c => {
+			const signals = this.options.signals
+			if (!signals || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			if (!signalAllowed(admitted, 'read')) return c.json({ error: 'not_found' }, 404)
+			const id = signalId(c.req.param('id'))
+			if (id === null) return c.json({ error: 'invalid' }, 400)
+			const epoch = this.epoch
+			const read = await signals.thread(id)
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			if (!signalAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			if (!read.ok) {
+				const { body, status } = failure(read.error)
+				return c.json(body, status)
+			}
+			const response = remoteSignalThreadResponseSchema.safeParse({ thread: read.value, hostEpoch: this.epoch })
+			if (!response.success) return c.json({ error: 'unavailable' }, 503)
+			c.header(SIGNALS_HEADER, '1')
+			return c.json(response.data)
+		})
+
+		const write = <T extends { hostEpoch: string }>(
+			action: 'reply' | 'done' | 'seen',
+			schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } },
+			run: (signals: RemoteSignals, id: number, input: T) => ReturnType<RemoteSignals['seen']>,
+		) =>
+			this.browser.post(`/v1/signals/:id/${action}`, async c => {
+				const signals = this.options.signals
+				if (!signals || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+				if (c.req.header('X-Helm-Remote') !== '1') return c.json({ error: 'csrf_denied' }, 403)
+				const admitted = this.browserPrincipals.get(c.req.raw)
+				const epoch = this.epoch
+				const value = await c.req.json().catch(() => null)
+				const authorization = current(c.req.raw, admitted, epoch)
+				if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+				const principal = authorization.principal
+				if (!signalAllowed(principal, 'read')) return c.json({ error: 'not_found' }, 404)
+				const id = signalId(c.req.param('id'))
+				const input = schema.safeParse(value)
+				if (id === null || !input.success) return c.json({ error: 'invalid' }, 400)
+				if (input.data.hostEpoch !== this.epoch) return c.json({ error: 'stale_target' }, 409)
+				if (!signalAllowed(principal, 'answer')) return c.json({ error: 'forbidden' }, 403)
+				if (action === 'reply' && !signalAllowed(principal, 'prompt')) return c.json({ error: 'forbidden' }, 403)
+				const result = await run(signals, id, input.data)
+				if (!current(c.req.raw, admitted, epoch)) return c.json({ error: 'unauthorized' }, 401)
+				if (!result.ok) {
+					const { body, status } = failure(result.error)
+					return c.json(body, status)
+				}
+				const response = remoteSignalThreadResponseSchema.safeParse({ thread: result.value, hostEpoch: this.epoch })
+				// The daemon applied it but the answer cannot be shown: the phone re-reads, never retries.
+				if (!response.success) return c.json({ error: 'unknown' }, 504)
+				c.header(SIGNALS_HEADER, '1')
+				return c.json(response.data)
+			})
+		write('reply', remoteSignalReplyRequestSchema, (signals, id, input) =>
+			signals.reply(id, { text: input.text, expectedActivityAt: input.expectedActivityAt }),
+		)
+		write('done', remoteSignalDoneRequestSchema, (signals, id, input) =>
+			signals.done(id, { expectedActivityAt: input.expectedActivityAt }),
+		)
+		write('seen', remoteSignalSeenRequestSchema, (signals, id) => signals.seen(id))
 	}
 
 	private installFavoriteRoutes(): void {

@@ -32,10 +32,8 @@ const SEEN_UUIDS_MAX = 4096
 /** Prompt texts shorter than this match a Helm-sent prompt only when equal (after whitespace folding). */
 const SENT_CONTAINS_MIN = 24
 
-/** The first line of `replyPrompt` (renderer/signals/model.ts) for ask `id`. */
-export function askReplyMarker(id: number): string {
-	return `Jakub answered your Signals ask #${id}.`
-}
+/** The first line of `replyPrompt` (signals-delivery.ts, the one source of both) for ask `id`. */
+export { askReplyMarker } from './signals-delivery'
 
 const MARKER = /^Jakub answered your Signals ask #(\d{1,15})\./
 

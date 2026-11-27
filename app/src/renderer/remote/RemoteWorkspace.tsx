@@ -24,8 +24,14 @@ import { RemoteChoiceSheet } from './RemoteChoiceSheet.js'
 import { RemoteDisclosure } from './RemoteDisclosure.js'
 import { RemoteInformation, useInformationRail, useRemoteInformation } from './RemoteInformation.js'
 import { RemoteMarkdown } from './RemoteMarkdown.js'
-import { type RemoteDestination, RemoteNavigationMenu, RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
+import {
+	type RemoteDestination,
+	RemoteNavigationMenu,
+	RemoteNavigationTrigger,
+	RemoteSignalsCount,
+} from './RemoteNavigationMenu.js'
 import { RemoteSessionMenu } from './RemoteSessionMenu.js'
+import { RemoteSignals, SIGNAL_HISTORY_KEY } from './RemoteSignals.js'
 import { RemoteUsagePanel } from './RemoteUsagePanel.js'
 import { RemoteHistoryController } from './history-controller.js'
 import { ImageDraftResources, disposeImageBundle } from './image-draft.js'
@@ -53,6 +59,7 @@ import {
 	remoteSessionSearchText,
 	remoteSessionStatus,
 } from './remote-session-presentation.js'
+import { remoteNeedsYouCount, useRemoteSignals } from './signals-controller.js'
 import { RemoteSubagentFreshnessController, remoteActivityAvailable } from './subagent-freshness.js'
 import { normalizeThinkingText } from './thinking-text.js'
 import { hasMeaningfulThinking, isLegacyWholeToolActivity, isMessageVisible } from './transcript-presentation.js'
@@ -150,7 +157,19 @@ const RECEIPT_COPY: Record<Operation['status'], string> = {
 	unknown: 'Delivery unknown. Check status and the conversation before sending again.',
 }
 
-export function RemoteWorkspace({ transport, onReconnect }: { transport: RemoteTransport; onReconnect?: () => void }) {
+export function RemoteWorkspace({
+	transport,
+	onReconnect,
+	initialDestination,
+	initialSignal,
+}: {
+	transport: RemoteTransport
+	onReconnect?: () => void
+	/** Story/test-only: the destination shown on mount (production always starts at Sessions). */
+	initialDestination?: RemoteDestination
+	/** Story/test-only: a Signals thread to open once listed. */
+	initialSignal?: number
+}) {
 	const read = useCallback((signal: AbortSignal) => transport.directory(signal), [transport])
 	const [freshness] = useState(() => new RemoteSubagentFreshnessController())
 	const receipt = useMemo(
@@ -187,6 +206,8 @@ export function RemoteWorkspace({ transport, onReconnect }: { transport: RemoteT
 			available={directory.error === null}
 			freshness={freshness}
 			favorites={favorites}
+			initialDestination={initialDestination}
+			initialSignal={initialSignal}
 		/>
 	)
 }
@@ -197,12 +218,16 @@ function Workspace({
 	available,
 	freshness,
 	favorites,
+	initialDestination,
+	initialSignal,
 }: {
 	transport: RemoteTransport
 	directory: RemoteDirectory
 	available: boolean
 	freshness: RemoteSubagentFreshnessController
 	favorites: RemoteFavoriteControls
+	initialDestination?: RemoteDestination
+	initialSignal?: number
 }) {
 	const identity = (session: RemoteSummary) => remoteSessionIdentity(directory.hostEpoch, session.target)
 	const [selected, setSelected] = useState<string | null>(null)
@@ -210,10 +235,13 @@ function Workspace({
 	selectedRef.current = selected
 	const [query, setQuery] = useState('')
 	const [scope, setScope] = useState('all')
-	const [tab, setTab] = useState<RemoteDestination>('sessions')
+	const [tab, setTab] = useState<RemoteDestination>(initialDestination ?? 'sessions')
+	const tabRef = useRef(tab)
+	tabRef.current = tab
 	const [navigationOpen, setNavigationOpen] = useState(false)
 	const navigationOpener = useRef<HTMLElement | null>(null)
 	const conversationBack = useRef<(() => void) | null>(null)
+	const signalsHistoryLeave = useRef<(() => boolean) | null>(null)
 	const modelPicker = useRef<((owner: string, opener: HTMLElement | null) => void) | null>(null)
 	const openNavigation = useCallback(() => {
 		navigationOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -230,6 +258,22 @@ function Workspace({
 	const longPress = useLongPress(setRowMenu)
 	// Nothing is read from the providers while the session list is the visible destination.
 	const usage = useRemoteUsage(transport, tab === 'usage')
+	// Fast while shown, slow for the navigation count otherwise; a host without Signals has none.
+	const signals = useRemoteSignals(transport, tab === 'signals')
+	const signalsAvailable = signals.state.status !== 'unsupported'
+	const signalsCount = useMemo(
+		() =>
+			signalsAvailable
+				? {
+						count: remoteNeedsYouCount(signals.state.threads, Date.now()),
+						more: (signals.state.response?.omitted ?? 0) > 0,
+					}
+				: { count: 0, more: false },
+		[signalsAvailable, signals.state.threads, signals.state.response],
+	)
+	useEffect(() => {
+		if (!signalsAvailable && tabRef.current === 'signals') setTab('sessions')
+	}, [signalsAvailable])
 	const drafts = useRef(new Map<string, Draft>())
 	const [imageResources] = useState(() => new ImageDraftResources())
 	const mounted = useRef(false)
@@ -273,7 +317,9 @@ function Workspace({
 			}
 			const editor = document.activeElement
 			const composing =
-				editor instanceof HTMLElement && workspace.contains(editor) && !!editor.closest('.remote-composer')
+				editor instanceof HTMLElement &&
+				workspace.contains(editor) &&
+				!!editor.closest('.remote-composer, .remote-signal-answer')
 			if (!composing && viewport.height > baseline) baseline = viewport.height
 			const bottom = viewport.offsetTop + viewport.height
 			// Focus alone also covers hardware keyboards. Only a substantial visual
@@ -446,7 +492,9 @@ function Workspace({
 	}, [historyOwner, selected, session])
 	useEffect(() => {
 		function onKeyDown(event: KeyboardEvent) {
-			if (event.key !== 'Escape' || event.defaultPrevented || !selectedRef.current) return
+			// Another destination may be shown over a kept conversation: Escape is not its Back there.
+			if (event.key !== 'Escape' || event.defaultPrevented || !selectedRef.current || tabRef.current !== 'sessions')
+				return
 			const target = event.target
 			if (
 				target instanceof HTMLElement &&
@@ -493,7 +541,10 @@ function Workspace({
 		if (!prior || backPending.current) return
 		if (historyOwned.current) {
 			backPending.current = true
-			history.back()
+			// A Signals page entry copied over ours (reached again through Forward) sits on top:
+			// leave both in one traversal, or Back would land on our own entry and re-select.
+			const state = history.state
+			history.go(state?.[SIGNAL_HISTORY_KEY] !== undefined && state?.[REMOTE_HISTORY_KEY] === historyOwner ? -2 : -1)
 			return
 		}
 		setSelected(null)
@@ -504,206 +555,242 @@ function Workspace({
 	}
 	function chooseDestination(destination: RemoteDestination) {
 		setNavigationOpen(false)
-		if (destination === 'usage') {
-			setTab('usage')
+		// Leaving Signals with its page entry on top: consume it here, never leave a dead (or a
+		// conversation-owning) copy for the next Back to land on.
+		const signalEntry = tabRef.current === 'signals' && destination !== 'signals' && !!signalsHistoryLeave.current?.()
+		if (destination === 'usage' || destination === 'signals') {
+			if (signalEntry) history.back()
+			setTab(destination)
 			return
 		}
 		setTab('sessions')
+		if (signalEntry) {
+			if (selectedRef.current && historyOwned.current && !backPending.current) {
+				// The Signals entry sits on the conversation's own: one traversal past both.
+				backPending.current = true
+				history.go(-2)
+				return
+			}
+			history.back()
+			if (selectedRef.current) back()
+			else requestAnimationFrame(() => directoryHeading.current?.focus({ preventScroll: true }))
+			return
+		}
 		if (conversationBack.current) conversationBack.current()
 		else if (selectedRef.current) back()
 		else requestAnimationFrame(() => directoryHeading.current?.focus({ preventScroll: true }))
 	}
 	return (
-		<main ref={workspaceRef} className="remote-workspace" data-open={!!session} data-tab={tab}>
-			<aside ref={directoryRef} className="remote-directory" aria-label="Session directory" hidden={tab !== 'sessions'}>
-				<header className="remote-navigation-header">
-					<RemoteNavigationTrigger onOpen={openNavigation} />
-					<h1>Sessions</h1>
-				</header>
-				<div ref={directoryBody} className="remote-directory-body">
-					<div className="remote-filters">
-						<label className="sr-only" htmlFor="remote-search">
-							Search live conversations
-						</label>
-						<input
-							id="remote-search"
-							type="search"
-							placeholder="Search live conversations"
-							value={query}
-							onChange={event => {
-								setQuery(event.target.value)
-							}}
-						/>
-						{(scopes.length > 1 || scope !== 'all') && (
-							<label className="remote-scope-filter" htmlFor="remote-scope">
-								<span>Live session scope</span>
-								<select id="remote-scope" value={scope} onChange={event => setScope(event.target.value)}>
-									<option value="all">All authorized scopes</option>
-									{scopes.map(id => (
-										<option key={id} value={id}>
-											{id === 'personal' ? 'Personal' : `Profile ${id.slice(0, 8)}`}
-										</option>
-									))}
-								</select>
+		<RemoteSignalsCount.Provider value={signalsCount}>
+			<main ref={workspaceRef} className="remote-workspace" data-open={!!session} data-tab={tab}>
+				<aside
+					ref={directoryRef}
+					className="remote-directory"
+					aria-label="Session directory"
+					hidden={tab !== 'sessions'}
+				>
+					<header className="remote-navigation-header">
+						<RemoteNavigationTrigger onOpen={openNavigation} />
+						<h1>Sessions</h1>
+					</header>
+					<div ref={directoryBody} className="remote-directory-body">
+						<div className="remote-filters">
+							<label className="sr-only" htmlFor="remote-search">
+								Search live conversations
 							</label>
-						)}
-					</div>
-					<div>
-						{!available && (
-							<output className="remote-notice">
-								Disconnected — showing last known sessions. No commands will be sent.
-							</output>
-						)}
-						{favorites.error && (
-							<p className="remote-note">
-								<output>{favorites.error}</output>
-							</p>
-						)}
-						{pinned.length > 0 && (
-							<>
-								<h2 className="remote-section-heading">Pinned</h2>
-								<nav className="remote-session-list" aria-label="Pinned sessions">
-									{pinned.map(value => (
-										<div key={identity(value)} className="remote-session-entry" {...longPress(identity(value))}>
-											<button
-												type="button"
-												className="remote-session-row"
-												data-session-key={identity(value)}
-												aria-current={selected === identity(value) ? 'page' : undefined}
-												onClick={() => select(value)}
-											>
-												<RemoteSessionInfo
-													session={value}
-													status={remoteSessionStatus(
-														value.activity,
-														available && value.connected,
-														freshness.resolve(
-															directory.hostEpoch,
-															value.target,
-															value.revision,
-															available && value.connected,
-															value.subagents,
-														),
-													)}
-													variant="row"
-												/>
-											</button>
-											{rowMenu === identity(value) && favoriteEntries.has(identity(value)) && (
-												<RemoteSessionMenu
-													title={describeRemoteSession(value).title}
-													favorite={favoriteEntries.get(identity(value))?.favorite ?? false}
-													canEdit={favorites.available && (favoriteEntries.get(identity(value))?.canEdit ?? false)}
-													busy={favorites.pending !== null}
-													onClose={closeRowMenu}
-													onToggle={() => {
-														favorites.setFavorite(value.target, !favoriteEntries.get(identity(value))?.favorite)
-														closeRowMenu()
-													}}
-												/>
-											)}
-										</div>
-									))}
-								</nav>
-							</>
-						)}
-						<h2 ref={directoryHeading} className="remote-section-heading" tabIndex={-1}>
-							Live sessions
-						</h2>
-						<nav className="remote-session-list" aria-label="Live sessions">
-							{unpinned.map(value => (
-								<div key={identity(value)} className="remote-session-entry" {...longPress(identity(value))}>
-									<button
-										type="button"
-										className="remote-session-row"
-										data-session-key={identity(value)}
-										aria-current={selected === identity(value) ? 'page' : undefined}
-										onClick={() => select(value)}
-									>
-										<RemoteSessionInfo
-											session={value}
-											status={remoteSessionStatus(
-												value.activity,
-												available && value.connected,
-												freshness.resolve(
-													directory.hostEpoch,
-													value.target,
-													value.revision,
-													available && value.connected,
-													value.subagents,
-												),
-											)}
-											variant="row"
-										/>
-									</button>
-									{rowMenu === identity(value) && favoriteEntries.has(identity(value)) && (
-										<RemoteSessionMenu
-											title={describeRemoteSession(value).title}
-											favorite={favoriteEntries.get(identity(value))?.favorite ?? false}
-											canEdit={favorites.available && (favoriteEntries.get(identity(value))?.canEdit ?? false)}
-											busy={favorites.pending !== null}
-											onClose={closeRowMenu}
-											onToggle={() => {
-												favorites.setFavorite(value.target, !favoriteEntries.get(identity(value))?.favorite)
-												closeRowMenu()
-											}}
-										/>
-									)}
-								</div>
-							))}
-							{visible.length === 0 && (
-								<p className="remote-note">No matching live sessions. Clear the filter or enroll a terminal locally.</p>
+							<input
+								id="remote-search"
+								type="search"
+								placeholder="Search live conversations"
+								value={query}
+								onChange={event => {
+									setQuery(event.target.value)
+								}}
+							/>
+							{(scopes.length > 1 || scope !== 'all') && (
+								<label className="remote-scope-filter" htmlFor="remote-scope">
+									<span>Live session scope</span>
+									<select id="remote-scope" value={scope} onChange={event => setScope(event.target.value)}>
+										<option value="all">All authorized scopes</option>
+										{scopes.map(id => (
+											<option key={id} value={id}>
+												{id === 'personal' ? 'Personal' : `Profile ${id.slice(0, 8)}`}
+											</option>
+										))}
+									</select>
+								</label>
 							)}
-						</nav>
+						</div>
+						<div>
+							{!available && (
+								<output className="remote-notice">
+									Disconnected — showing last known sessions. No commands will be sent.
+								</output>
+							)}
+							{favorites.error && (
+								<p className="remote-note">
+									<output>{favorites.error}</output>
+								</p>
+							)}
+							{pinned.length > 0 && (
+								<>
+									<h2 className="remote-section-heading">Pinned</h2>
+									<nav className="remote-session-list" aria-label="Pinned sessions">
+										{pinned.map(value => (
+											<div key={identity(value)} className="remote-session-entry" {...longPress(identity(value))}>
+												<button
+													type="button"
+													className="remote-session-row"
+													data-session-key={identity(value)}
+													aria-current={selected === identity(value) ? 'page' : undefined}
+													onClick={() => select(value)}
+												>
+													<RemoteSessionInfo
+														session={value}
+														status={remoteSessionStatus(
+															value.activity,
+															available && value.connected,
+															freshness.resolve(
+																directory.hostEpoch,
+																value.target,
+																value.revision,
+																available && value.connected,
+																value.subagents,
+															),
+														)}
+														variant="row"
+													/>
+												</button>
+												{rowMenu === identity(value) && favoriteEntries.has(identity(value)) && (
+													<RemoteSessionMenu
+														title={describeRemoteSession(value).title}
+														favorite={favoriteEntries.get(identity(value))?.favorite ?? false}
+														canEdit={favorites.available && (favoriteEntries.get(identity(value))?.canEdit ?? false)}
+														busy={favorites.pending !== null}
+														onClose={closeRowMenu}
+														onToggle={() => {
+															favorites.setFavorite(value.target, !favoriteEntries.get(identity(value))?.favorite)
+															closeRowMenu()
+														}}
+													/>
+												)}
+											</div>
+										))}
+									</nav>
+								</>
+							)}
+							<h2 ref={directoryHeading} className="remote-section-heading" tabIndex={-1}>
+								Live sessions
+							</h2>
+							<nav className="remote-session-list" aria-label="Live sessions">
+								{unpinned.map(value => (
+									<div key={identity(value)} className="remote-session-entry" {...longPress(identity(value))}>
+										<button
+											type="button"
+											className="remote-session-row"
+											data-session-key={identity(value)}
+											aria-current={selected === identity(value) ? 'page' : undefined}
+											onClick={() => select(value)}
+										>
+											<RemoteSessionInfo
+												session={value}
+												status={remoteSessionStatus(
+													value.activity,
+													available && value.connected,
+													freshness.resolve(
+														directory.hostEpoch,
+														value.target,
+														value.revision,
+														available && value.connected,
+														value.subagents,
+													),
+												)}
+												variant="row"
+											/>
+										</button>
+										{rowMenu === identity(value) && favoriteEntries.has(identity(value)) && (
+											<RemoteSessionMenu
+												title={describeRemoteSession(value).title}
+												favorite={favoriteEntries.get(identity(value))?.favorite ?? false}
+												canEdit={favorites.available && (favoriteEntries.get(identity(value))?.canEdit ?? false)}
+												busy={favorites.pending !== null}
+												onClose={closeRowMenu}
+												onToggle={() => {
+													favorites.setFavorite(value.target, !favoriteEntries.get(identity(value))?.favorite)
+													closeRowMenu()
+												}}
+											/>
+										)}
+									</div>
+								))}
+								{visible.length === 0 && (
+									<p className="remote-note">
+										No matching live sessions. Clear the filter or enroll a terminal locally.
+									</p>
+								)}
+							</nav>
+						</div>
+						<p className="sr-only" aria-live="polite">
+							{announcement}
+						</p>
 					</div>
-					<p className="sr-only" aria-live="polite">
-						{announcement}
-					</p>
-				</div>
-			</aside>
-			{tab === 'usage' && <RemoteUsagePanel state={usage} onOpenNavigation={openNavigation} />}
-			{tab === 'sessions' &&
-				(session && selectedDraft ? (
-					<Conversation
-						key={identity(session)}
-						transport={transport}
-						session={session}
-						hostEpoch={directory.hostEpoch}
-						available={available}
-						draft={selectedDraft}
-						notifySettlement={notifySettlement}
-						onBack={back}
+				</aside>
+				{tab === 'usage' && <RemoteUsagePanel state={usage} onOpenNavigation={openNavigation} />}
+				{tab === 'signals' && signalsAvailable && (
+					<RemoteSignals
+						state={signals.state}
+						controller={signals.controller}
+						initialThread={initialSignal}
 						onOpenNavigation={openNavigation}
-						navigationBack={conversationBack}
-						informationBack={informationBack}
-						modelPicker={modelPicker}
-						imageResources={imageResources}
+						navigationOpen={navigationOpen}
+						historyLeave={signalsHistoryLeave}
 					/>
-				) : (
-					<section className="remote-empty remote-unselected">
-						<h2>Choose a session</h2>
-						<p>Read and control the same Pi conversation without restarting its terminal.</p>
-					</section>
-				))}
-			{navigationOpen && (
-				<RemoteNavigationMenu
-					current={tab}
-					onClose={closeNavigation}
-					onSelect={chooseDestination}
-					conversationTitle={
-						tab === 'sessions' && session && selectedDraft ? describeRemoteSession(session).title : undefined
-					}
-					onModel={
-						tab === 'sessions' && session && selectedDraft
-							? () => {
-									if (selectedRef.current !== identity(session) || !modelPicker.current) return
-									modelPicker.current(selectedRef.current, navigationOpener.current)
-									setNavigationOpen(false)
-								}
-							: undefined
-					}
-				/>
-			)}
-		</main>
+				)}
+				{tab === 'sessions' &&
+					(session && selectedDraft ? (
+						<Conversation
+							key={identity(session)}
+							transport={transport}
+							session={session}
+							hostEpoch={directory.hostEpoch}
+							available={available}
+							draft={selectedDraft}
+							notifySettlement={notifySettlement}
+							onBack={back}
+							onOpenNavigation={openNavigation}
+							navigationBack={conversationBack}
+							informationBack={informationBack}
+							modelPicker={modelPicker}
+							imageResources={imageResources}
+						/>
+					) : (
+						<section className="remote-empty remote-unselected">
+							<h2>Choose a session</h2>
+							<p>Read and control the same Pi conversation without restarting its terminal.</p>
+						</section>
+					))}
+				{navigationOpen && (
+					<RemoteNavigationMenu
+						current={tab}
+						onClose={closeNavigation}
+						onSelect={chooseDestination}
+						signals={signalsAvailable}
+						conversationTitle={
+							tab === 'sessions' && session && selectedDraft ? describeRemoteSession(session).title : undefined
+						}
+						onModel={
+							tab === 'sessions' && session && selectedDraft
+								? () => {
+										if (selectedRef.current !== identity(session) || !modelPicker.current) return
+										modelPicker.current(selectedRef.current, navigationOpener.current)
+										setNavigationOpen(false)
+									}
+								: undefined
+						}
+					/>
+				)}
+			</main>
+		</RemoteSignalsCount.Provider>
 	)
 }
 

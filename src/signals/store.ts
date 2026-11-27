@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { boundText, oneLine } from '../agent-dock/text.js'
+import { SIGNALS_UNCONFIRMED_MS } from '../remote/signals-protocol.js'
 import {
 	SIGNAL_AGENT_KINDS,
 	SIGNAL_ASK_KEY,
@@ -18,6 +19,7 @@ import {
 	SIGNAL_LIMITS,
 	SIGNAL_OWNERS,
 	SIGNAL_POLL_SOURCES,
+	SIGNAL_REPLY_VIA,
 	SIGNAL_ROUTES,
 	SIGNAL_SOURCES,
 	SIGNAL_SOURCE_STATUSES,
@@ -39,6 +41,7 @@ import {
 	type SignalOwner,
 	type SignalPollResult,
 	type SignalPollSource,
+	type SignalReplyVia,
 	type SignalRouteHow,
 	type SignalSource,
 	type SignalSourceHealth,
@@ -171,6 +174,8 @@ interface ThreadRow {
 	ask_terminal: string | null
 	reply: string | null
 	reply_at: string | null
+	reply_via?: string | null
+	reply_claimed_at?: string | null
 	sender: string | null
 	sender_address: string | null
 	created_at: string
@@ -369,6 +374,32 @@ function isoTime(value: string): string | null {
 	return Number.isFinite(ms) ? new Date(ms).toISOString() : null
 }
 
+/** Two ISO times naming the same instant (exact text, or both parse to the same millisecond). */
+function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+	if (typeof a !== 'string' || typeof b !== 'string') return false
+	if (a === b) return true
+	const left = Date.parse(a)
+	return Number.isFinite(left) && left === Date.parse(b)
+}
+
+/** A reply typed into the asking agent at or after it was written (`routed {how:'replied'}`). */
+function replyDelivered(row: ThreadRow): boolean {
+	if (row.reply_at === null || row.routed_how !== 'replied' || row.routed_at === null) return false
+	const replied = Date.parse(row.routed_at)
+	const written = Date.parse(row.reply_at)
+	return Number.isFinite(replied) && Number.isFinite(written) && replied >= written
+}
+
+/**
+ * Helm on the Mac claimed this phone reply less than `SIGNALS_UNCONFIRMED_MS` ago and has not
+ * confirmed it typed in: it may be typing it right now. An unreadable claim time counts as old.
+ */
+function claimFresh(row: ThreadRow, now: Date): boolean {
+	if (row.reply_via !== 'remote' || (row.reply_claimed_at ?? null) === null || replyDelivered(row)) return false
+	const claimed = Date.parse(row.reply_claimed_at as string)
+	return Number.isFinite(claimed) && now.getTime() - claimed < SIGNALS_UNCONFIRMED_MS
+}
+
 function oneOf<T extends string>(values: readonly T[], value: unknown): value is T {
 	return typeof value === 'string' && (values as readonly string[]).includes(value)
 }
@@ -477,6 +508,8 @@ export function toSignalThread(row: ThreadRow): SignalThread {
 		askTerminal: row.ask_terminal ?? null,
 		reply: row.reply ?? null,
 		replyAt: row.reply_at ?? null,
+		replyVia: oneOf(SIGNAL_REPLY_VIA, row.reply_via) ? row.reply_via : null,
+		replyClaimedAt: row.reply_claimed_at ?? null,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	}
@@ -970,16 +1003,25 @@ export class SignalStore {
 		})
 	}
 
-	setRouted(id: number, routed: { agent: string; how: SignalRouteHow }, now: Date): SignalThread {
+	/**
+	 * Records where the column sent the thread. A `replied` receipt with `replyAt` is bound to that
+	 * reply: refused (conflict, nothing recorded) unless it is still the thread's, so a late receipt
+	 * for an earlier answer never marks a newer one as typed in.
+	 */
+	setRouted(id: number, routed: { agent: string; how: SignalRouteHow; replyAt?: string }, now: Date): SignalThread {
 		const at = now.toISOString()
 		const agent = clean(String(routed.agent ?? ''), SIGNAL_LIMITS.agent)
 		if (agent === '') throw new SignalInvalidError('Agent name is empty')
 		if (!oneOf(SIGNAL_ROUTES, routed.how)) throw new SignalInvalidError('Unknown route')
+		if (routed.replyAt !== undefined && routed.how !== 'replied')
+			throw new SignalInvalidError('replyAt binds only a replied route')
 		return this.transaction(() => {
 			const row = this.requireRow(id)
 			// `replied` means Jakub's answer was typed into the asking agent: an answer has no reply.
 			if (routed.how === 'replied' && (row.source !== 'agent' || row.kind !== 'ask'))
 				throw new SignalInvalidError('Only an agent ask is replied to')
+			if (routed.replyAt !== undefined && (row.reply === null || !sameInstant(row.reply_at, routed.replyAt)))
+				throw new SignalConflictError('The reply changed since it was typed in')
 			const state = row.state === 'new' ? 'seen' : row.state
 			this.db
 				.prepare(
@@ -1149,7 +1191,7 @@ export class SignalStore {
 						`UPDATE signal_threads SET kind = ?, reasons = ?, title = ?, head = ?, body = ?, links = ?, choices = ?, ref = ?,
 						   full_ref = ?, actor = ?, ask_terminal = ?, activity_key = ?, last_activity_at = ?, state = 'new',
 						   snoozed_until = NULL, closed_reason = NULL, closed_by = NULL, reply = NULL, reply_at = NULL,
-						   routed_agent = NULL, routed_how = NULL, routed_at = NULL, updated_at = ?
+						   reply_via = NULL, reply_claimed_at = NULL, routed_agent = NULL, routed_how = NULL, routed_at = NULL, updated_at = ?
 						 WHERE id = ?`,
 					)
 					.run(
@@ -1214,12 +1256,21 @@ export class SignalStore {
 	 * says so in its closed reason. `by` is who asks (`closed_by`). Already done without a note
 	 * changes nothing.
 	 */
-	done(id: number, note: string | undefined, now: Date, by: SignalCloser = 'agent'): SignalThread {
+	done(
+		id: number,
+		note: string | undefined,
+		now: Date,
+		by: SignalCloser = 'agent',
+		expectedActivityAt?: string,
+	): SignalThread {
 		const at = now.toISOString()
 		const text = note === undefined ? null : clean(String(note), SIGNAL_LIMITS.note)
 		if (text === '') throw new SignalInvalidError('Note is empty')
 		return this.transaction(() => {
 			const row = this.requireRow(id)
+			// Remote: the phone closes only what it showed; a thread with newer activity is not that one.
+			if (expectedActivityAt !== undefined && !sameInstant(row.last_activity_at, expectedActivityAt))
+				throw new SignalConflictError('The thread changed since it was shown')
 			const closing = row.state !== 'done'
 			if (!closing && text === null) return toSignalThread(row)
 			if (closing) {
@@ -1245,24 +1296,104 @@ export class SignalStore {
 
 	/**
 	 * Jakub's answer to an ask, kept on the thread whether or not it reaches the agent. new → seen.
-	 * The event says that he answered, never what (`helm signal show` reads the text).
+	 * The event says that he answered (and where: `via`), never what (`helm signal show` reads the
+	 * text). `via` records where it was written (`helm` delivers it itself, a `remote` one waits for
+	 * Helm on the Mac); either clears an earlier claim. With `expectedActivityAt` (the phone) the ask
+	 * must still be the one shown (else conflict) and open, and a `remote` answer is refused
+	 * (conflict) while Helm on the Mac holds a fresh claim on an earlier phone answer (see `claimFresh`).
 	 */
-	reply(id: number, text: string, now: Date): SignalThread {
+	reply(id: number, text: string, now: Date, via: SignalReplyVia = 'helm', expectedActivityAt?: string): SignalThread {
 		const at = now.toISOString()
 		const answer = cleanMultiline(text, SIGNAL_LIMITS.reply, SIGNAL_REPLY_LINES)
+		if (!oneOf(SIGNAL_REPLY_VIA, via)) throw new SignalInvalidError('Unknown reply origin')
 		return this.transaction(() => {
 			const row = this.requireRow(id)
 			if (row.source !== 'agent') throw new SignalInvalidError('Only agent asks take a reply')
 			if (row.kind === 'answer') throw new SignalInvalidError('An answer takes no reply')
 			if (answer === null) throw new SignalInvalidError('The reply is empty')
+			if (expectedActivityAt !== undefined) {
+				if (!sameInstant(row.last_activity_at, expectedActivityAt))
+					throw new SignalConflictError('The ask changed since it was shown')
+				if (row.state === 'done') throw new SignalInvalidError('The ask is closed')
+				// Another device's answer is being typed in: never replace it mid-typing. Once the claim
+				// is older than SIGNALS_UNCONFIRMED_MS (unconfirmed) a new answer replaces it.
+				if (via === 'remote' && claimFresh(row, now))
+					throw new SignalConflictError('Helm on the Mac is typing the earlier answer')
+			}
 			const state = row.state === 'new' ? 'seen' : row.state
 			this.db
-				.prepare('UPDATE signal_threads SET reply = ?, reply_at = ?, state = ?, updated_at = ? WHERE id = ?')
-				.run(answer, at, state, at, id)
-			this.insertEvent(id, 'reply', { owner: row.owner, state }, at)
+				.prepare(
+					`UPDATE signal_threads SET reply = ?, reply_at = ?, reply_via = ?, reply_claimed_at = NULL, state = ?,
+					   updated_at = ?
+					 WHERE id = ?`,
+				)
+				.run(answer, at, via, state, at, id)
+			this.insertEvent(id, 'reply', { owner: row.owner, state, via }, at)
 			this.pruneEvents()
 			return toSignalThread(this.requireRow(id))
 		})
+	}
+
+	/**
+	 * Helm on the Mac takes a phone reply (`reply_via = 'remote'`) for typing into the asking agent.
+	 * `replyAt` is the reply it read. Refused (conflict) unless that reply is still the thread's,
+	 * came from the phone, is not claimed yet, the ask is open and the reply was not typed in already:
+	 * a claim is never taken twice, so a restart or an unconfirmed send never types it twice.
+	 */
+	claimReply(id: number, replyAt: string, now: Date): SignalThread {
+		const at = now.toISOString()
+		return this.transaction(() => {
+			const row = this.requireRow(id)
+			if (row.source !== 'agent' || row.kind !== 'ask') throw new SignalInvalidError('Only an agent ask takes a reply')
+			if (row.reply === null || !sameInstant(row.reply_at, replyAt))
+				throw new SignalConflictError('The reply changed since it was read')
+			if (row.reply_via !== 'remote') throw new SignalConflictError('The reply was not written from Remote')
+			if ((row.reply_claimed_at ?? null) !== null) throw new SignalConflictError('The reply is already claimed')
+			if (row.state === 'done') throw new SignalConflictError('The ask is closed')
+			if (replyDelivered(row)) throw new SignalConflictError('The reply was already delivered')
+			this.db.prepare('UPDATE signal_threads SET reply_claimed_at = ?, updated_at = ? WHERE id = ?').run(at, at, id)
+			return toSignalThread(this.requireRow(id))
+		})
+	}
+
+	/**
+	 * Gives a claim back after a refusal known not to have typed anything, so the next tick may try
+	 * again. Refused (conflict) unless that phone reply is still the thread's, claimed and not delivered.
+	 */
+	releaseReplyClaim(id: number, replyAt: string, now: Date): SignalThread {
+		const at = now.toISOString()
+		return this.transaction(() => {
+			const row = this.requireRow(id)
+			if (row.source !== 'agent' || row.kind !== 'ask') throw new SignalInvalidError('Only an agent ask takes a reply')
+			if (row.reply === null || !sameInstant(row.reply_at, replyAt))
+				throw new SignalConflictError('The reply changed since it was read')
+			if (row.reply_via !== 'remote') throw new SignalConflictError('The reply was not written from Remote')
+			if ((row.reply_claimed_at ?? null) === null) throw new SignalConflictError('The reply is not claimed')
+			if (replyDelivered(row)) throw new SignalConflictError('The reply was already delivered')
+			this.db
+				.prepare('UPDATE signal_threads SET reply_claimed_at = NULL, updated_at = ? WHERE id = ?')
+				.run(row.state === 'done' ? row.updated_at : at, id)
+			return toSignalThread(this.requireRow(id))
+		})
+	}
+
+	/** Not-done threads (the Remote list counts what it leaves out). */
+	openCount(): number {
+		const row = this.db.prepare("SELECT COUNT(*) AS n FROM signal_threads WHERE state <> 'done'").get() as {
+			n: number
+		}
+		return row.n
+	}
+
+	/** Done threads closed (updated) at or after `since`, newest activity first, at most `limit`. */
+	doneSince(since: Date, limit: number): SignalThread[] {
+		const rows = this.db
+			.prepare(
+				`SELECT * FROM signal_threads WHERE state = 'done' AND updated_at >= ?
+				 ORDER BY last_activity_at DESC, id DESC LIMIT ?`,
+			)
+			.all(since.toISOString(), Math.max(0, Math.min(limit, SIGNAL_LIST_CAP))) as ThreadRow[]
+		return rows.map(toSignalThread)
 	}
 
 	/**

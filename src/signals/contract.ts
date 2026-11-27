@@ -66,6 +66,13 @@ export type SignalRouteHow = (typeof SIGNAL_ROUTES)[number]
 export const SIGNAL_CLOSERS = ['jakub', 'agent'] as const
 export type SignalCloser = (typeof SIGNAL_CLOSERS)[number]
 
+/**
+ * Where Jakub's answer to an agent ask was written: `helm` = the desktop Signals column (which
+ * delivers it to the asking agent itself), `remote` = the phone (Helm on the Mac delivers it later).
+ */
+export const SIGNAL_REPLY_VIA = ['helm', 'remote'] as const
+export type SignalReplyVia = (typeof SIGNAL_REPLY_VIA)[number]
+
 /** Bounds (UTF-16 code units) applied by the store before anything is persisted or served. */
 export const SIGNAL_LIMITS = {
 	ref: 80,
@@ -229,6 +236,16 @@ export interface SignalThread {
 	/** Agent asks only: Jakub's answer (kept on the thread whether or not it was delivered) and when. */
 	reply: string | null
 	replyAt: string | null
+	/**
+	 * Agent asks with a reply: where it was written (see {@link SIGNAL_REPLY_VIA}); null without a
+	 * reply or for a reply written before this was recorded. Absent from a daemon older than this field.
+	 */
+	replyVia?: SignalReplyVia | null
+	/**
+	 * A phone reply (`replyVia: 'remote'`) Helm on the Mac took for typing into the asking agent: when.
+	 * Never re-taken, so a reply is never typed twice. Absent from a daemon older than this field.
+	 */
+	replyClaimedAt?: string | null
 	createdAt: string
 	updatedAt: string
 }
@@ -381,10 +398,19 @@ export type SignalUpdate = z.infer<typeof signalUpdateSchema>
 export const signalNoteSchema = z.object({ note: z.string().trim().min(1).max(SIGNAL_LIMITS.note) }).strict()
 export type SignalNote = z.infer<typeof signalNoteSchema>
 
-/** `POST /api/signals/:id/routed` — the column sent the thread to an agent / started one. */
+/**
+ * `POST /api/signals/:id/routed` — the column sent the thread to an agent / started one. A `replied`
+ * receipt may name the reply it typed in (`replyAt`, as read): a newer reply refuses it (409), so a
+ * late receipt for an earlier answer never marks a newer one delivered. Absent = any reply (older Helm).
+ */
 export const signalRoutedSchema = z
-	.object({ agent: z.string().trim().min(1).max(SIGNAL_LIMITS.agent), how: z.enum(SIGNAL_ROUTES) })
+	.object({
+		agent: z.string().trim().min(1).max(SIGNAL_LIMITS.agent),
+		how: z.enum(SIGNAL_ROUTES),
+		replyAt: z.string().datetime({ offset: true }).optional(),
+	})
 	.strict()
+	.refine(body => body.replyAt === undefined || body.how === 'replied', 'replyAt binds only a replied route')
 export type SignalRouted = z.infer<typeof signalRoutedSchema>
 
 // ---------- agent asks ----------
@@ -486,6 +512,13 @@ export interface SignalSlackMuteResult {
 	unincluded: boolean
 	threadIds: number[]
 }
+
+/**
+ * `POST /api/signals/:id/reply-claim` and `…/reply-claim/release` (Helm only): Helm on the Mac takes
+ * (or gives back) a phone reply for typing. `replyAt` is the reply it read: a newer reply refuses (409).
+ */
+export const signalReplyClaimSchema = z.object({ replyAt: z.string().datetime({ offset: true }) }).strict()
+export type SignalReplyClaim = z.infer<typeof signalReplyClaimSchema>
 
 /**
  * `POST /api/signals/:id/answered` (Helm only): Jakub sent a prompt into the ask's Okena terminal

@@ -8,6 +8,8 @@ for (const [name, viewport] of [
 	['phone', PHONE],
 	['desktop', DESKTOP],
 ] as const) {
+	// The Usage story's host has no Signals capability: its drawer has no Signals item (remote-signals.spec.ts
+	// covers the three-item drawer).
 	test(`navigation menu offers Sessions and Usage, and only Usage reads provider limits (${name})`, async ({
 		page,
 	}) => {
