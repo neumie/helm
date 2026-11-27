@@ -336,8 +336,10 @@ export interface RemoteSignalsState {
 	/** Single-thread reads (full bodies), by id. */
 	details: ReadonlyMap<number, RemoteSignalThread>
 	writes: ReadonlyMap<number, SignalWrite>
-	/** This device may answer, close and mark seen. A write refused as `forbidden` turns it off. */
+	/** This device may close and mark seen. A write refused as `forbidden` turns it off. */
 	canAnswer: boolean
+	/** This device may also send an answer to an ask (grant `answer` and `prompt`). */
+	canReply: boolean
 }
 
 const INITIAL: RemoteSignalsState = {
@@ -348,6 +350,7 @@ const INITIAL: RemoteSignalsState = {
 	details: new Map(),
 	writes: new Map(),
 	canAnswer: false,
+	canReply: false,
 }
 
 export interface SignalsClock {
@@ -583,6 +586,7 @@ export class RemoteSignalsController {
 			this.retired ||
 			!response ||
 			!this.state.canAnswer ||
+			(kind === 'reply' && !this.state.canReply) ||
 			!supported ||
 			current?.status === 'sending' ||
 			current?.status === 'unknown'
@@ -630,7 +634,9 @@ export class RemoteSignalsController {
 					this.retire()
 					return settled
 				}
-				if (words.reason === 'forbidden') this.state = { ...this.state, canAnswer: false }
+				if (words.reason === 'forbidden')
+					this.state =
+						kind === 'reply' ? { ...this.state, canReply: false } : { ...this.state, canAnswer: false, canReply: false }
 				this.writes.set(id, settled)
 				this.republish()
 				if (words.reason === 'stale' || words.reason === 'not_found') {
@@ -753,7 +759,14 @@ export class RemoteSignalsController {
 				!dropped && sameList(this.state.response, response) && !this.state.stale && this.state.status === 'ready'
 			if (unchanged) return
 			// The host's grant decides; a write refused as forbidden is corrected by this read too.
-			this.state = { ...this.state, status: 'ready', response, stale: false, canAnswer: response.canAnswer }
+			this.state = {
+				...this.state,
+				status: 'ready',
+				response,
+				stale: false,
+				canAnswer: response.canAnswer,
+				canReply: response.canReply,
+			}
 			this.republish()
 		} catch (error) {
 			if (generation !== this.generation) return

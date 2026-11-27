@@ -668,12 +668,13 @@ export class RemoteHost {
 	/**
 	 * Jakub's Signals inbox, read through the Signals-only daemon client. Personal, not tied to a
 	 * Pi session: authority is checked with scope null, like the catalog. Reading needs `read`,
-	 * every write needs `answer`. No body is logged.
+	 * every write needs `answer`, and a reply also needs `prompt` (it is typed into an agent's
+	 * terminal). No body is logged.
 	 */
 	private installSignalRoutes(): void {
 		const negotiated = (c: { req: { header(name: string): string | undefined } }) =>
 			this.options.signals !== undefined && c.req.header(SIGNALS_HEADER) === '1'
-		const signalAllowed = (principal: RemotePrincipal | undefined, operation: 'read' | 'answer') =>
+		const signalAllowed = (principal: RemotePrincipal | undefined, operation: 'read' | 'answer' | 'prompt') =>
 			!this.access || (!!principal && this.access.allows(principal, null, operation))
 		// Every await is a chance for the device or host to lose authority: re-attest the same
 		// device, grant revision and host epoch before anything leaves.
@@ -723,6 +724,7 @@ export class RemoteHost {
 				...read.value,
 				hostEpoch: this.epoch,
 				canAnswer: signalAllowed(authorization.principal, 'answer'),
+				canReply: signalAllowed(authorization.principal, 'answer') && signalAllowed(authorization.principal, 'prompt'),
 			})
 			if (!response.success) return c.json({ error: 'unavailable' }, 503)
 			c.header(SIGNALS_HEADER, '1')
@@ -772,6 +774,7 @@ export class RemoteHost {
 				if (id === null || !input.success) return c.json({ error: 'invalid' }, 400)
 				if (input.data.hostEpoch !== this.epoch) return c.json({ error: 'stale_target' }, 409)
 				if (!signalAllowed(principal, 'answer')) return c.json({ error: 'forbidden' }, 403)
+				if (action === 'reply' && !signalAllowed(principal, 'prompt')) return c.json({ error: 'forbidden' }, 403)
 				const result = await run(signals, id, input.data)
 				if (!current(c.req.raw, admitted, epoch)) return c.json({ error: 'unauthorized' }, 401)
 				if (!result.ok) {

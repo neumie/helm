@@ -151,8 +151,13 @@ export type RemoteSignalList = z.infer<typeof remoteSignalListSchema>
 export const remoteSignalsResponseSchema = remoteSignalListSchema
 	.extend({
 		hostEpoch: z.string().uuid(),
-		/** This device may answer, close and mark seen (grant operation `answer`). */
+		/** This device may close and mark seen (grant operation `answer`). */
 		canAnswer: z.boolean(),
+		/**
+		 * This device may also send an answer to an ask (grant operations `answer` AND `prompt`): the
+		 * answer is typed into the asking agent's terminal, which is a prompt in effect.
+		 */
+		canReply: z.boolean(),
 	})
 	.strict()
 export type RemoteSignalsResponse = z.infer<typeof remoteSignalsResponseSchema>

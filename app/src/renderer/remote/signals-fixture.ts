@@ -400,6 +400,7 @@ export function enableSignalsFixture(transport: RemoteTransport, options: Signal
 			filteredCount: 3,
 			hostEpoch,
 			canAnswer: options.readOnly !== true,
+			canReply: options.readOnly !== true,
 		}
 		return value
 	}

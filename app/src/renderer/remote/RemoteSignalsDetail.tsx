@@ -79,7 +79,7 @@ function useSignalAnswer(thread: RemoteSignalThread, state: RemoteSignalsState, 
 	// now could land beside it, so it waits until that one is in (the daemon also refuses a new
 	// answer while one is being typed). `unconfirmed` is not in progress: a new answer replaces it.
 	const delivering = thread.replyState === 'pending' || thread.replyState === 'sending'
-	const answerable = isAgentAsk(thread) && thread.canReply && state.canAnswer
+	const answerable = isAgentAsk(thread) && thread.canReply && state.canAnswer && state.canReply
 	const setDraft = (text: string) => {
 		setLocal(text)
 		controller.setDraft(id, text)

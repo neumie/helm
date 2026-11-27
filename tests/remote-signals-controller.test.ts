@@ -65,6 +65,7 @@ function list(threads: RemoteSignalThread[]): RemoteSignalsResponse {
 		filteredCount: 0,
 		hostEpoch: EPOCH,
 		canAnswer: true,
+		canReply: true,
 	}
 }
 

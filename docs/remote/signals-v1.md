@@ -69,8 +69,9 @@ Helm on the Mac (Electron main) ──local control token──▶ daemon: claim
   `SIGNALS_CACHE_MS`; writes invalidate it. No retries of writes.
 - Routes negotiate `X-Helm-Signals: 1` (absent → 404 `unsupported`, the phone shows no Signals
   destination). Personal, not tied to a Pi session: authority is checked with scope `null`
-  (like `/v1/catalog`). Read needs grant `read`; reply, done and seen need `answer`
-  (`canAnswer` in the list response). Writes carry `hostEpoch` (409 `stale_target` on mismatch)
+  (like `/v1/catalog`). Read needs grant `read`; done and seen need `answer` (`canAnswer`);
+  a reply needs `answer` AND `prompt` (`canReply`), because Helm types it into an agent's
+  terminal, which is a prompt in effect. Writes carry `hostEpoch` (409 `stale_target` on mismatch)
   and re-authenticate after every await like the favorites/usage routes.
 - Errors: daemon 409 → `409 {error:'stale'}`, 404 → `404 {error:'not_found'}`, daemon down or
   capability missing → `503 {error:'unavailable'}`, a write whose response never came →

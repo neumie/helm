@@ -154,11 +154,11 @@ function fixture(
 	})
 	const host = new RemoteHost({ origin: 'https://remote.example', access, signals, now: options.now })
 	t.after(() => host.revoke())
-	function device(answer = true, personalCurrentAndFuture = true, scopeIds: string[] = []) {
+	function device(answer = true, personalCurrentAndFuture = true, scopeIds: string[] = [], prompt = answer) {
 		const pairing = access.createPairing('fixture', {
 			personalCurrentAndFuture,
 			scopeIds,
-			operations: { read: true, prompt: answer, interrupt: answer, answer },
+			operations: { read: true, prompt, interrupt: answer, answer },
 		})
 		const value = access.redeem({ qrCapability: pairing.qrCapability })
 		assert.ok(value)
@@ -192,6 +192,7 @@ test('the signals list reaches a paired personal device through the Signals-only
 	const body = remoteSignalsResponseSchema.parse(await response.json())
 	assert.equal(body.hostEpoch, f.host.epoch)
 	assert.equal(body.canAnswer, true)
+	assert.equal(body.canReply, true)
 	assert.deepEqual(body.threads, signalList().threads)
 	assert.equal(body.filteredCount, 2)
 	assert.deepEqual(f.daemon.calls, [
@@ -209,7 +210,9 @@ test('a read-only device sees the list but cannot answer, close or mark seen', a
 	const device = f.device(false)
 	const response = await f.request('/v1/signals', device.credential)
 	assert.equal(response.status, 200)
-	assert.equal(remoteSignalsResponseSchema.parse(await response.json()).canAnswer, false)
+	const listed = remoteSignalsResponseSchema.parse(await response.json())
+	assert.equal(listed.canAnswer, false)
+	assert.equal(listed.canReply, false)
 	const before = f.daemon.calls.length
 	for (const [path, body] of [
 		['/v1/signals/7/reply', { hostEpoch: f.host.epoch, text: 'A', expectedActivityAt: ACTIVITY }],
@@ -221,6 +224,25 @@ test('a read-only device sees the list but cannot answer, close or mark seen', a
 		assert.deepEqual(await refused.json(), { error: 'forbidden' })
 	}
 	assert.equal(f.daemon.calls.length, before, 'no write reaches the daemon')
+})
+
+test('an answer-only device (no prompt) may close and mark seen but not send an answer', async t => {
+	const f = fixture(t)
+	const device = f.device(true, true, [], false)
+	const listed = remoteSignalsResponseSchema.parse(await (await f.request('/v1/signals', device.credential)).json())
+	assert.equal(listed.canAnswer, true)
+	assert.equal(listed.canReply, false)
+	const before = f.daemon.calls.length
+	const refused = await f.request('/v1/signals/7/reply', device.credential, {
+		hostEpoch: f.host.epoch,
+		text: 'A',
+		expectedActivityAt: ACTIVITY,
+	})
+	assert.equal(refused.status, 403)
+	assert.deepEqual(await refused.json(), { error: 'forbidden' })
+	assert.equal(f.daemon.calls.length, before, 'the answer never reaches the daemon')
+	const seen = await f.request('/v1/signals/7/seen', device.credential, { hostEpoch: f.host.epoch })
+	assert.equal(seen.status, 200)
 })
 
 test('a scoped (non-personal) device does not see Signals at all', async t => {
