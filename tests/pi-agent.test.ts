@@ -90,6 +90,45 @@ test('Pi helper one-shot disables tools, project trust, and resource discovery',
 	}
 })
 
+test('Pi launches pass solver.piApiKey as --api-key when set', async () => {
+	const base = {
+		provider: { type: 'contember', apiBaseUrl: 'https://example.test', projectSlug: 'helm', apiToken: 'token' },
+		projects: [{ slug: 'helm', repoPath: '/repo', baseBranch: 'main' }],
+	}
+	const config = configSchema.parse({
+		...base,
+		solver: { agent: 'pi', piApiKey: 'x', model: 'anthropic/claude-opus-5-5' },
+	})
+	const adapter = createAgentAdapter(config.solver)
+	assert.deepEqual(adapter.buildHeadlessInvocation().args, [
+		'--mode',
+		'json',
+		'--approve',
+		'--api-key',
+		'x',
+		'--model',
+		'anthropic/claude-opus-5-5',
+	])
+	assert.deepEqual(adapter.buildInteractiveInvocation().args, [
+		'--approve',
+		'--api-key',
+		'x',
+		'--model',
+		'anthropic/claude-opus-5-5',
+	])
+	assert.match(adapter.buildInteractiveCommand('p.txt', '/wt'), /'--approve' '--api-key' 'x' '--model'/)
+	assert.throws(() => configSchema.parse({ ...base, solver: { agent: 'pi', piApiKey: 'has space' } }))
+	const answer = await withFakePi(
+		`printf '%s\\n' "$@" | grep -qx -- '--api-key' && printf '%s\\n' '${piEvent('message_end', {
+			role: 'assistant',
+			stopReason: 'stop',
+			content: [{ type: 'text', text: 'keyed' }],
+		})}'`,
+		() => runOneShot({ agent: 'pi', model: 'anthropic/claude-haiku-4-5', prompt: 'x', piApiKey: 'x' }),
+	)
+	assert.equal(answer, 'keyed')
+})
+
 function piEvent(type: string, message?: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
 	return JSON.stringify(message ? { type, message, ...extra } : { type, ...extra })
 }

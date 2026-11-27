@@ -301,6 +301,7 @@ export async function ensureItemAssessment(params: EnsureItemAssessmentParams): 
 			prompt: buildAssessmentPrompt(taskContext, feature.prompt, item.projectSlug ?? undefined),
 			images,
 			signal,
+			piApiKey: config.solver.piApiKey,
 		})
 		if (!raw) {
 			if (force) throw new Error('Assessment model returned no output')

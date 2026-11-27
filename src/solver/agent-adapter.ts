@@ -292,14 +292,14 @@ class PiAgentAdapter implements AgentAdapter {
 	buildHeadlessInvocation(effort?: SolverEffort, sessionId?: string): AgentInvocation {
 		// Pi's JSON mode is itself non-interactive (not merely an output flag): it
 		// consumes the piped stdin prompt, emits JSONL, and exits. Runtime-attested.
-		const args = ['--mode', 'json', ...sessionArgs(sessionId), '--approve']
+		const args = ['--mode', 'json', ...sessionArgs(sessionId), '--approve', ...piApiKeyArgs(this.solverConfig)]
 		if (this.solverConfig.model) args.push('--model', this.solverConfig.model)
 		if (effort) args.push('--thinking', effort)
 		return { command: 'pi', args, label: 'pi-invoker' }
 	}
 
 	buildInteractiveInvocation(effort?: SolverEffort): AgentInvocation {
-		const args = ['--approve']
+		const args = ['--approve', ...piApiKeyArgs(this.solverConfig)]
 		if (this.solverConfig.model) args.push('--model', this.solverConfig.model)
 		if (effort) args.push('--thinking', effort)
 		return { command: 'pi', args, label: 'pi-interactive' }
@@ -307,7 +307,13 @@ class PiAgentAdapter implements AgentAdapter {
 
 	buildInteractiveCommand(promptPath: string, worktreePath: string, effort?: SolverEffort, sessionId?: string): string {
 		return buildInteractiveCommand(
-			['pi', ...sessionArgs(sessionId), '--approve', ...(effort ? ['--thinking', effort] : [])],
+			[
+				'pi',
+				...sessionArgs(sessionId),
+				'--approve',
+				...piApiKeyArgs(this.solverConfig),
+				...(effort ? ['--thinking', effort] : []),
+			],
 			this.solverConfig,
 			promptPath,
 			worktreePath,
@@ -317,7 +323,7 @@ class PiAgentAdapter implements AgentAdapter {
 	buildReviewInvocation({ conversationId, discuss }: ReviewInvocationOptions): AgentInvocation {
 		// Pi >=0.99 exposes exact create-or-open IDs. Older versions fail preflight,
 		// never substitute --continue or silently target a different conversation.
-		const args = ['--mode', 'json', '--session-id', conversationId, '--approve']
+		const args = ['--mode', 'json', '--session-id', conversationId, '--approve', ...piApiKeyArgs(this.solverConfig)]
 		if (discuss) args.push('--tools', 'read,grep,find,ls', '--no-extensions')
 		if (this.solverConfig.model) args.push('--model', this.solverConfig.model)
 		return { command: 'pi', args, label: 'pi-review' }
@@ -328,6 +334,11 @@ class PiAgentAdapter implements AgentAdapter {
 	parseTimeline(): ClaudeEvent[] {
 		return []
 	}
+}
+
+/** `--api-key <value>` when `solver.piApiKey` is set (see src/config.ts). */
+export function piApiKeyArgs(solverConfig: Pick<HelmConfig['solver'], 'piApiKey'>): string[] {
+	return solverConfig.piApiKey ? ['--api-key', solverConfig.piApiKey] : []
 }
 
 function buildInteractiveCommand(

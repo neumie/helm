@@ -150,7 +150,13 @@ export async function ensureItemDisplayName(params: EnsureItemDisplayNameParams)
 	const { agent, model } = resolveHelperInvocation(feature.agent, params.agent ?? config.solver.agent, feature.model)
 	try {
 		const run = deps?.runOneShot ?? runOneShot
-		const raw = await run({ agent, model, prompt: buildDisplayNamePrompt(current.title, feature.prompt), signal })
+		const raw = await run({
+			agent,
+			model,
+			prompt: buildDisplayNamePrompt(current.title, feature.prompt),
+			signal,
+			piApiKey: config.solver.piApiKey,
+		})
 		if (!raw) {
 			if (force) throw new Error('Display naming model returned no output')
 			return commands.getItem(item.id) ?? current
@@ -351,6 +357,7 @@ export async function ensureItemWorkspaceName(params: EnsureItemNameParams): Pro
 			model,
 			prompt: buildNamingPrompt(taskContext, feature.prompt),
 			signal,
+			piApiKey: config.solver.piApiKey,
 		})
 		if (!raw) {
 			if (force) throw new Error('Branch naming model returned no output')

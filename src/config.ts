@@ -187,6 +187,15 @@ export const configSchema = z
 				concurrency: z.number().int().positive().safe().nullable().default(2),
 				loopConcurrency: z.number().int().positive().safe().nullable().default(1),
 				model: z.string().optional(),
+				// Passed as `pi --api-key <value>` on every Pi launch (solve, planning,
+				// scheduled, review and helper one-shots). For a local Anthropic proxy
+				// such as Meridian set a placeholder like `x`: with a key instead of an
+				// OAuth login Pi sends its per-session ID, so separate runs never share
+				// one proxy conversation. It is on the command line: never a real key.
+				piApiKey: z
+					.string()
+					.regex(/^[\x21-\x7e]{1,128}$/, 'Printable ASCII without spaces, at most 128 characters')
+					.optional(),
 				maxBudgetUsd: z.number().finite().positive().optional(),
 				// Okena solver: IDLE timeout — fail only after this long with no
 				// terminal-screen activity (long ACTIVE runs are legitimate; a 6h hard cap

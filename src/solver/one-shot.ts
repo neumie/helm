@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { oneLine } from '../agent-dock/text.js'
 import { isCancellation } from '../util/errors.js'
 import { log } from '../util/logger.js'
+import { piApiKeyArgs } from './agent-adapter.js'
 import type { SolverAgent } from './agent.js'
 import { spawnClaude } from './spawn-claude.js'
 
@@ -28,6 +29,8 @@ export interface OneShotOptions {
 	 * the prompt. Ignored for `codex` and `pi` (falls back to text-only).
 	 */
 	images?: OneShotImage[]
+	/** `solver.piApiKey`: passed as `--api-key` to a Pi one-shot. */
+	piApiKey?: string
 }
 
 // Generous enough to absorb agent-CLI cold start (auth + config/MCP load) plus a
@@ -56,7 +59,7 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 	// format; images are heavier, so allow a longer default timeout.
 	const vision = agent === 'claude' && (opts.images?.length ?? 0) > 0
 	const timeoutMs = opts.timeoutMs ?? (vision ? VISION_ONE_SHOT_TIMEOUT_MS : DEFAULT_ONE_SHOT_TIMEOUT_MS)
-	const { command, args } = vision ? buildVisionInvocation(model) : buildOneShotInvocation(agent, model)
+	const { command, args } = vision ? buildVisionInvocation(model) : buildOneShotInvocation(agent, model, opts.piApiKey)
 	// For vision the stdin is a streaming-JSON user message carrying text + image
 	// blocks; for text it's the raw prompt. spawnClaude writes stdin verbatim.
 	const stdin = vision ? buildStreamJsonInput(prompt, opts.images ?? []) : prompt
@@ -105,7 +108,11 @@ export async function runOneShot(opts: OneShotOptions): Promise<string | null> {
 	}
 }
 
-function buildOneShotInvocation(agent: SolverAgent, model: string): { command: string; args: string[] } {
+function buildOneShotInvocation(
+	agent: SolverAgent,
+	model: string,
+	piApiKey?: string,
+): { command: string; args: string[] } {
 	if (agent === 'pi') {
 		return {
 			command: 'pi',
@@ -119,6 +126,7 @@ function buildOneShotInvocation(agent: SolverAgent, model: string): { command: s
 				'--no-prompt-templates',
 				'--no-themes',
 				'--no-context-files',
+				...piApiKeyArgs({ piApiKey }),
 				'--model',
 				model,
 			],
