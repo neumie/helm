@@ -777,6 +777,25 @@
 	}
 }
 
+/* Closing it plays the entrance in reverse on the exit clock (§2.5), from its last render (Signals.tsx
+ * keeps it mounted and inert until this ends); the press that closed it reaches what is under it. */
+.signals-detail[data-layout="slide-over"][data-closing] {
+	pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.signals-detail[data-layout="slide-over"][data-closing] {
+		animation: signals-slide-out var(--motion-exit) var(--ease-out) forwards;
+	}
+}
+
+@keyframes signals-slide-out {
+	to {
+		opacity: 0;
+		transform: translateX(-8px);
+	}
+}
+
 .signals-detail-body {
 	flex: 1 1 auto;
 	gap: 8px;

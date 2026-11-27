@@ -10,6 +10,7 @@ import {
 	type RefObject,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -67,6 +68,14 @@ import type { DockService, SignalsService } from './services'
 
 /** Re-render ages while nothing else changes. */
 const AGE_TICK_MS = 30_000
+
+/** The slide-over's exit keyframes (signals.css); their animationend removes the closing panel. */
+const SLIDE_OVER_EXIT_ANIMATION = 'signals-slide-out'
+/** Removes a closing slide-over whose exit never ran (a hidden column runs no animation). */
+const SLIDE_OVER_EXIT_FALLBACK_MS = 400
+
+const prefersReducedMotion = (): boolean =>
+	typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
 
 export interface SignalsColumnProps {
 	service: SignalsService
@@ -617,6 +626,29 @@ export function SignalsColumn({
 	// terminal, the tab strip, the dock) closes it. The press keeps the focus where it puts it (a
 	// terminal takes it on its own mousedown), so this close never moves the keys back to the list.
 	const slideOver = detail?.from === 'list' && !flow
+
+	// However the slide-over closes (Esc, ↵, a second click on its row, a press outside, done, a flow
+	// taking the column), its last render stays on screen, inert, while it slides back out: the exact
+	// reverse of its entrance on `--motion-exit` (§2.5). It is the same instance at the same place in
+	// the tree, so its scroll, field and pressed answer do not flash empty. Reduced motion closes it
+	// at once. The exit ends on its animationend (the column's handler), or the fallback timer when
+	// the column is hidden and no animation runs.
+	const lastSlideOver = useRef<SignalThread | undefined>(undefined)
+	useLayoutEffect(() => {
+		if (slideOver) lastSlideOver.current = detailThread
+	})
+	const [slideOverWas, setSlideOverWas] = useState(slideOver)
+	const [closing, setClosing] = useState<{ thread: SignalThread | undefined } | null>(null)
+	if (slideOverWas !== slideOver) {
+		setSlideOverWas(slideOver)
+		setClosing(slideOver || prefersReducedMotion() ? null : { thread: lastSlideOver.current })
+	}
+	useEffect(() => {
+		if (!closing) return
+		const timer = setTimeout(() => setClosing(null), SLIDE_OVER_EXIT_FALLBACK_MS)
+		return () => clearTimeout(timer)
+	}, [closing])
+
 	useEffect(() => {
 		const column = sectionRef.current
 		if (!slideOver || !column) return
@@ -662,13 +694,17 @@ export function SignalsColumn({
 		event.preventDefault()
 	}
 
-	/** Beside the list it slides over the terminals; opened from Done today it shows in place of that list. */
-	const detailPanel = (inPlace: boolean, thread: SignalThread | undefined) =>
+	/**
+	 * Beside the list it slides over the terminals; opened from Done today it shows in place of that
+	 * list. `closing`: the slide-over's last render while it slides out (inert).
+	 */
+	const detailPanel = (inPlace: boolean, thread: SignalThread | undefined, closing = false) =>
 		thread && thread.source === 'agent' ? (
 			<SignalDetail
 				key={thread.id}
 				thread={thread}
 				inPlace={inPlace}
+				closing={closing}
 				snapshot={snapshot}
 				service={service}
 				dock={dock}
@@ -693,7 +729,7 @@ export function SignalsColumn({
 				}}
 			/>
 		) : (
-			<DetailEmpty inPlace={inPlace} apiRef={detailApi} onLeave={closeDetail} />
+			<DetailEmpty inPlace={inPlace} closing={closing} apiRef={detailApi} onLeave={closeDetail} />
 		)
 
 	const selectedThread = rows.find(thread => thread.id === current)
@@ -732,6 +768,9 @@ export function SignalsColumn({
 			// biome-ignore lint/a11y/noNoninteractiveTabindex: the surface takes the keys (j k p n m t s d o r x).
 			tabIndex={0}
 			onKeyDown={onKeyDown}
+			onAnimationEnd={event => {
+				if (event.animationName === SLIDE_OVER_EXIT_ANIMATION) setClosing(null)
+			}}
 		>
 			{flow?.type === 'filtered' ? (
 				<FilteredMail service={service} count={filteredCount} now={now} onClose={closeFlow} />
@@ -847,9 +886,10 @@ export function SignalsColumn({
 							</span>
 						))}
 					</footer>
-					{detail?.from === 'list' ? detailPanel(false, detailThread) : null}
 				</>
 			)}
+			{/* Outside the branches, so a flow replacing the list does not remount it mid-exit. */}
+			{slideOver ? detailPanel(false, detailThread) : closing ? detailPanel(false, closing.thread, true) : null}
 		</section>
 	)
 }
@@ -1876,6 +1916,7 @@ function useDetailApi(apiRef: { current: DetailApi | null }, key: DetailApi['key
 function SignalDetail({
 	thread,
 	inPlace,
+	closing,
 	snapshot,
 	service,
 	dock,
@@ -1895,6 +1936,8 @@ function SignalDetail({
 	thread: SignalThread
 	/** In place of Done today (it takes the keys); else the slide-over beside the list. */
 	inPlace: boolean
+	/** The slide-over's last render while it slides out: inert. */
+	closing: boolean
 	snapshot: AgentDockSnapshot | null
 	service: SignalsService
 	dock: DockService
@@ -2096,6 +2139,8 @@ function SignalDetail({
 			tabIndex={-1}
 			className="signals-detail"
 			data-layout={inPlace ? 'in-place' : 'slide-over'}
+			data-closing={closing || undefined}
+			inert={closing || undefined}
 			data-kind={thread.kind}
 			data-signal-id={thread.id}
 			aria-label={`${answer ? 'Answer' : 'Ask'} from ${thread.ref}`}
@@ -2317,10 +2362,13 @@ function AnswerGiven({
 /** The panel while the list's selection is not an agent row (j/k moved off one): nothing to show. */
 function DetailEmpty({
 	inPlace,
+	closing,
 	apiRef,
 	onLeave,
 }: {
 	inPlace: boolean
+	/** The slide-over's last render while it slides out: inert. */
+	closing: boolean
 	apiRef: { current: DetailApi | null }
 	onLeave(): void
 }) {
@@ -2337,6 +2385,8 @@ function DetailEmpty({
 			tabIndex={-1}
 			className="signals-detail"
 			data-layout={inPlace ? 'in-place' : 'slide-over'}
+			data-closing={closing || undefined}
+			inert={closing || undefined}
 			aria-label="Details"
 		>
 			<FlowHeader glyph="·" kind="Details" context="" quiet onClose={onLeave} />
