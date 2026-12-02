@@ -29,7 +29,7 @@ Commands:
   review   Legacy advanced document-connection commands
   dock     Agent dock: Claude sessions (Okena, Helm terminals) that need you (watch/ls/show)
   signal   Signals: GitHub, Mail and agent asks that want you (ls/show/add/done/set/note/watch/poll)
-  slack    Slack: connect, read and send (connect/status/user/read/send)
+  slack    Slack: connect, read, send and react (connect/status/user/read/send/react)
   help     Show this help message`
 
 const INGEST_HELP = `Usage: helm ingest --project <slug> --title <title> [options]
