@@ -1,5 +1,5 @@
 // Slack write actions the Signals routes and the CLI share: post a reply (chat.postMessage) to a
-// thread's DM or thread, and resolve a send target. The session comes from Helm's Keychain; the
+// thread's DM or thread, add/remove an emoji reaction on a message, and resolve a send target. The session comes from Helm's Keychain; the
 // token/cookie never leave this layer. Reply text is escaped for Slack and bounded.
 
 import { type SlackSession, SlackSessionStore } from '../slack/session.js'
@@ -32,6 +32,29 @@ export function parseSlackThreadTarget(thread: Pick<SignalThread, 'threadKey'>):
 /** Escape user text for Slack mrkdwn (only &, <, > per Slack's rules). */
 export function escapeSlackText(text: string): string {
 	return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
+ * A Slack emoji name for reactions.add/remove: surrounding colons dropped (`:eyes:` → `eyes`),
+ * lowercased, optionally with one skin tone (`+1::skin-tone-3`). Anything else → null.
+ */
+export function normalizeEmojiName(raw: string): string | null {
+	const name = raw.trim().toLowerCase().replace(/^:/, '').replace(/:$/, '')
+	return /^[a-z0-9_+'-]{1,100}(::skin-tone-[2-6])?$/.test(name) ? name : null
+}
+
+/** A Slack message ts (`1712345678.123456`). */
+export function isSlackTs(raw: string): boolean {
+	return /^\d{1,12}\.\d{1,9}$/.test(raw)
+}
+
+export interface SlackReactResult {
+	ok: boolean
+	/** false when Slack already had it that way (already_reacted / no_reaction). */
+	changed?: boolean
+	channel?: string
+	/** Machine code when it failed (never a secret). */
+	error?: string
 }
 
 export class SlackActions {
@@ -84,16 +107,9 @@ export class SlackActions {
 		const session = teamId ? await this.sessionFor(teamId) : await this.onlySession()
 		if (!session) return { ok: false, error: 'not_connected' }
 		const client = this.clientFor(session)
-		let channel = target.channel
-		if (!channel && target.user) {
-			try {
-				const open = await client.call<SlackConversationOpen>('conversations.open', { users: target.user })
-				channel = open.channel?.id
-			} catch (error) {
-				return { ok: false, error: error instanceof SlackApiError ? error.code : 'open_failed' }
-			}
-		}
-		if (!channel) return { ok: false, error: 'no_target' }
+		const opened = await this.channelFor(client, target)
+		if (!opened.ok) return { ok: false, error: opened.error }
+		const channel = opened.id
 		try {
 			const res = await client.call<SlackChatPostMessage>('chat.postMessage', {
 				channel,
@@ -103,6 +119,53 @@ export class SlackActions {
 			return { ok: true, channel: res.channel ?? channel }
 		} catch (error) {
 			return { ok: false, error: error instanceof SlackApiError ? error.code : 'post_failed' }
+		}
+	}
+
+	/**
+	 * Add (or with `remove`, take back) Jakub's emoji reaction on one message (CLI react). Slack's
+	 * `already_reacted` / `no_reaction` mean the reaction already is the way asked: success,
+	 * `changed: false`, so a repeated call is harmless.
+	 */
+	async react(
+		teamId: string | undefined,
+		target: { channel?: string; user?: string },
+		ts: string,
+		emoji: string,
+		remove = false,
+	): Promise<SlackReactResult> {
+		const name = normalizeEmojiName(emoji)
+		if (!name) return { ok: false, error: 'invalid_name' }
+		if (!isSlackTs(ts)) return { ok: false, error: 'invalid_ts' }
+		const session = teamId ? await this.sessionFor(teamId) : await this.onlySession()
+		if (!session) return { ok: false, error: 'not_connected' }
+		const client = this.clientFor(session)
+		const channel = await this.channelFor(client, target)
+		if (!channel.ok) return { ok: false, error: channel.error }
+		const method = remove ? 'reactions.remove' : 'reactions.add'
+		try {
+			await client.call<{ ok?: boolean }>(method, { channel: channel.id, timestamp: ts, name })
+			return { ok: true, changed: true, channel: channel.id }
+		} catch (error) {
+			const code = error instanceof SlackApiError ? error.code : 'react_failed'
+			if (code === (remove ? 'no_reaction' : 'already_reacted'))
+				return { ok: true, changed: false, channel: channel.id }
+			return { ok: false, error: code, channel: channel.id }
+		}
+	}
+
+	/** The channel/DM id of a target, opening the DM for a user. */
+	private async channelFor(
+		client: SlackClient,
+		target: { channel?: string; user?: string },
+	): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+		if (target.channel) return { ok: true, id: target.channel }
+		if (!target.user) return { ok: false, error: 'no_target' }
+		try {
+			const open = await client.call<SlackConversationOpen>('conversations.open', { users: target.user })
+			return open.channel?.id ? { ok: true, id: open.channel.id } : { ok: false, error: 'no_target' }
+		} catch (error) {
+			return { ok: false, error: error instanceof SlackApiError ? error.code : 'open_failed' }
 		}
 	}
 

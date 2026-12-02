@@ -160,7 +160,14 @@ helm slack user <@handle|U…|email|name> [--team T] [--json]
 helm slack read <target> [--thread TS | --signal ID] [--limit N] [--team T] [--json]
        target: #channel | C…/G…/D… | @handle | U… | email | a Slack message link
 helm slack send --to <target> (--text T | --text-file F|-) [--thread TS | --signal ID] [--team T] [--json]
+helm slack react (--to <target> --ts TS | --signal ID [--ts TS]) --emoji NAME [--remove] [--team T] [--json]
 ```
+
+`react` adds Jakub's emoji reaction to one message (`reactions.add`; `--remove` → `reactions.remove`).
+The name may carry colons (`:eyes:`). It goes through the same target guard as `send`. A reaction that
+is already there (`already_reacted`), or already gone with `--remove` (`no_reaction`), counts as done
+(exit 0, `changed: false`). With `--signal` the default message is the row's thread or mention ts; a DM row
+has none, so it needs `--ts`.
 
 Every message read prints as untrusted third-party text. `send` refuses any target but Jakub himself
 unless `signals.slack.agentSendTo` (Settings; one per line: `@handle`, user/channel id, `#channel`, `*`)

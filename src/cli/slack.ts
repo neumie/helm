@@ -2,12 +2,12 @@
 // thread and send messages. Talks DIRECTLY to Slack with the session from Helm's Keychain (never
 // the daemon for Slack calls); reads the daemon only for the send guard and `--signal` lookups.
 // No token or cookie is ever printed, logged or put on an argv; `connect` triggers Jakub's macOS
-// Keychain prompt (his consent). `send` is guarded to Jakub's own DM unless signals.slack.agentSendTo
-// allows the target, and HELM_SLACK_SEND_SELF_ONLY=1 forces self-only.
+// Keychain prompt (his consent). `send` and `react` are guarded to Jakub's own DM unless
+// signals.slack.agentSendTo allows the target, and HELM_SLACK_SEND_SELF_ONLY=1 forces self-only.
 
 import { readFileSync } from 'node:fs'
 import { oneLine } from '../agent-dock/text.js'
-import { SlackActions } from '../signals/slack-actions.js'
+import { SlackActions, isSlackTs, normalizeEmojiName } from '../signals/slack-actions.js'
 import { slackMrkdwnToPlain, slackTsToIso } from '../signals/slack-map.js'
 import { type SlackSession, SlackSessionStore, readSlackAppSessions, sessionInfo } from '../slack/session.js'
 import { SlackClient } from '../slack/web-api.js'
@@ -17,7 +17,7 @@ import { DEFAULT_DAEMON_URL, type DaemonMethod, daemonBaseUrl, getFromDaemon, re
 export const SLACK_HELP = `Usage: helm slack <command> [options]
 
 Connect Helm to the Slack session the Slack app already holds (no Slack app to
-create), then read and send. Secrets stay in the macOS Keychain; connecting
+create), then read, send and react. Secrets stay in the macOS Keychain; connecting
 prompts you to allow it.
 
 Commands:
@@ -30,11 +30,20 @@ Commands:
                      DM id, @handle, U..., an email, or --signal ID
   send --to <target> Post a message (--text or --text-file). Only to yourself
                      unless signals.slack.agentSendTo allows the target.
+  react --to <target> --ts TS --emoji NAME
+                     Add your emoji reaction to message TS (--remove takes it
+                     back). Same targets and allowlist as send. Already there
+                     (or already gone with --remove) counts as done.
 
 Options:
   --team T           Workspace (team id or domain) when several are connected
   --thread TS        Reply in this thread (send/read)
-  --signal ID        Use the Slack thread of Signals row ID (read/send)
+  --signal ID        Use the Slack thread of Signals row ID (read/send/react;
+                     react defaults --ts to the row's thread or mention
+                     message; a DM row needs --ts)
+  --ts TS            The message to react to, e.g. 1712345678.123456 (react)
+  --emoji NAME       Emoji name, with or without colons: eyes, :eyes: (react)
+  --remove           Remove the reaction instead of adding it (react)
   --text "…"         Message text (send)
   --text-file F      Read the text from file F, or - for stdin (send)
   --limit N          How many messages to print (read; default 20)
@@ -49,6 +58,9 @@ export interface Flags {
 	text?: string
 	to?: string
 	textFile?: string
+	ts?: string
+	emoji?: string
+	remove: boolean
 	limit?: number
 	json: boolean
 	url?: string
@@ -56,7 +68,7 @@ export interface Flags {
 }
 
 export function parseFlags(args: string[]): Flags {
-	const flags: Flags = { json: false, rest: [] }
+	const flags: Flags = { json: false, remove: false, rest: [] }
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i]
 		const next = () => args[++i]
@@ -78,6 +90,15 @@ export function parseFlags(args: string[]): Flags {
 				break
 			case '--text-file':
 				flags.textFile = next()
+				break
+			case '--ts':
+				flags.ts = next()
+				break
+			case '--emoji':
+				flags.emoji = next()
+				break
+			case '--remove':
+				flags.remove = true
 				break
 			case '--limit':
 				flags.limit = Number(next())
@@ -230,6 +251,11 @@ export async function runSlackProcess(args: string[]): Promise<void> {
 		return
 	}
 
+	if (command === 'react') {
+		await runReact(actions, store, flags)
+		return
+	}
+
 	fail(`Unknown command: ${command}\n\n${SLACK_HELP}`)
 }
 
@@ -245,7 +271,7 @@ function userName(user: SlackUser): string {
 	return user.profile?.display_name || user.real_name || user.name || user.id || 'unknown'
 }
 
-/** Resolve a `read`/`send` target to a channel id (+ optional thread) via the daemon or Slack. */
+/** Resolve a `read`/`send`/`react` target to a channel id (+ optional thread) via the daemon or Slack. */
 async function resolveTarget(
 	actions: SlackActions,
 	flags: Flags,
@@ -308,36 +334,49 @@ async function runRead(actions: SlackActions, store: SlackSessionStore, flags: F
 	}
 }
 
-async function runSend(actions: SlackActions, store: SlackSessionStore, flags: Flags): Promise<void> {
+/** A target the CLI may write to (send/react): a resolved target plus the session to use. */
+interface WriteTarget {
+	target: { teamId?: string; channel?: string; user?: string; threadTs?: string }
+	session: SlackSession
+	to: string | undefined
+	isSelf: boolean
+}
+
+/**
+ * Resolve a send/react target and apply the self-only guard; exits with the Blocked message when
+ * the target is not allowed. The allowlist (signals.slack.agentSendTo) is security policy, so it is
+ * read only from a TRUSTED daemon — the fixed default loopback URL, never the agent-supplied --url /
+ * $HELM_URL, which could point at a server that returns a permissive list. A non-loopback or
+ * overridden daemon, or HELM_SLACK_SEND_SELF_ONLY, forces self-only. The guard checks only the
+ * identifiers the write will actually use (target.channel / target.user), plus the typed `to`
+ * ONLY when `to` is what produced the target (never on the --signal path).
+ */
+async function guardedWriteTarget(actions: SlackActions, store: SlackSessionStore, flags: Flags): Promise<WriteTarget> {
 	const baseUrl = daemonBaseUrl(flags.url)
 	const to = flags.to ?? flags.rest[0]
 	const fromSignal = flags.signal !== undefined
 	if (!to && !fromSignal) fail('Give --to <target> (or --signal ID)')
 	// A positional target alongside --signal is ambiguous and could slip a matching name past the
-	// guard while the message goes to the signal's channel; refuse the combination.
+	// guard while the write goes to the signal's channel; refuse the combination.
 	if (to && fromSignal) fail('Give either --to <target> or --signal ID, not both')
 	const target = await resolveTarget(actions, flags, baseUrl)
 	const session = await sessionFor(store, target.teamId)
 	if (!session) fail('Not connected. Run: helm slack connect')
 
-	// Self-only guard. The allowlist (signals.slack.agentSendTo) is security policy, so it is read
-	// only from a TRUSTED daemon — the fixed default loopback URL, never the agent-supplied --url /
-	// $HELM_URL, which could point at a server that returns a permissive list. A non-loopback or
-	// overridden daemon, or HELM_SLACK_SEND_SELF_ONLY, forces self-only. The guard checks only the
-	// identifiers the send will actually use (target.channel / target.user), plus the typed `to`
-	// ONLY when `to` is what produced the target (never on the --signal path).
 	const selfOnly = process.env.HELM_SLACK_SEND_SELF_ONLY === '1' || baseUrl !== DEFAULT_DAEMON_URL
 	const allowList = selfOnly ? [] : parseAllow(await readAgentSendTo(DEFAULT_DAEMON_URL))
 	const isSelf = target.user !== undefined && target.user === session.userId
 	const allowed = isSelf || allowList.includes('*') || isAllowed(target, fromSignal ? undefined : to, allowList)
-	if (!allowed) {
-		fail(
-			selfOnly
-				? 'Blocked: test sends may only go to your own Slack DM.'
-				: 'Blocked: this target is not allowed. Add it to Settings › Signals › "Agents may Slack these targets", or send to yourself.',
-		)
-	}
+	if (!allowed) fail(selfOnly ? BLOCKED_SELF_ONLY : BLOCKED_NOT_ALLOWED)
+	return { target, session, to, isSelf }
+}
 
+export const BLOCKED_SELF_ONLY = 'Blocked: test sends may only go to your own Slack DM.'
+export const BLOCKED_NOT_ALLOWED =
+	'Blocked: this target is not allowed. Add it to Settings › Signals › "Agents may Slack these targets", or send to yourself.'
+
+async function runSend(actions: SlackActions, store: SlackSessionStore, flags: Flags): Promise<void> {
+	const { target, session, to, isSelf } = await guardedWriteTarget(actions, store, flags)
 	const text = (await readText(flags)).trim()
 	if (!text) fail('The message is empty')
 	const result = await actions.send(
@@ -348,6 +387,44 @@ async function runSend(actions: SlackActions, store: SlackSessionStore, flags: F
 	)
 	if (!result.ok) fail(`Could not send: ${result.error}`)
 	out(flags.json, `Sent to ${to ?? 'the thread'}`, { ok: true, channel: result.channel })
+}
+
+async function runReact(actions: SlackActions, store: SlackSessionStore, flags: Flags): Promise<void> {
+	// Check the cheap arguments before resolving anything (no Slack/daemon call for a typo).
+	if (flags.emoji === undefined) fail('Give --emoji <name> (e.g. eyes or :eyes:)')
+	const emoji = normalizeEmojiName(flags.emoji)
+	if (!emoji) fail(`Not an emoji name: ${oneLine(flags.emoji, 60)}`)
+	if (flags.ts !== undefined && !isSlackTs(flags.ts)) fail('--ts must be a Slack message ts like 1712345678.123456')
+	if (flags.ts === undefined && flags.signal === undefined) fail('Give --ts <message ts>')
+
+	const { target, session, to, isSelf } = await guardedWriteTarget(actions, store, flags)
+	// On the --signal path the thread's own ts (its first message) is the default message.
+	const ts = flags.ts ?? (flags.signal !== undefined ? target.threadTs : undefined)
+	if (!ts || !isSlackTs(ts)) fail('Give --ts <message ts> (that signal has no thread ts)')
+	const result = await actions.react(
+		target.teamId,
+		{ channel: target.channel, user: target.user ?? (isSelf ? session.userId : undefined) },
+		ts,
+		emoji,
+		flags.remove,
+	)
+	if (!result.ok) fail(`Could not ${flags.remove ? 'remove the reaction' : 'react'}: ${result.error}`)
+	const where = to ?? 'the thread'
+	const human = flags.remove
+		? result.changed
+			? `Removed :${emoji}: from ${ts} in ${where}`
+			: `No :${emoji}: reaction on ${ts} in ${where} (nothing to remove)`
+		: result.changed
+			? `Reacted :${emoji}: to ${ts} in ${where}`
+			: `Already reacted :${emoji}: to ${ts} in ${where}`
+	out(flags.json, human, {
+		ok: true,
+		changed: result.changed ?? true,
+		channel: result.channel,
+		ts,
+		emoji,
+		removed: flags.remove,
+	})
 }
 
 export function parseAllow(raw: string | undefined): string[] {
