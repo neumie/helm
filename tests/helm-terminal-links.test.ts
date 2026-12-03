@@ -13,12 +13,22 @@ const githubUrl = 'https://github.com/neumie/scoped-secrets'
 test('terminal web links use the restricted external-open bridge instead of window.open', () => {
 	assert.match(
 		renderer,
-		/new WebLinksAddon\(\(event, uri\) => \{\s*if \(!shouldOpenTerminalLink\(event\)\) return\s*event\.preventDefault\(\)\s*void helm\.external\.open\(uri\)/,
+		/const openTerminalLink = \(event: MouseEvent, uri: string\) => \{\s*if \(!shouldOpenTerminalLink\(event\)\) return\s*event\.preventDefault\(\)\s*void helm\.external\.open\(uri\)/,
 	)
+	assert.match(renderer, /term\.loadAddon\(new WebLinksAddon\(openTerminalLink\)\)/)
 	assert.doesNotMatch(renderer, /term\.loadAddon\(new WebLinksAddon\(\)\)/)
 	assert.match(preload, /open: url =>[\s\S]*?ipcRenderer\.invoke\('external:open', url, sessionProfileToken\)/)
 	assert.match(main, /ipcMain\.handle\('external:open'/)
 	assert.match(main, /shell\.openExternal\(href\)/)
+})
+
+test("OSC 8 hyperlinks use the same handler, never xterm's confirm + window.open default", () => {
+	// Without linkHandler, xterm asks confirm("…could potentially be dangerous") and then calls
+	// window.open(), which Helm's window-open handler denies: a warning and no browser.
+	assert.match(
+		renderer,
+		/new Terminal\(\{[\s\S]*?linkHandler: \{ activate: openTerminalLink, allowNonHttpProtocols: false \}/,
+	)
 })
 
 test('terminal web links open only on Command + left click', () => {
@@ -36,4 +46,9 @@ test('external-open bridge accepts only bounded HTTP links', () => {
 	assert.equal(parseExternalHttpUrl('https://example.com/\u0000bad'), null)
 	assert.equal(parseExternalHttpUrl(`https://example.com/${'a'.repeat(4096)}`), null)
 	assert.equal(parseExternalHttpUrl({ href: githubUrl }), null)
+	const tailnet = 'http://neubook.tail850d85.ts.net:43239/?path=/story/navrhy-p6-udrzba-1-projit--tok-udrzby'
+	assert.equal(parseExternalHttpUrl(tailnet), tailnet)
+	assert.equal(parseExternalHttpUrl('data:text/html,hi'), null)
+	assert.equal(parseExternalHttpUrl('https://github.com@evil.example/'), null)
+	assert.equal(parseExternalHttpUrl('https://user:secret@example.com/'), null)
 })
