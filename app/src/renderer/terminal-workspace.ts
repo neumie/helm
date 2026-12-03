@@ -3426,6 +3426,13 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			opts?.attachedPty || opts?.sessionId
 				? null
 				: helm.pty.spawn(120, 40).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+		// Every terminal link (plain-text URL or OSC 8 hyperlink) goes to the restricted
+		// main-process browser handoff, gated behind the explicit macOS Command-click.
+		const openTerminalLink = (event: MouseEvent, uri: string) => {
+			if (!shouldOpenTerminalLink(event)) return
+			event.preventDefault()
+			void helm.external.open(uri)
+		}
 		const term = new Terminal({
 			cursorBlink: true,
 			scrollback: 10000,
@@ -3437,6 +3444,10 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			lineHeight: 1.2,
 			macOptionIsMeta: terminalPreferences?.optionAsMeta ?? true,
 			theme: appearance.getTermTheme(),
+			// OSC 8 hyperlinks (Claude Code prints its links this way). Without a handler xterm asks
+			// confirm("…could potentially be dangerous") and then calls window.open(), which Helm
+			// denies: a warning and no browser. Only http(s) reach it (allowNonHttpProtocols off).
+			linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: false },
 		})
 		const fit = new FitAddon()
 		term.loadAddon(fit)
@@ -3444,16 +3455,9 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		term.loadAddon(serialize)
 		const snapshotModes = new TerminalSnapshotModesAddon()
 		term.loadAddon(snapshotModes)
-		// The addon's default handler opens about:blank before assigning the URL;
-		// Helm denies that transient Electron window. Use the restricted main-process
-		// browser handoff directly, gated behind the explicit macOS Command-click.
-		term.loadAddon(
-			new WebLinksAddon((event, uri) => {
-				if (!shouldOpenTerminalLink(event)) return
-				event.preventDefault()
-				void helm.external.open(uri)
-			}),
-		)
+		// Plain-text URLs. The addon's default handler opens about:blank before assigning
+		// the URL, a window Helm denies; both kinds go through openTerminalLink instead.
+		term.loadAddon(new WebLinksAddon(openTerminalLink))
 
 		const holder = document.createElement('div')
 		holder.className = 'term-holder'
