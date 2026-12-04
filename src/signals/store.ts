@@ -262,7 +262,8 @@ export function cleanMailMessageRefs(value: unknown): SignalMailMessageRef[] {
 		const mailId =
 			typeof ref.mailId === 'number' && Number.isSafeInteger(ref.mailId) && ref.mailId >= 0 ? ref.mailId : null
 		const mailbox = typeof ref.mailbox === 'string' ? cleanOptional(ref.mailbox, SIGNAL_LIMITS.ref) : null
-		out.push({ messageId, mailId, mailbox })
+		const seenAt = typeof ref.seenAt === 'string' ? isoTime(ref.seenAt) : null
+		out.push(seenAt ? { messageId, mailId, mailbox, seenAt } : { messageId, mailId, mailbox })
 	}
 	return out
 }
@@ -278,10 +279,18 @@ function parseMailMessageRefs(raw: string | null | undefined): SignalMailMessage
 
 /**
  * This poll's refs first, then the ones stored before that it no longer reported (a truncated poll,
- * a message read meanwhile), bounded; null when there are none.
+ * a message read meanwhile), bounded; null when there are none. Each keeps the time Helm first
+ * stored it (`seenAt`; `at` for one new in this poll), never one a poller sent.
  */
-function mergedMailMessageRefs(current: SignalMailMessageRef[], stored: string | null | undefined): string | null {
-	const merged = cleanMailMessageRefs([...current, ...parseMailMessageRefs(stored)])
+function mergedMailMessageRefs(
+	current: SignalMailMessageRef[],
+	stored: string | null | undefined,
+	at: string,
+): string | null {
+	const old = parseMailMessageRefs(stored)
+	const firstSeen = new Map(old.map(ref => [ref.messageId.toLowerCase(), ref.seenAt ?? null]))
+	const stamped = current.map(ref => ({ ...ref, seenAt: firstSeen.get(ref.messageId.toLowerCase()) ?? at }))
+	const merged = cleanMailMessageRefs([...stamped, ...old])
 	return merged.length > 0 ? JSON.stringify(merged) : null
 }
 
@@ -1601,7 +1610,7 @@ export class SignalStore {
 				observation.lastActivityAt,
 				observation.sender ?? null,
 				observation.senderAddress ?? null,
-				observation.mailMessages?.length ? JSON.stringify(observation.mailMessages) : null,
+				observation.mailMessages?.length ? mergedMailMessageRefs(observation.mailMessages, null, at) : null,
 				at,
 				at,
 			)
@@ -1627,7 +1636,7 @@ export class SignalStore {
 		const senderAddress = observation.senderAddress ?? null
 		if ((row.sender_address ?? null) !== senderAddress) update.sender_address = senderAddress
 		if (observation.mailMessages !== undefined) {
-			const mailMessages = mergedMailMessageRefs(observation.mailMessages, row.mail_messages)
+			const mailMessages = mergedMailMessageRefs(observation.mailMessages, row.mail_messages, at)
 			if ((row.mail_messages ?? null) !== mailMessages) update.mail_messages = mailMessages
 		}
 		let state = row.state

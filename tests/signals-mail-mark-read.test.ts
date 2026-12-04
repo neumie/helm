@@ -291,6 +291,15 @@ test('closing marks mail read when Jakub closed it, or an agent closed a thread 
 	assert.equal(closeMarksMailRead(thread(), 'jakub'), true)
 	assert.equal(closeMarksMailRead(thread({ kind: 'sentry' }), 'jakub'), true)
 	assert.equal(closeMarksMailRead(thread({ owner: 'managed' }), 'agent'), true)
+	assert.equal(
+		closeMarksMailRead(thread({ owner: 'managed' }), 'agent', thread({ owner: 'managed', state: 'seen' })),
+		true,
+	)
+	// Claiming Jakub's thread and closing it in the same request does not count as handed over.
+	assert.equal(
+		closeMarksMailRead(thread({ owner: 'managed' }), 'agent', thread({ owner: 'jakub', state: 'new' })),
+		false,
+	)
 	// An agent closing Jakub's own mail leaves Mail alone: he may not have seen it.
 	assert.equal(closeMarksMailRead(thread(), 'agent'), false)
 	assert.equal(closeMarksMailRead(thread({ source: 'github', kind: 'review' }), 'jakub'), false)
@@ -335,6 +344,7 @@ test('MailReadOnClose queues one Mail job per close, one at a time, and never th
 	const refs: Record<number, SignalMailMessageRef[]> = { 1: [ref('a@x', 1)], 2: [ref('b@x', 2)], 3: [] }
 	const marker = new MailReadOnClose(mailConfig(), {
 		messagesOf: id => refs[id] ?? [],
+		stillClosed: () => true,
 		run,
 		onSettled: (id, result) => settled.push([id, result]),
 	})
@@ -351,6 +361,7 @@ test('MailReadOnClose queues one Mail job per close, one at a time, and never th
 
 	// A store that throws is logged, not passed on.
 	const broken = new MailReadOnClose(mailConfig(), {
+		stillClosed: () => true,
 		messagesOf: () => {
 			throw new Error('db closed')
 		},
@@ -367,7 +378,7 @@ test('MailReadOnClose does nothing with Mail off or markReadOnDone off', async (
 	}
 	const messagesOf = () => [ref('a@x', 1)]
 	for (const config of [mailConfig({ markReadOnDone: false }), mailConfig({ enabled: false })]) {
-		const marker = new MailReadOnClose(config, { messagesOf, run })
+		const marker = new MailReadOnClose(config, { messagesOf, stillClosed: () => true, run })
 		marker.closed(thread(), 'jakub')
 		await marker.idle()
 	}
@@ -454,18 +465,25 @@ test('the store keeps a mail thread’s refs across polls, privately', () => {
 	const root = mkdtempSync(join(tmpdir(), 'helm-signals-mark-read-'))
 	const db = new DB(join(root, 'helm.db'), () => 'work')
 	try {
-		const poll = (refs: SignalMailMessageRef[], complete = true) =>
+		const poll = (refs: SignalMailMessageRef[], at = NOW) =>
 			db.signals.applyPoll(
-				{ source: 'mail', observations: [mailObservation(refs, 'm1@x')], complete, goneReason: 'gone' },
-				NOW,
+				{ source: 'mail', observations: [mailObservation(refs, 'm1@x')], complete: true, goneReason: 'gone' },
+				at,
 			)
-		poll([ref('m1@x', 1)])
+		// A seenAt a poller sends is never trusted: the store stamps the time it first stored the ref.
+		poll([{ ...ref('m1@x', 1), seenAt: '2020-01-01T00:00:00.000Z' }])
 		const id = db.signals.getByThreadKey('mail:abc')?.id ?? 0
-		assert.deepEqual(db.signals.mailMessages(id), [ref('m1@x', 1)])
+		const first = NOW.toISOString()
+		assert.deepEqual(db.signals.mailMessages(id), [{ ...ref('m1@x', 1), seenAt: first }])
 		const before = db.signals.get(id)
 		// A later poll that also reads m2 puts it first and keeps m1 (a truncated poll may miss it).
-		poll([ref('m2@x', 2, 'Clientcare')])
-		assert.deepEqual(db.signals.mailMessages(id), [ref('m2@x', 2, 'Clientcare'), ref('m1@x', 1)])
+		const later = new Date(NOW.getTime() + 60_000)
+		poll([ref('m2@x', 2, 'Clientcare'), ref('m1@x', 1)], later)
+		poll([ref('m2@x', 2, 'Clientcare')], later)
+		assert.deepEqual(db.signals.mailMessages(id), [
+			{ ...ref('m2@x', 2, 'Clientcare'), seenAt: later.toISOString() },
+			{ ...ref('m1@x', 1), seenAt: first },
+		])
 		// Bookkeeping only: nobody sees the thread change for it.
 		assert.equal(db.signals.get(id)?.updatedAt, before?.updatedAt)
 		// Never served.
@@ -498,4 +516,109 @@ test('the store keeps a mail thread’s refs across polls, privately', () => {
 		db.close()
 		rmSync(root, { recursive: true, force: true })
 	}
+})
+
+test('MailReadOnClose skips a thread reopened before its job runs, and mail that only just arrived', async () => {
+	const sent: string[][] = []
+	const settled: Array<[number, MailMarkReadResult | null]> = []
+	const run: SignalCommandRunner = async (_file, args) => {
+		const messages = JSON.parse(args[args.length - 1]).messages as SignalMailMessageRef[]
+		// Only the lookup fields reach the script.
+		assert.ok(messages.every(each => Object.keys(each).sort().join() === 'mailId,mailbox,messageId'))
+		sent.push(messages.map(each => each.messageId))
+		return { stdout: JSON.stringify({ running: true, marked: 1, already: 0, missing: 0, skipped: 0 }), stderr: '' }
+	}
+	const open = new Set<number>()
+	const seen = (ms: number) => new Date(NOW.getTime() - ms).toISOString()
+	const refs: Record<number, SignalMailMessageRef[]> = {
+		1: [{ ...ref('new@x', 1), seenAt: seen(2_000) }, { ...ref('old@x', 2), seenAt: seen(60_000) }, ref('legacy@x', 3)],
+		2: [{ ...ref('only-new@x', 4), seenAt: seen(1_000) }],
+		3: [ref('reopened@x', 5)],
+	}
+	const marker = new MailReadOnClose(mailConfig(), {
+		messagesOf: id => refs[id] ?? [],
+		stillClosed: id => !open.has(id),
+		run,
+		now: () => NOW,
+		onSettled: (id, result) => settled.push([id, result]),
+	})
+	marker.closed(thread({ id: 1 }), 'jakub')
+	marker.closed(thread({ id: 2 }), 'jakub') // everything just arrived: no job at all
+	marker.closed(thread({ id: 3 }), 'jakub')
+	open.add(3) // Jakub pressed `t` before Mail got to it
+	await marker.idle()
+	assert.deepEqual(sent, [['old@x', 'legacy@x']])
+	assert.deepEqual(
+		settled.map(([id, result]) => [id, result === null]),
+		[
+			[1, false],
+			[3, true],
+		],
+	)
+})
+
+test('mark-read script: a message gone between lookup and write is missing, the rest still marked', () => {
+	const box: FakeBox = {
+		name: 'Inbox',
+		messages: [
+			{ id: 1, messageId: 'a@x', read: false },
+			{ id: 2, messageId: 'b@x', read: false },
+		],
+	}
+	const { mail, writes } = fakeMail({ inboxes: [box] })
+	const flaky = new Proxy(mail as object, {
+		get(target, property) {
+			const value = Reflect.get(target, property)
+			if (property !== 'inbox') return value
+			return {
+				mailboxes: () =>
+					(value as { mailboxes: () => { messages: { byId: (id: number) => unknown } }[] }).mailboxes().map(each => ({
+						messages: {
+							byId: (id: number) => {
+								const message = each.messages.byId(id) as { messageId: () => string }
+								if (id !== 1) return message
+								return {
+									messageId: () => message.messageId(),
+									readStatus: () => {
+										throw new Error('Can’t get object.')
+									},
+								}
+							},
+						},
+					})),
+			}
+		},
+	})
+	assert.deepEqual(runScript(flaky, [ref('a@x', 1), ref('b@x', 2)]), {
+		running: true,
+		marked: 1,
+		already: 0,
+		missing: 1,
+		skipped: 0,
+	})
+	assert.deepEqual(writes, ['Inbox:2'])
+})
+
+test('mark-read script stops when Mail quits midway and matches mailbox names whitespace-insensitively', () => {
+	let calls = 0
+	const box: FakeBox = { name: 'Client  care', messages: [{ id: 1, messageId: 'a@x', read: false }] }
+	const quitting = fakeMail({
+		inboxes: [{ name: 'Inbox', messages: [] }],
+		accounts: [{ name: 'Gmail', mailboxes: [box] }],
+	})
+	const mail = new Proxy(quitting.mail as object, {
+		get(target, property) {
+			if (property === 'running') return () => ++calls <= 2
+			return Reflect.get(target, property)
+		},
+	})
+	// The first running() starts the script, the second admits ref one, the third finds Mail gone.
+	assert.deepEqual(runScript(mail, [ref('a@x', 1, 'client care'), ref('b@x', 2)]), {
+		running: true,
+		marked: 1,
+		already: 0,
+		missing: 0,
+		skipped: 1,
+	})
+	assert.deepEqual(quitting.writes, ['Client  care:1'])
 })

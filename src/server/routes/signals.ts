@@ -65,10 +65,10 @@ export interface SignalRouteDependencies {
 	canUnmuteSender?: CanUnmuteSender
 	/**
 	 * Called after a request moved a thread to done (never for one already done), with who closed
-	 * it. Mail marks the thread's messages read in Apple Mail from here (MailReadOnClose). Must not
+	 * it and the thread as it was before. Mail marks the thread's messages read in Apple Mail from here (MailReadOnClose). Must not
 	 * throw or wait: the close is already committed and the reply never waits for Mail.
 	 */
-	onThreadClosed?: (thread: SignalThread, by: SignalCloser) => void
+	onThreadClosed?: (thread: SignalThread, by: SignalCloser, before: SignalThread | null) => void
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 	/** Long-poll re-check interval; tests shorten it. */
@@ -164,7 +164,7 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 	const closedNow = (before: SignalThread | null, after: SignalThread, by: SignalCloser): SignalThread => {
 		if (before?.state !== 'done' && after.state === 'done') {
 			try {
-				deps?.onThreadClosed?.(after, by)
+				deps?.onThreadClosed?.(after, by, before)
 			} catch {
 				// The close is committed; whatever follows it never fails the request.
 			}

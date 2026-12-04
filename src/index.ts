@@ -127,7 +127,10 @@ async function main() {
 	const residentLeases = new ResidentLeaseManager()
 	const localControlToken = await loadOrCreateLocalControlToken()
 	// Dismissing a mail thread marks its messages read in Apple Mail (signals.mail.markReadOnDone).
-	const mailReadOnClose = new MailReadOnClose(config, { messagesOf: id => db.signals.mailMessages(id) })
+	const mailReadOnClose = new MailReadOnClose(config, {
+		messagesOf: id => db.signals.mailMessages(id),
+		stillClosed: id => db.signals.get(id)?.state === 'done',
+	})
 	// Helm Remote's Signals-only capability (docs/remote/signals-v1.md). Its failure only leaves
 	// Remote Signals off (503); never log the value.
 	const remoteSignalsCapability = await loadOrCreateRemoteSignalsCapability().catch((err: unknown) => {
@@ -171,7 +174,7 @@ async function main() {
 				muteSlackUser: createMuteSlackUser(configPath, config),
 				includeSlackUser: createIncludeSlackUser(configPath, config),
 				canUnmuteSlackUser: createCanUnmuteSlackUser(config),
-				onThreadClosed: (thread, by) => mailReadOnClose.closed(thread, by),
+				onThreadClosed: (thread, by, before) => mailReadOnClose.closed(thread, by, before),
 				remoteAuthorized: remoteSignalsCapability
 					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
 					: undefined,

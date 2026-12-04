@@ -579,6 +579,8 @@ export interface SignalMailMessageRef {
 	messageId: string
 	mailId: number | null
 	mailbox: string | null
+	/** When Helm first stored it (the store sets it); a message seen only just now stays unread. */
+	seenAt?: string | null
 }
 
 /** Message refs kept per mail thread (newest first; older ones drop out). */

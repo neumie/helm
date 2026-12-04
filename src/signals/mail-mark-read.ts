@@ -49,6 +49,11 @@ export const MAIL_MARK_READ_BUDGET_MS = 20_000
 export const MAIL_MARK_READ_TIMEOUT_MS = 45_000
 /** Dismissed threads waiting for Mail; more are dropped (logged), the threads stay done. */
 export const MAIL_MARK_READ_QUEUE_MAX = 50
+/**
+ * A message Helm first stored this recently may not be on Jakub's screen yet (the desktop polls
+ * the daemon every 3 s), so dismissing the thread leaves it unread in Mail.
+ */
+export const MAIL_MARK_READ_FRESH_MS = 15_000
 
 export const MAIL_MARK_READ_SCRIPT = `
 function run(argv) {
@@ -60,8 +65,9 @@ function run(argv) {
 	function idKey(value) {
 		return String(value === null || value === undefined ? '' : value).trim().replace(/^<|>$/g, '').toLowerCase();
 	}
+	// Whitespace runs as one space: the store keeps mailbox names on one line that way.
 	function nameKey(value) {
-		return String(value === null || value === undefined ? '' : value).trim().slice(0, 80).toLowerCase();
+		return String(value === null || value === undefined ? '' : value).slice(0, 80).replace(/\\s+/g, ' ').trim().toLowerCase();
 	}
 	var inboxes = null;
 	function inboxList() {
@@ -95,7 +101,8 @@ function run(argv) {
 	var marked = 0, already = 0, missing = 0, skipped = 0;
 	for (var i = 0; i < args.messages.length; i++) {
 		var ref = args.messages[i];
-		if (late()) { skipped++; continue; }
+		// Never relaunch Mail: an Apple event to a Mail that quit meanwhile would start it again.
+		if (late() || !Mail.running()) { skipped++; continue; }
 		if (typeof ref.mailId !== 'number') { missing++; continue; }
 		var want = idKey(ref.messageId);
 		var boxes = ref.mailbox ? namedList(ref.mailbox) : inboxList();
@@ -109,13 +116,18 @@ function run(argv) {
 			} catch (error) {
 				continue;
 			}
-			if (message.readStatus()) {
-				already++;
-			} else {
-				message.readStatus = true;
-				marked++;
+			// Gone between the two events (a rule, another device): count it missing, go on.
+			try {
+				if (message.readStatus()) {
+					already++;
+				} else {
+					message.readStatus = true;
+					marked++;
+				}
+				done = true;
+			} catch (error) {
+				break;
 			}
-			done = true;
 		}
 		if (!done) missing++;
 	}
@@ -155,7 +167,9 @@ export async function markMailMessagesRead(
 	messages: SignalMailMessageRef[],
 	run: SignalCommandRunner = defaultSignalCommandRunner,
 ): Promise<MailMarkReadResult> {
-	const refs = messages.slice(0, SIGNAL_MAIL_MESSAGES_MAX)
+	const refs = messages
+		.slice(0, SIGNAL_MAIL_MESSAGES_MAX)
+		.map(({ messageId, mailId, mailbox }) => ({ messageId, mailId, mailbox }))
 	let stdout: string
 	try {
 		const answer = await run(
@@ -184,16 +198,21 @@ export async function markMailMessagesRead(
  * an agent closed. An agent closing one of Jakub's own threads leaves Mail alone: he may not have
  * seen it yet.
  */
-export function closeMarksMailRead(thread: SignalThread, by: SignalCloser): boolean {
+export function closeMarksMailRead(thread: SignalThread, by: SignalCloser, before?: SignalThread | null): boolean {
 	if (thread.source !== 'mail' || thread.state !== 'done') return false
-	return by === 'jakub' || thread.owner === 'managed'
+	if (by === 'jakub') return true
+	// Handed over before this request: an agent cannot claim and close Jakub's thread in one go.
+	return thread.owner === 'managed' && (before ?? thread).owner === 'managed'
 }
 
 export interface MailReadOnCloseDeps {
 	/** Where the closed thread's messages are (the store's `mailMessages`). */
 	messagesOf: (threadId: number) => SignalMailMessageRef[]
+	/** Whether the thread is still done when its job starts (Jakub may reopen it with `t` meanwhile). */
+	stillClosed: (threadId: number) => boolean
 	run?: SignalCommandRunner
-	/** Test seam: called after each job settles. */
+	now?: () => Date
+	/** Test seam: called after each job settles (null result = nothing sent to Mail). */
 	onSettled?: (threadId: number, result: MailMarkReadResult | null) => void
 }
 
@@ -210,13 +229,18 @@ export class MailReadOnClose {
 		private readonly deps: MailReadOnCloseDeps,
 	) {}
 
-	/** The thread just moved to done; `by` is who closed it. */
-	closed(thread: SignalThread, by: SignalCloser): void {
+	/** The thread just moved to done; `by` is who closed it, `before` the thread as it was. */
+	closed(thread: SignalThread, by: SignalCloser, before?: SignalThread | null): void {
 		try {
 			const settings = this.config.signals.mail
 			if (!settings.enabled || !settings.markReadOnDone) return
-			if (!closeMarksMailRead(thread, by)) return
-			const messages = this.deps.messagesOf(thread.id)
+			if (!closeMarksMailRead(thread, by, before)) return
+			const fresh = (this.deps.now?.() ?? new Date()).getTime() - MAIL_MARK_READ_FRESH_MS
+			const all = this.deps.messagesOf(thread.id)
+			const messages = all.filter(ref => !ref.seenAt || Date.parse(ref.seenAt) <= fresh)
+			if (messages.length < all.length) {
+				log.info('signals', `Mail: signal #${thread.id} has mail that just arrived; left unread`)
+			}
 			if (messages.length === 0) return
 			if (this.pending >= MAIL_MARK_READ_QUEUE_MAX) {
 				log.warn('signals', `Mail: not marking signal #${thread.id} read, too many waiting`)
@@ -237,6 +261,10 @@ export class MailReadOnClose {
 	private async mark(threadId: number, messages: SignalMailMessageRef[]): Promise<void> {
 		let result: MailMarkReadResult | null = null
 		try {
+			if (!this.deps.stillClosed(threadId)) {
+				log.info('signals', `Mail: signal #${threadId} was reopened; not marking it read`)
+				return
+			}
 			result = await markMailMessagesRead(messages, this.deps.run)
 			if (!result.ok) {
 				log.warn('signals', `Mail: marking signal #${threadId} read failed: ${result.detail}`)
