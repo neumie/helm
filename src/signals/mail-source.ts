@@ -54,6 +54,8 @@ export const MAIL_NOT_RUNNING_DETAIL = 'Mail is not running'
 
 const messageSchema = z.object({
 	messageId: z.string().trim().min(1).max(2000),
+	/** Mail's own id of the message (per Mail library); null/absent when Mail gave none. */
+	mailId: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
 	subject: z.string(),
 	senderName: z.string(),
 	senderAddress: z.string(),
@@ -87,9 +89,9 @@ const outputSchema = z.union([
 	}),
 ])
 
-type MailHealth = { status: SignalSourceStatus; detail: string | null }
+export type MailHealth = { status: SignalSourceStatus; detail: string | null }
 
-function classifyOsascriptFailure(error: unknown): MailHealth {
+export function classifyOsascriptFailure(error: unknown): MailHealth {
 	const failure = commandFailure(error)
 	if (failure.code === 'ENOENT') return { status: 'unavailable', detail: 'osascript is not available' }
 	const stderr = typeof failure.stderr === 'string' ? failure.stderr : ''

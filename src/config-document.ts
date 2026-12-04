@@ -440,6 +440,12 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 					input: 'textarea',
 					placeholder: 'One mailbox per line besides the inbox, e.g. Clientcare or neumann@contember.com/Clientcare',
 				},
+				{
+					type: 'field',
+					path: ['signals', 'mail', 'markReadOnDone'],
+					label: 'Mark mail read in Mail when dismissed',
+					input: 'boolean',
+				},
 				{ type: 'field', path: ['signals', 'slack', 'enabled'], label: 'Watch Slack', input: 'boolean' },
 				{ type: 'field', path: ['signals', 'slack', 'pollSeconds'], label: 'Slack poll (seconds)', input: 'number' },
 				{

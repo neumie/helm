@@ -60,7 +60,7 @@ const scheduledRunsSchema = z
 export const DEFAULT_SIGNAL_INCLUDE_SENDERS = '*@sentry.io\n*@*.sentry.io\n*@getsentry.com\n*@*.getsentry.com'
 
 // Signals: read-only polling of what the world wants from Jakub (GitHub via gh, Apple Mail via
-// JXA). Runs whenever enabled, independently of the task sidebar. Mail stays off by default
+// JXA); the one write is marking a dismissed mail thread read (`markReadOnDone`). Runs whenever enabled, independently of the task sidebar. Mail stays off by default
 // because its first poll triggers the macOS Automation prompt.
 const signalsSchema = z
 	.object({
@@ -87,6 +87,9 @@ const signalsSchema = z
 				// All Mail, Trash, Spam and Sent are read only when listed (All Mail is every message
 				// of the account, so each poll scans far more mail).
 				mailboxes: z.string().max(2000).default(''),
+				// Dismissing a mail thread in Helm (desktop `d`, the phone) marks its messages read in
+				// Apple Mail too, so it is not read twice. Only the read status changes.
+				markReadOnDone: z.boolean().default(true),
 			})
 			.default({}),
 		// Slack: DMs, group DMs, @mentions and followed threads with new replies that need Jakub,
