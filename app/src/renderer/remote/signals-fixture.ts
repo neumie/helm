@@ -30,6 +30,11 @@ export interface SignalsFixtureOptions {
 	 * confirmed it landed (`replyState: 'unconfirmed'`).
 	 */
 	unconfirmed?: boolean
+	/**
+	 * An extra ask (110 → id 120) whose title and body carry URLs: a PR, a long tailnet Storybook URL
+	 * ending a sentence, one in parentheses, one too long for a phone line, and a host with no scheme.
+	 */
+	textLinks?: boolean
 	/** Delay of every request, so Sending… is visible (default 150 ms). */
 	latencyMs?: number
 	/** From a phone answer to "typed in" (default 1500 ms). */
@@ -298,6 +303,25 @@ export function signalsFixtureThreads(now: number, options: SignalsFixtureOption
 			snoozedUntil: new Date(now + 3 * 60 * MINUTE).toISOString(),
 		},
 	]
+	if (options.textLinks)
+		open.unshift({
+			...base(120, now, 2),
+			source: 'agent',
+			kind: 'ask',
+			ref: 'signal-text-links',
+			title: 'Mergnout https://github.com/neumie/helm/pull/612?',
+			preview: 'Připravil jsem PR https://github.com/neumie/helm/pull/612 (CI je zelené).',
+			body: [
+				'Připravil jsem PR https://github.com/neumie/helm/pull/612 (CI je zelené).',
+				'Varianty ve Storybooku: http://neubook.tail850d85.ts.net:6006/?path=/story/views-helm-remote-signals--text-links.',
+				'Úkol v ClientCare: https://clientcare.contember.com/tasks/1234-oprava-ico (týká se adresáře firem).',
+				'Dlouhá adresa se zalomí: https://github.com/neumie/helm/blob/feat/signal-text-links/app/src/renderer/remote/RemoteSignalsDetail.tsx#L120-L160',
+				'Bez schématu to odkaz není: neubook.tail850d85.ts.net:6006/',
+			].join('\n'),
+			links: ['https://github.com/neumie/helm/pull/612'],
+			choices: ['Ano', 'Ne'],
+			canReply: true,
+		})
 	return [...open, ...done]
 }
 

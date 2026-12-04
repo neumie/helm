@@ -234,6 +234,85 @@ test.describe('page', () => {
 		])
 	})
 
+	test('URLs in an ask’s title and body are new-tab anchors showing exactly their href', async ({ page }, testInfo) => {
+		await page.setViewportSize(PHONE)
+		// Nothing leaves the machine: a popup's request is answered here.
+		await page
+			.context()
+			.route(/^https?:\/\/(github\.com|neubook|clientcare)/, route =>
+				route.fulfill({ status: 200, contentType: 'text/html', body: '<title>link</title>' }),
+			)
+		await page.goto(story('text-links'))
+		const detail = page.locator('[data-signal-detail="120"]')
+		await expect(detail).toBeVisible()
+		await settled(detail)
+		const title = detail.locator('.remote-signal-title a')
+		await expect(title).toHaveCount(1)
+		// The question mark ending the sentence stays text.
+		await expect(title).toHaveAttribute('href', 'https://github.com/neumie/helm/pull/612')
+		const body = detail.locator('.remote-signal-body')
+		const anchors = body.locator('a')
+		const expected = [
+			'https://github.com/neumie/helm/pull/612',
+			'http://neubook.tail850d85.ts.net:6006/?path=/story/views-helm-remote-signals--text-links',
+			'https://clientcare.contember.com/tasks/1234-oprava-ico',
+			'https://github.com/neumie/helm/blob/feat/signal-text-links/app/src/renderer/remote/RemoteSignalsDetail.tsx#L120-L160',
+		]
+		await expect(anchors).toHaveCount(expected.length)
+		for (const [index, url] of expected.entries()) {
+			const anchor = anchors.nth(index)
+			await expect(anchor).toHaveAttribute('href', url)
+			await expect(anchor).toHaveText(url)
+			await expect(anchor).toHaveAttribute('target', '_blank')
+			await expect(anchor).toHaveAttribute('rel', 'noopener noreferrer')
+		}
+		// Punctuation and brackets around a URL, and a host with no scheme, stay plain text.
+		await expect(body).toContainText('--text-links.\n')
+		await expect(body).toContainText('1234-oprava-ico (týká')
+		await expect(body).toContainText('není: neubook.tail850d85.ts.net:6006/')
+		// The links keep the `links` buttons' accent.
+		const colors = await page.evaluate(() => {
+			const color = (selector: string) => {
+				const node = document.querySelector(selector)
+				return node ? getComputedStyle(node).color : null
+			}
+			return { text: color('.remote-signal-text-link'), link: color('.remote-signal-link') }
+		})
+		expect(colors.text).toBe(colors.link)
+		await page.screenshot({ path: testInfo.outputPath('text-links-phone.png'), fullPage: true })
+
+		// A tap opens a new tab with no opener; the page stays where it was.
+		const before = page.url()
+		const popup = page.waitForEvent('popup')
+		await anchors.first().click()
+		const tab = await popup
+		expect(await tab.evaluate(() => window.opener)).toBeNull()
+		await tab.close()
+		expect(page.url()).toBe(before)
+	})
+
+	test('a long URL in the text wraps inside 320px', async ({ page }, testInfo) => {
+		await page.setViewportSize(NARROW)
+		await page.goto(story('text-links'))
+		const detail = page.locator('[data-signal-detail="120"]')
+		await expect(detail).toBeVisible()
+		await settled(detail)
+		await noHorizontalScroll(page)
+		const long = detail.locator('.remote-signal-body a').last()
+		const lines = await long.evaluate(node => node.getClientRects().length)
+		expect(lines).toBeGreaterThan(1)
+		for (const rect of await long.evaluate(node =>
+			[...node.getClientRects()].map(rect => ({ left: rect.left, right: rect.right })),
+		)) {
+			expect(rect.left).toBeGreaterThanOrEqual(0)
+			expect(rect.right).toBeLessThanOrEqual(NARROW.width + 0.5)
+		}
+		await page.screenshot({ path: testInfo.outputPath('text-links-320.png'), fullPage: true })
+		await page.setViewportSize(DESKTOP)
+		await settled(detail)
+		await page.screenshot({ path: testInfo.outputPath('text-links-desktop.png') })
+	})
+
 	test('an answer reads its full body and Done marks it read', async ({ page }) => {
 		await page.setViewportSize(PHONE)
 		await page.goto(story('answer'))

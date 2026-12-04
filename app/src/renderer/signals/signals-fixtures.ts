@@ -2,6 +2,7 @@
 // the column's services, so stories and browser tests drive the PRODUCTION column. Nothing here
 // polls GitHub, Mail or Okena, and nothing is imported by production renderer code.
 
+import { signalTextLinks } from '../../../../src/signals/text-links'
 import type {
 	AgentDockActRequest,
 	AgentDockPromptRequest,
@@ -506,6 +507,42 @@ export function signalAskChoiceFixtures(now = Date.now()): SignalThread[] {
 }
 
 /**
+ * An ask whose title and body carry URLs (the detail makes each openable through main): a PR, a
+ * tailnet Storybook URL ending a sentence, one in parentheses, one too long for a line, and a host with
+ * no scheme, which stays text.
+ */
+export function signalTextLinkFixtures(now = Date.now()): SignalThread[] {
+	const title = 'Mergnout https://github.com/neumie/helm/pull/612?'
+	return [
+		thread(
+			{
+				id: 507,
+				threadKey: 'agent:signal-text-links/merge',
+				source: 'agent',
+				kind: 'ask',
+				reasons: ['ask'],
+				ref: 'signal-text-links',
+				fullRef: 'signal-text-links',
+				actor: 'signal-text-links',
+				title,
+				head: title,
+				body: [
+					'Připravil jsem PR https://github.com/neumie/helm/pull/612 (CI je zelené).',
+					'Varianty ve Storybooku: http://neubook.tail850d85.ts.net:6006/?path=/story/views-signals-detail--text-links.',
+					'Úkol v ClientCare: https://clientcare.contember.com/tasks/1234-oprava-ico (týká se adresáře firem).',
+					'Dlouhá adresa se zalomí: https://github.com/neumie/helm/blob/feat/signal-text-links/app/src/renderer/remote/RemoteSignalsDetail.tsx#L120-L160',
+					'Bez schématu to odkaz není: neubook.tail850d85.ts.net:6006/',
+				].join('\n'),
+				choices: ['Ano', 'Ne'],
+				links: ['https://github.com/neumie/helm/pull/612'],
+				ago: 3,
+			},
+			now,
+		),
+	]
+}
+
+/**
  * Agent answers (`helm signal add --kind answer`): informational replies to something Jakub asked an
  * agent in its chat — a longer one from the dispatcher (its detail scrolls), one with a link, one
  * already opened (seen). None takes a reply or a terminal.
@@ -937,6 +974,8 @@ export interface SignalsFixtureCalls {
 	replies: Array<{ id: number; text: string }>
 	/** Ask links opened (`service.openLink`): position, the link the column showed, the link the fake resolved. */
 	openedLinks: Array<{ id: number; index: number; shown: string; url: string | null }>
+	/** URLs written in an agent thread's text opened (`service.openTextLink`), and whether the fake agreed. */
+	openedTextLinks: Array<{ id: number; url: string; opened: boolean }>
 	prompts: AgentDockPromptRequest[]
 	/** Dock item answers (`dock.act`): an ask's reply to its agent's open turn item. */
 	acts: AgentDockActRequest[]
@@ -1036,6 +1075,7 @@ export function createSignalsFixture(options: SignalsFixtureOptions = {}): Signa
 		opened: [],
 		replies: [],
 		openedLinks: [],
+		openedTextLinks: [],
 		prompts: [],
 		acts: [],
 		okenaProjects: [],
@@ -1270,6 +1310,17 @@ export function createSignalsFixture(options: SignalsFixtureOptions = {}): Signa
 			calls.openedLinks.push({ id, index, shown, url })
 			if (!url) return { error: 'That link does not exist.', status: 404 }
 			return url === shown ? { data: true } : { error: 'The links changed; look at the ask again.', status: 409 }
+		},
+		async openTextLink(id, url) {
+			// Like main: only a URL the thread's own text still makes a link opens.
+			const target = threads.find(entry => entry.id === id)
+			const written =
+				target?.source === 'agent'
+					? [target.title, target.body ?? ''].flatMap(text => signalTextLinks(text))
+					: ([] as string[])
+			const opened = written.includes(url)
+			calls.openedTextLinks.push({ id, url, opened })
+			return opened ? { data: true } : { error: 'The text changed; look at it again.', status: 409 }
 		},
 		async slackReply(id, body) {
 			calls.replies.push({ id, text: body.text })

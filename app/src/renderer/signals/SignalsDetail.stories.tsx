@@ -30,5 +30,8 @@ export const Answer: Story = { name: 'Answer', args: { detail: 601 } }
 /** A long ask from a terminal the dock does not list: the body scrolls, the answer is saved on the thread. */
 export const LongBody: Story = { name: 'Long body', args: { detail: 506 } }
 
+/** URLs written in the title and body: a click opens one through main; full stops and parentheses stay text. */
+export const TextLinks: Story = { name: 'Text links', args: { detail: 507 } }
+
 /** Nothing open: click an agent row (or ↵ on one). */
 export const ClickARow: Story = { name: 'Click a row', args: {} }

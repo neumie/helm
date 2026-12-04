@@ -21,6 +21,7 @@ import {
 	signalSlackFilteredFixture,
 	signalSlackFixtures,
 	signalSourcesFixture,
+	signalTextLinkFixtures,
 	signalThreadFixtures,
 	signalsAskSessions,
 	signalsDockFixture,
@@ -121,6 +122,7 @@ export function fixtureFor(scenario: SignalsWorkspaceProps['scenario']): Signals
 		return createSignalsFixture({
 			threads: [
 				...signalAskChoiceFixtures(now),
+				...signalTextLinkFixtures(now),
 				...signalAnswerFixtures(now),
 				...signalAskFixtures(now).filter(thread => thread.id === 501),
 				...threads,

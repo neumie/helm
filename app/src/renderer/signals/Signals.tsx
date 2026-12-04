@@ -17,6 +17,7 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { createRoot } from 'react-dom/client'
+import { signalTextParts } from '../../../../src/signals/text-links'
 import type { AgentDockSnapshot } from '../../agent-dock/model'
 import type { SignalOkenaProject } from '../../shared'
 import type { SignalFilteredPage, SignalIncludeResult, SignalMuteResult, SignalThread } from '../../shared-helm'
@@ -674,8 +675,8 @@ export function SignalsColumn({
 		if (flow || event.defaultPrevented) return
 		if (event.metaKey || event.ctrlKey || event.altKey) return
 		if ((event.target as HTMLElement).closest('textarea, input')) return
-		// Enter on a button (Done today, filtered, Settings) is that button's own.
-		if (event.key === 'Enter' && (event.target as HTMLElement).closest('button')) return
+		// Enter on a button (Done today, filtered, Settings) or a text link is that control's own.
+		if (event.key === 'Enter' && (event.target as HTMLElement).closest('button, a[href]')) return
 		if (event.key === 'Escape') {
 			if (!onLeave) return
 			event.preventDefault()
@@ -1572,6 +1573,39 @@ function SendFlow({
 	)
 }
 
+/**
+ * An agent's text with the URLs written in it openable: each is an anchor whose text is exactly its
+ * URL, but a click only asks main to open it (`openTextLink`, which re-reads the thread and checks the
+ * URL is still a link in it); the anchor never navigates the cockpit, opens a window or drags out.
+ */
+function SignalText({ text, onOpen }: { text: string; onOpen(url: string): void }) {
+	return (
+		<>
+			{signalTextParts(text).map((part, index) => {
+				const url = part.url
+				if (url === undefined) return part.text
+				return (
+					<a
+						// biome-ignore lint/suspicious/noArrayIndexKey: parts are positional and the same URL may repeat
+						key={index}
+						className="signals-text-link"
+						href={url}
+						title={`Open ${url}`}
+						draggable={false}
+						onClick={event => {
+							event.preventDefault()
+							onOpen(url)
+						}}
+						onAuxClick={event => event.preventDefault()}
+					>
+						{part.text}
+					</a>
+				)
+			})}
+		</>
+	)
+}
+
 /** An ask's links as plain text lines (never `<a href>`): what opens is exactly what is shown. */
 function AskLinks({ links, numbered = false }: { links: readonly string[]; numbered?: boolean }) {
 	return (
@@ -1722,6 +1756,28 @@ const takeAnswerKeys = (node: HTMLDivElement | null) =>
  * prompt through the dock's CAS-guarded prompt path, fenced like any other prompt. Never auto-sent:
  * only ⌘↵ or Send.
  */
+/**
+ * Opens a URL written in agent thread `id`'s title or body through main (which checks it against the
+ * thread read fresh), one at a time; what happened lands as a note.
+ */
+function useOpenTextLink(id: number, service: SignalsService, setNote: (note: string) => void): (url: string) => void {
+	const opening = useRef(false)
+	return (url: string) => {
+		if (opening.current) return
+		opening.current = true
+		void service
+			.openTextLink(id, url)
+			.then(opened =>
+				setNote(
+					opened.error === undefined ? `Opened ${new URL(url).host}` : `Could not open the link: ${opened.error}`,
+				),
+			)
+			.finally(() => {
+				opening.current = false
+			})
+	}
+}
+
 function ReplyFlow({
 	thread,
 	snapshot,
@@ -1753,6 +1809,7 @@ function ReplyFlow({
 		const failed = await reply(text)
 		if (failed !== null) setNote(failed)
 	}
+	const openTextLink = useOpenTextLink(thread.id, service, setNote)
 	return (
 		<div
 			ref={takeAnswerKeys}
@@ -1762,8 +1819,14 @@ function ReplyFlow({
 		>
 			<FlowHeader glyph="↩" kind={`Reply to ${thread.ref}`} context={thread.title} onClose={() => onClose()} />
 			<div className="signals-scroll signals-flow">
-				<p className="signals-ask-title">{thread.title}</p>
-				{thread.body ? <p className="signals-ask-body">{thread.body}</p> : null}
+				<p className="signals-ask-title">
+					<SignalText text={thread.title} onOpen={openTextLink} />
+				</p>
+				{thread.body ? (
+					<p className="signals-ask-body">
+						<SignalText text={thread.body} onOpen={openTextLink} />
+					</p>
+				) : null}
 				{thread.links.length > 0 ? <AskLinks links={thread.links} /> : null}
 				<label className="signals-prompt">
 					<span className="signals-field-label">Answer</span>
@@ -2040,6 +2103,9 @@ function SignalDetail({
 			showToast({ message: answerReceiptWords(result.how, result.agent), detail: `“${result.text}” · ${thread.title}` })
 		}
 	}
+	const openTextLink = useOpenTextLink(thread.id, service, text => {
+		if (alive.current) setNote(text)
+	})
 	const openLink = async (index: number): Promise<void> => {
 		if (opening.current || index < 0 || index >= thread.links.length) return
 		opening.current = true
@@ -2071,8 +2137,8 @@ function SignalDetail({
 			return true
 		}
 		if (event.key === 'Enter') {
-			// Enter on one of the panel's buttons is that button's own.
-			if (target.closest('button')) return false
+			// Enter on one of the panel's buttons or text links is that control's own.
+			if (target.closest('button, a[href]')) return false
 			onLeave()
 			return true
 		}
@@ -2152,8 +2218,14 @@ function SignalDetail({
 				onClose={onLeave}
 			/>
 			<div className="signals-scroll signals-flow signals-detail-body">
-				<p className="signals-ask-title">{thread.title}</p>
-				{thread.body ? <p className="signals-ask-body">{thread.body}</p> : null}
+				<p className="signals-ask-title">
+					<SignalText text={thread.title} onOpen={openTextLink} />
+				</p>
+				{thread.body ? (
+					<p className="signals-ask-body">
+						<SignalText text={thread.body} onOpen={openTextLink} />
+					</p>
+				) : null}
 				<ul className="signals-detail-facts" aria-label="About">
 					{facts.map(line => (
 						<li key={line}>{line}</li>

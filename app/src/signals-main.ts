@@ -21,6 +21,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { oneLine } from '../../src/agent-dock/text'
 import { SIGNAL_LIMITS, signalAskLinkUrl } from '../../src/signals/contract'
+import { signalTextLinks } from '../../src/signals/text-links'
 import { parseDaemonEnvelope } from '../../src/util/daemon-response'
 import {
 	SIGNALS_IPC,
@@ -424,6 +425,38 @@ export class SignalsMain {
 			return { error: 'That link does not exist.', status: 400 }
 		if (typeof shown !== 'string' || shown.length === 0 || shown.length > SIGNAL_LIMITS.url)
 			return { error: 'That link does not exist.', status: 400 }
+		const read = await this.agentThread(threadId)
+		if (read.data === undefined) return read
+		const thread = read.data
+		const url = signalAskLinkUrl(Array.isArray(thread.links) ? thread.links[index] : undefined)
+		if (!url) return { error: 'That link does not exist.', status: 404 }
+		if (url !== shown) return { error: 'The links changed; look at the ask again.', status: 409 }
+		return this.openChecked(url)
+	}
+
+	/**
+	 * Opens `shown`, a URL written in agent thread `id`'s title or body. As with `openLink`, the text
+	 * is read fresh from the daemon here, and `shown` opens only while that text still makes it a link
+	 * (`signalTextLinks`, which applies the one link rule), so a forged renderer value can never choose
+	 * what opens and a text changed in place between render and click opens nothing.
+	 */
+	async openTextLink(id: unknown, shown: unknown): Promise<HelmResult<true>> {
+		const threadId = signalId(id)
+		if (threadId === null) return { error: 'That signal does not exist.', status: 400 }
+		if (typeof shown !== 'string' || shown.length === 0 || shown.length > SIGNAL_LIMITS.url)
+			return { error: 'That link does not exist.', status: 400 }
+		const read = await this.agentThread(threadId)
+		if (read.data === undefined) return read
+		const thread = read.data
+		const written = [thread.title, thread.body].flatMap(text => (typeof text === 'string' ? signalTextLinks(text) : []))
+		if (!written.includes(shown)) return { error: 'The text changed; look at it again.', status: 409 }
+		const url = signalAskLinkUrl(shown)
+		if (!url) return { error: 'That link does not exist.', status: 404 }
+		return this.openChecked(url)
+	}
+
+	/** Agent thread `threadId` read fresh from the daemon (links open only from agent threads). */
+	private async agentThread(threadId: number): Promise<HelmResult<SignalThread>> {
 		let read: HelmResult<SignalThread>
 		try {
 			read = await this.options.request<SignalThread>('GET', `/signals/${threadId}`)
@@ -435,9 +468,11 @@ export class SignalsMain {
 		const thread = read.data
 		if (thread === null || typeof thread !== 'object' || thread.source !== 'agent')
 			return { error: 'Only agent asks have links to open.', status: 400 }
-		const url = signalAskLinkUrl(Array.isArray(thread.links) ? thread.links[index] : undefined)
-		if (!url) return { error: 'That link does not exist.', status: 404 }
-		if (url !== shown) return { error: 'The links changed; look at the ask again.', status: 409 }
+		return { data: thread }
+	}
+
+	/** `url` has passed the link rule and the fresh-read check. */
+	private async openChecked(url: string): Promise<HelmResult<true>> {
 		try {
 			await this.options.openExternal(url)
 			return { data: true }
@@ -503,6 +538,9 @@ export class SignalsMain {
 		)
 		ipc.handle(SIGNALS_IPC.openLink, (event, id, index, url, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.openLink(id, index, url) : refused('open links'),
+		)
+		ipc.handle(SIGNALS_IPC.openTextLink, (event, id, url, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.openTextLink(id, url) : refused('open links'),
 		)
 		ipc.handle(SIGNALS_IPC.okenaProjects, (event, repo, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.okenaProjects(repo) : refused('read Okena projects'),

@@ -57,6 +57,8 @@ export interface SignalsService {
 	 * only while it is still `url`, the link shown at that position).
 	 */
 	openLink(id: number, index: number, url: string): Promise<HelmResult<true>>
+	/** Opens a URL written in an agent thread's title or body (main re-reads the thread and checks it). */
+	openTextLink(id: number, url: string): Promise<HelmResult<true>>
 }
 
 export interface DockService {
@@ -133,6 +135,9 @@ export function createSignalsService(api: SignalsApi): SignalsService & { dispos
 			api.slackInclude ? api.slackInclude(id) : Promise.resolve({ error: 'This Helm cannot change the include list.' }),
 		),
 		openLink: guarded((id: number, index: number, url: string) => api.openLink(id, index, url)),
+		openTextLink: guarded((id: number, url: string) =>
+			api.openTextLink ? api.openTextLink(id, url) : Promise.resolve({ error: 'This Helm cannot open links in text.' }),
+		),
 		dispose() {
 			unsubscribe()
 			listeners.clear()

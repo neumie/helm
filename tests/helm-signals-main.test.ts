@@ -253,6 +253,7 @@ test('update and routed POST, then re-read at once; the IPC gate refuses other w
 			'signals:okena-projects',
 			'signals:open',
 			'signals:open-link',
+			'signals:open-text-link',
 			'signals:reply',
 			'signals:routed',
 			'signals:slack-include',
@@ -577,6 +578,110 @@ test('openLink opens only an agent ask’s stored http(s) link, read fresh from 
 		data: true,
 	})
 	assert.deepEqual(opened, ['https://github.com/neumie/helm/pull/412', 'http://127.0.0.1:6006/?path=/story/a'])
+	h.main.stop()
+})
+
+test('openTextLink opens only a URL the agent thread’s own title or body still makes a link, read fresh', async () => {
+	const h = harness()
+	const opened: string[] = []
+	;(h.main as unknown as { options: { openExternal: (url: string) => Promise<void> } }).options.openExternal =
+		async url => {
+			opened.push(url)
+		}
+	let served: SignalThread = askThread({
+		title: 'Mergnout https://github.com/neumie/helm/pull/612?',
+		body: 'Storybook: http://neubook.tail850d85.ts.net:6006/?path=/story/a.\n(viz https://clientcare.contember.com/tasks/1)',
+	})
+	h.respond.result = () => ({ data: served })
+
+	assert.deepEqual(await h.main.openTextLink(5, 'http://neubook.tail850d85.ts.net:6006/?path=/story/a'), { data: true })
+	assert.deepEqual(await h.main.openTextLink(5, 'https://clientcare.contember.com/tasks/1'), { data: true })
+	assert.deepEqual(await h.main.openTextLink(5, 'https://github.com/neumie/helm/pull/612'), { data: true })
+	assert.deepEqual(opened, [
+		'http://neubook.tail850d85.ts.net:6006/?path=/story/a',
+		'https://clientcare.contember.com/tasks/1',
+		'https://github.com/neumie/helm/pull/612',
+	])
+	// Each open reads that one thread fresh; the renderer's value never decides on its own.
+	assert.deepEqual(h.calls, [
+		{ method: 'GET', path: '/signals/5' },
+		{ method: 'GET', path: '/signals/5' },
+		{ method: 'GET', path: '/signals/5' },
+	])
+
+	// Not a link in the text (the trimmed full stop or bracket, a near match, a stored `links` entry,
+	// a URL the link rule refuses): nothing opens.
+	for (const shown of [
+		'http://neubook.tail850d85.ts.net:6006/?path=/story/a.',
+		'https://clientcare.contember.com/tasks/1)',
+		'https://github.com/neumie/helm/pull/612?',
+		'https://github.com/neumie/helm/pull/61',
+		'https://github.com/neumie/helm/pull/412',
+		'https://evil.example/',
+	])
+		assert.deepEqual(
+			await h.main.openTextLink(5, shown),
+			{ error: 'The text changed; look at it again.', status: 409 },
+			shown,
+		)
+	served = askThread({ body: 'Open https://user:pw@example.com/ or https://example.com/‮exe' })
+	for (const shown of ['https://user:pw@example.com/', 'https://example.com/‮exe'])
+		assert.equal(((await h.main.openTextLink(5, shown)) as { status?: number }).status, 409, shown)
+
+	// The text changed in place since it was rendered: nothing opens.
+	served = askThread({ body: 'Now https://example.com/elsewhere' })
+	assert.deepEqual(await h.main.openTextLink(5, 'https://clientcare.contember.com/tasks/1'), {
+		error: 'The text changed; look at it again.',
+		status: 409,
+	})
+	assert.equal(opened.length, 3)
+
+	// Bad ids and values are refused before any read.
+	h.calls.length = 0
+	for (const [id, shown] of [
+		[0, 'https://a.com/'],
+		['5', 'https://a.com/'],
+		[5, undefined],
+		[5, null],
+		[5, ''],
+		[5, 42],
+		[5, `https://example.com/${'a'.repeat(2048)}`],
+	] as const)
+		assert.equal(((await h.main.openTextLink(id, shown)) as { status?: number }).status, 400, String(shown))
+	assert.equal(h.calls.length, 0)
+
+	// Only agent threads: a GitHub thread's text opens nothing.
+	served = { ...(snapshot('x').threads[0] as SignalThread), title: 'See https://github.com/acme/widgets/pull/7' }
+	assert.deepEqual(await h.main.openTextLink(1, 'https://github.com/acme/widgets/pull/7'), {
+		error: 'Only agent asks have links to open.',
+		status: 400,
+	})
+	h.respond.result = () => ({ error: 'fetch failed' })
+	assert.deepEqual(await h.main.openTextLink(5, 'https://a.com/'), {
+		error: 'Helm daemon is not reachable',
+		status: 503,
+	})
+	assert.equal(opened.length, 3)
+
+	// Through IPC: the same gate as `open` and `openLink`.
+	const handlers = new Map<string, (event: { sender: unknown }, ...args: unknown[]) => unknown>()
+	h.main.registerIpc({ on: () => undefined, handle: (channel, listener) => handlers.set(channel, listener) })
+	served = askThread({ body: 'PR https://github.com/neumie/helm/pull/612.' })
+	h.respond.result = () => ({ data: served })
+	const openTextLink = handlers.get('signals:open-text-link')
+	assert.match(
+		(
+			(await openTextLink?.({ sender: WINDOW }, 5, 'https://github.com/neumie/helm/pull/612', 'old:0')) as {
+				error?: string
+			}
+		).error ?? '',
+		/open links/,
+	)
+	assert.equal(opened.length, 3)
+	assert.deepEqual(await openTextLink?.({ sender: WINDOW }, 5, 'https://github.com/neumie/helm/pull/612', TOKEN), {
+		data: true,
+	})
+	assert.equal(opened.at(-1), 'https://github.com/neumie/helm/pull/612')
 	h.main.stop()
 })
 

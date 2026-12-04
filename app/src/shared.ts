@@ -454,6 +454,11 @@ export const SIGNALS_IPC = {
 	 * only while it still equals `url` (the link the renderer showed; else 409 `The links changed`).
 	 */
 	openLink: 'signals:open-link',
+	/**
+	 * invoke(id, url) → opens a URL written in agent ask/answer `id`'s title or body, as main re-reads
+	 * it from the daemon, only while that text still makes `url` a link (else 409).
+	 */
+	openTextLink: 'signals:open-text-link',
 } as const
 
 /** What main pushes: the daemon snapshot, or null with why it is unavailable. */
@@ -542,6 +547,11 @@ export interface SignalsApi {
 	 * link, and only when it is still `url` (the one shown), else 409 `The links changed; look at the ask again.`
 	 */
 	openLink(id: number, index: number, url: string): Promise<import('./shared-helm').HelmResult<true>>
+	/**
+	 * Opens `url`, a URL written in agent thread `id`'s title or body; main re-reads the thread and
+	 * opens it only while that text still makes it a link (`signalTextLinks`), else 409.
+	 */
+	openTextLink?(id: number, url: string): Promise<import('./shared-helm').HelmResult<true>>
 }
 
 export const AGENT_DOCK_IPC = {
