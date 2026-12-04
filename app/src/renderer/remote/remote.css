@@ -2040,6 +2040,23 @@ body.remote-page {
 		text-decoration: underline;
 	}
 }
+/* A URL written in an agent's text: the links' accent inside the running text, broken anywhere so a
+   long URL never widens the phone's measure. */
+.remote-signal-text-link {
+	color: var(--accent);
+	text-decoration: none;
+	overflow-wrap: anywhere;
+	border-radius: 4px;
+}
+.remote-signal-text-link:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+@media (hover: hover) {
+	.remote-signal-text-link:hover {
+		text-decoration: underline;
+	}
+}
 .remote-signal-choices {
 	margin: 0;
 	padding: 0;

@@ -713,7 +713,25 @@
 	user-select: text;
 }
 
-/* Links are shown as text, never as anchors; o (or the links flow) opens them. */
+/* A URL written in an agent's title or body: the detail links' dim and hover inside the text, underlined
+   so it reads as a link there; a click asks main to open it (never a navigation). */
+.signals-text-link {
+	color: var(--dock-dim);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	overflow-wrap: anywhere;
+	border-radius: 4px;
+	cursor: pointer;
+}
+
+.signals-text-link:hover,
+.signals-text-link:focus-visible {
+	background: var(--fill-subtle);
+	color: var(--text-1);
+	outline: none;
+}
+
+/* An ask's links are shown as text lines, never as anchors; o (or the links flow) opens them. */
 .signals-ask-links {
 	margin: 4px 0 0;
 	padding: 0;

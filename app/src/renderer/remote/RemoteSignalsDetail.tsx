@@ -1,11 +1,13 @@
 // One Signals thread opened on the phone: a pushed page with Back, the answer capsule at its bottom
-// (D28 A, §9 ruling 126). All agent text is untrusted plain text (never Markdown, never an `href`),
-// and every write goes through the one `RemoteSignalsController` admission.
+// (D28 A, §9 ruling 126). All agent text is untrusted plain text (never Markdown); the only `href`s
+// are URLs written in it that pass the one link rule (`SignalText`), shown exactly as they open.
+// Every write goes through the one `RemoteSignalsController` admission.
 import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteSignalThread } from '../../../../src/remote/signals-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { RemoteArrow } from './RemoteArrow.js'
+import { SignalText } from './SignalText.js'
 import {
 	type RemoteSignalsController,
 	type RemoteSignalsState,
@@ -92,7 +94,11 @@ function useSignalAnswer(thread: RemoteSignalThread, state: RemoteSignalsState, 
 function SignalBody({ thread, reading }: { thread: RemoteSignalThread; reading: boolean }) {
 	if (thread.body === null) return thread.source === 'agent' && reading ? <p className="remote-note">Reading…</p> : null
 	const text = signalBody(thread.body)
-	return text ? <p className="remote-signal-body">{text}</p> : null
+	return text ? (
+		<p className="remote-signal-body">
+			<SignalText text={text} />
+		</p>
+	) : null
 }
 
 function SignalLinks({ thread }: { thread: RemoteSignalThread }) {
@@ -281,7 +287,13 @@ export function RemoteSignalPage({
 			<div className="remote-signal-page-body">
 				<div className="remote-signal-measure">
 					<p className="remote-signal-facts">{signalFacts(thread, now)}</p>
-					<h3 className="remote-signal-title">{signalLine(thread.title, 300)}</h3>
+					<h3 className="remote-signal-title">
+						{thread.source === 'agent' ? (
+							<SignalText text={signalLine(thread.title, 300)} />
+						) : (
+							signalLine(thread.title, 300)
+						)}
+					</h3>
 					{thread.source !== 'agent' && signalLine(thread.head, 300) !== signalLine(thread.title, 300) && (
 						<p className="remote-signal-head">{signalLine(thread.head, 300)}</p>
 					)}

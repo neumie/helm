@@ -115,6 +115,40 @@ test('a link click asks main to open it (never an anchor)', async ({ page }) => 
 		])
 })
 
+test('a URL in the title or body opens through main on a click or Enter; the cockpit never navigates', async ({
+	page,
+}, testInfo) => {
+	const view = await open(page, 'views-signals-detail--text-links')
+	await expect(view.detail).toHaveAttribute('data-signal-id', '507')
+	const before = page.url()
+	const title = view.detail.locator('.signals-ask-title .signals-text-link')
+	const body = view.detail.locator('.signals-ask-body .signals-text-link')
+	await expect(title).toHaveCount(1)
+	await expect(body).toHaveCount(4)
+	await expect(body.nth(1)).toHaveText(
+		'http://neubook.tail850d85.ts.net:6006/?path=/story/views-signals-detail--text-links',
+	)
+	await expect(view.detail.locator('.signals-ask-body')).toContainText('není: neubook.tail850d85.ts.net:6006/')
+	await page.screenshot({ path: testInfo.outputPath('desktop-text-links.png') })
+
+	await body.nth(2).click()
+	await expect
+		.poll(async () => (await calls(page))?.openedTextLinks)
+		.toEqual([{ id: 507, url: 'https://clientcare.contember.com/tasks/1234-oprava-ico', opened: true }])
+	await expect(view.detail.locator('output.signals-note')).toHaveText('Opened clientcare.contember.com')
+	// Enter on a focused link opens it and leaves the panel open (Enter elsewhere closes it).
+	await title.focus()
+	await page.keyboard.press('Enter')
+	await expect.poll(async () => (await calls(page))?.openedTextLinks?.length).toBe(2)
+	expect((await calls(page))?.openedTextLinks?.[1]).toEqual({
+		id: 507,
+		url: 'https://github.com/neumie/helm/pull/612',
+		opened: true,
+	})
+	await expect(view.detail).toHaveAttribute('data-signal-id', '507')
+	expect(page.url()).toBe(before)
+})
+
 test('j/k move the list while the slide-over follows the selection', async ({ page }) => {
 	const view = await open(page, 'views-signals-detail--ask')
 	await expect(view.detail).toHaveAttribute('data-layout', 'slide-over')

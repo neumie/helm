@@ -28,6 +28,7 @@ function Harness({
 	empty = false,
 	omitted = 0,
 	unconfirmed = false,
+	textLinks = false,
 }: {
 	destination?: RemoteDestination
 	thread?: number
@@ -39,6 +40,7 @@ function Harness({
 	empty?: boolean
 	omitted?: number
 	unconfirmed?: boolean
+	textLinks?: boolean
 }) {
 	const [state] = useState(() => {
 		const fixture = createRemoteFixture()
@@ -51,6 +53,7 @@ function Harness({
 			empty,
 			omitted,
 			unconfirmed,
+			textLinks,
 		}
 		const signals = fixture.enableSignals(options)
 		window.__remoteSignalsFixture = signals
@@ -104,3 +107,9 @@ export const Unconfirmed: Story = { args: { unconfirmed: true, thread: 103 } }
 export const Unsupported: Story = { args: { unsupported: true, destination: 'sessions' } }
 /** The session list with Signals waiting: the count on the navigation control. */
 export const SessionsWithCount: Story = { args: { destination: 'sessions' } }
+
+/**
+ * An ask whose title and body carry URLs: each opens in a new tab like the links below it, the
+ * sentence's full stop and the parentheses stay text, a long URL wraps, a host with no scheme stays text.
+ */
+export const TextLinks: Story = { args: { thread: 120, textLinks: true } }

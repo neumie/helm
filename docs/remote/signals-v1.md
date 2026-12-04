@@ -13,7 +13,9 @@ today). On the phone Jakub can:
 
 - answer an agent ask with one of its quick answers or his own text,
 - close a thread (an ask, an answer once read, or any Needs you row; desktop `d`),
-- open a thread's page when it has one a phone can open (GitHub, Slack) and an ask's links.
+- open a thread's page when it has one a phone can open (GitHub, Slack), an ask's links and the
+  literal `http(s)://` URLs written in an agent thread's title or body (new-tab anchors showing
+  exactly their `href`, found by `src/signals/text-links.ts`; no wire change).
 
 Everything else stays on the desktop: mute/include, Slack replies, routing to agents (`p`/`n`),
 snooze, filtered mail.

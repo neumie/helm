@@ -142,6 +142,7 @@ const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	slackMute: 'signals:slack-mute',
 	slackInclude: 'signals:slack-include',
 	openLink: 'signals:open-link',
+	openTextLink: 'signals:open-text-link',
 }
 
 function subscribe<Args extends unknown[]>(channel: string, listener: (...args: Args) => void): () => void {
@@ -409,6 +410,7 @@ const api: HelmApi = {
 		slackMute: (id: number) => invokeHelm<SignalSlackMuteResult>(SIGNALS_CHANNELS.slackMute, id),
 		slackInclude: (id: number) => invokeHelm<SignalSlackIncludeResult>(SIGNALS_CHANNELS.slackInclude, id),
 		openLink: (id: number, index: number, url: string) => invokeHelm<true>(SIGNALS_CHANNELS.openLink, id, index, url),
+		openTextLink: (id: number, url: string) => invokeHelm<true>(SIGNALS_CHANNELS.openTextLink, id, url),
 	} satisfies SignalsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),
