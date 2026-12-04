@@ -1,7 +1,9 @@
 // The read-only JXA script the Mail Signals reader runs through `osascript -l JavaScript`.
 //
 // It never launches Mail (checks `running()` first), never changes Mail state (no readStatus
-// writes, no moves) and never sends anything.
+// writes, no moves) and never sends anything. The one write Helm makes to Mail, marking a dismissed
+// thread's messages read, is a separate script (mail-mark-read.ts) that finds them by the Mail
+// `mailId` this one reports.
 //
 // Speed: Mail serves one Apple event at a time and each can take seconds while it syncs, so the
 // script keeps the number of events small and each one cheap. It reads every account's own inbox
@@ -402,6 +404,7 @@ function run(argv) {
 		seen[key] = true;
 		messages.push({
 			messageId: ownId,
+			mailId: typeof row.id === 'number' ? row.id : null,
 			subject: text(row.subject),
 			senderName: row.sender.name,
 			senderAddress: row.sender.address,

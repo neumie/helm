@@ -7,6 +7,7 @@ import { type HelmConfig, configSchema } from '../src/config.js'
 import { DB } from '../src/db/client.js'
 import { ProfileStore } from '../src/profiles/store.js'
 import { apiRoutes } from '../src/server/routes/api.js'
+import { signalRoutes } from '../src/server/routes/signals.js'
 import type {
 	SignalAskResult,
 	SignalEventsPage,
@@ -65,6 +66,8 @@ interface Harness {
 	/** Mail reads restarted (`restartPoll`): a sender list changed under them. */
 	restarts: () => number
 	clock: { now: Date }
+	/** Threads the routes reported moved to done, with who closed them (`onThreadClosed`). */
+	closed: Array<[number, string]>
 }
 
 async function withSignalsApi(
@@ -81,6 +84,7 @@ async function withSignalsApi(
 	let polls = 0
 	let restarts = 0
 	const clock = { now: NOW }
+	const closed: Array<[number, string]> = []
 	const api = apiRoutes({
 		config,
 		configPath: join(root, 'helm.config.json'),
@@ -119,6 +123,9 @@ async function withSignalsApi(
 				...(options.canUnmuteSender ? { canUnmuteSender: options.canUnmuteSender } : {}),
 				now: () => clock.now,
 				eventPollMs: 10,
+				onThreadClosed: (thread, by) => {
+					closed.push([thread.id, by])
+				},
 			},
 		},
 	})
@@ -133,7 +140,7 @@ async function withSignalsApi(
 			body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
 		})
 	try {
-		await run({ request, post, db, store, pollRequests: () => polls, restarts: () => restarts, clock })
+		await run({ request, post, db, store, pollRequests: () => polls, restarts: () => restarts, clock, closed })
 	} finally {
 		db.close()
 		rmSync(root, { recursive: true, force: true })
@@ -872,4 +879,52 @@ test('agent answers: filed through /asks with kind answer, a long body, closed o
 		assert.equal(read.closedBy, 'jakub')
 		assert.equal(read.closedReason, null)
 	})
+})
+
+test('closing a thread tells onThreadClosed once, with who closed it (Mail marks it read from there)', async () => {
+	await withSignalsApi(async ({ post, db, closed }) => {
+		const ids = seedMail(db)
+		// Desktop `d`: a state patch carrying the control token closes as Jakub.
+		assert.equal((await post(`/signals/${ids.klara}`, { state: 'done' }, { jakub: true })).status, 200)
+		// Already done: no second report.
+		assert.equal((await post(`/signals/${ids.klara}`, { state: 'done' }, { jakub: true })).status, 200)
+		// Other state changes never report.
+		assert.equal((await post(`/signals/${ids.ridge1}`, { state: 'seen' }, { jakub: true })).status, 200)
+		// `helm signal done` (no token) closes as an agent; a note on a done thread is no new close.
+		assert.equal((await post(`/signals/${ids.ridge2}/done`, {})).status, 200)
+		assert.equal((await post(`/signals/${ids.ridge2}/done`, { note: 'handled' })).status, 200)
+		// A thread reopened and closed again reports again.
+		assert.equal((await post(`/signals/${ids.klara}`, { state: 'seen' }, { jakub: true })).status, 200)
+		assert.equal((await post(`/signals/${ids.klara}/done`, {}, { jakub: true })).status, 200)
+		assert.deepEqual(closed, [
+			[ids.klara, 'jakub'],
+			[ids.ridge2, 'agent'],
+			[ids.klara, 'jakub'],
+		])
+	})
+})
+
+test('a throwing onThreadClosed never fails the close', async () => {
+	const root = mkdtempSync(join(tmpdir(), 'helm-signals-close-hook-'))
+	const db = new DB(join(root, 'helm.db'), () => 'work')
+	try {
+		const ids = seedMail(db)
+		const routes = signalRoutes(db, {
+			watcher: { requestPoll: () => {}, restartPoll: () => {}, health: stored => stored },
+			now: () => NOW,
+			onThreadClosed: () => {
+				throw new Error('Mail exploded')
+			},
+		})
+		const response = await routes.request(`/${ids.jana}/done`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{}',
+		})
+		assert.equal(response.status, 200)
+		assert.equal(db.signals.get(ids.jana)?.state, 'done')
+	} finally {
+		db.close()
+		rmSync(root, { recursive: true, force: true })
+	}
 })

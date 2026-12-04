@@ -63,6 +63,12 @@ export interface SignalRouteDependencies {
 	muteSender?: MuteSender
 	/** Whether only a mute keeps a filtered sender out (marks the entry `unmute`, so `i` says so). */
 	canUnmuteSender?: CanUnmuteSender
+	/**
+	 * Called after a request moved a thread to done (never for one already done), with who closed
+	 * it. Mail marks the thread's messages read in Apple Mail from here (MailReadOnClose). Must not
+	 * throw or wait: the close is already committed and the reply never waits for Mail.
+	 */
+	onThreadClosed?: (thread: SignalThread, by: SignalCloser) => void
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 	/** Long-poll re-check interval; tests shorten it. */
@@ -152,6 +158,18 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		} catch {
 			return { error: c.json({ error: 'Invalid JSON body' }, 400) }
 		}
+	}
+
+	/** Tells `onThreadClosed` about a thread this request moved to done. */
+	const closedNow = (before: SignalThread | null, after: SignalThread, by: SignalCloser): SignalThread => {
+		if (before?.state !== 'done' && after.state === 'done') {
+			try {
+				deps?.onThreadClosed?.(after, by)
+			} catch {
+				// The close is committed; whatever follows it never fails the request.
+			}
+		}
+		return after
 	}
 
 	const failure = (c: Context, err: unknown) => {
@@ -257,7 +275,9 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		if ('error' in body) return body.error
 		try {
 			const at = now()
-			const thread = storeFor().done(id, undefined, at, 'jakub', body.data.expectedActivityAt)
+			const store = storeFor()
+			const before = store.get(id)
+			const thread = closedNow(before, store.done(id, undefined, at, 'jakub', body.data.expectedActivityAt), 'jakub')
 			return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, at.toISOString()) } })
 		} catch (err) {
 			return failure(c, err)
@@ -423,7 +443,10 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		const body = await parseBody(c, signalUpdateSchema)
 		if ('error' in body) return body.error
 		try {
-			return c.json({ data: storeFor().update(id, body.data, now(), closer(c)) })
+			const store = storeFor()
+			const by = closer(c)
+			const before = store.get(id)
+			return c.json({ data: closedNow(before, store.update(id, body.data, now(), by), by) })
 		} catch (err) {
 			return failure(c, err)
 		}
@@ -463,7 +486,10 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		const body = await parseBody(c, signalDoneSchema)
 		if ('error' in body) return body.error
 		try {
-			return c.json({ data: storeFor().done(id, body.data.note, now(), closer(c)) })
+			const store = storeFor()
+			const by = closer(c)
+			const before = store.get(id)
+			return c.json({ data: closedNow(before, store.done(id, body.data.note, now(), by), by) })
 		} catch (err) {
 			return failure(c, err)
 		}

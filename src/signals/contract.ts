@@ -564,7 +564,25 @@ export interface SignalObservation {
 	sender?: string | null
 	/** Mail only: that sender's address as it arrived (the relay address for Hide My Email). Never served. */
 	senderAddress?: string | null
+	/**
+	 * Mail only: the thread's messages as this poll read them, newest first, so dismissing the
+	 * thread can mark them read in Apple Mail (mail-mark-read.ts). Never served.
+	 */
+	mailMessages?: SignalMailMessageRef[]
 }
+
+/**
+ * Where one message of a mail thread lives in Apple Mail: its Message-ID (checked before anything
+ * is changed), Mail's own id of it and the configured mailbox it was read from (null = an inbox).
+ */
+export interface SignalMailMessageRef {
+	messageId: string
+	mailId: number | null
+	mailbox: string | null
+}
+
+/** Message refs kept per mail thread (newest first; older ones drop out). */
+export const SIGNAL_MAIL_MESSAGES_MAX = 20
 
 /**
  * A poll result. `complete` means the source listed everything it would list (no error, no page

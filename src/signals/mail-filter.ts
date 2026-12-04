@@ -6,8 +6,10 @@ import { createHash } from 'node:crypto'
 import { oneLine } from '../agent-dock/text.js'
 import {
 	SIGNAL_LIMITS,
+	SIGNAL_MAIL_MESSAGES_MAX,
 	type SignalFilterReason,
 	type SignalFilteredObservation,
+	type SignalMailMessageRef,
 	type SignalObservation,
 } from './contract.js'
 
@@ -15,6 +17,11 @@ import {
 export interface MailMessageHead {
 	/** Message-ID without angle brackets. */
 	messageId: string
+	/**
+	 * Mail's own id of the message (`message.id()` in the mailbox it was read from), kept on the
+	 * thread so dismissing it can mark the message read (mail-mark-read.ts). Absent in old answers.
+	 */
+	mailId?: number | null
 	subject: string
 	senderName: string
 	senderAddress: string
@@ -450,7 +457,20 @@ export function mapMailThreads(messages: MailMessageHead[]): SignalObservation[]
 			lastActivityAt: new Date(Date.parse(latest.dateReceived)).toISOString(),
 			sender: identity,
 			senderAddress: address,
+			mailMessages: mailMessageRefs(group.messages),
 		})
 	}
 	return observations
+}
+
+/** The thread's messages, newest first, as dismissing it finds them in Mail. */
+function mailMessageRefs(messages: MailMessageHead[]): SignalMailMessageRef[] {
+	return [...messages]
+		.sort((a, b) => Date.parse(b.dateReceived) - Date.parse(a.dateReceived))
+		.slice(0, SIGNAL_MAIL_MESSAGES_MAX)
+		.map(message => ({
+			messageId: message.messageId.trim().replace(/^<|>$/g, ''),
+			mailId: typeof message.mailId === 'number' && Number.isSafeInteger(message.mailId) ? message.mailId : null,
+			mailbox: message.mailbox ?? null,
+		}))
 }

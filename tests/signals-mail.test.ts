@@ -663,6 +663,8 @@ test('JXA script reads in batches, reduces headers to bulk/root and never writes
 	)
 	assert.deepEqual(byId.get('reply@northwind.cz'), {
 		messageId: 'reply@northwind.cz',
+		// Mail's own id, so dismissing the thread can find the message again (mail-mark-read.ts).
+		mailId: 1,
 		subject: 'Re: Plan',
 		senderName: 'Petr Example',
 		senderAddress: 'petr@northwind.cz',

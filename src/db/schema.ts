@@ -1320,4 +1320,14 @@ ALTER TABLE signal_threads ADD COLUMN reply_via TEXT CHECK (reply_via IS NULL OR
 ALTER TABLE signal_threads ADD COLUMN reply_claimed_at TEXT;
 `,
 	},
+	{
+		// Where a mail thread's messages live in Apple Mail (JSON array of Message-ID, Mail's own id
+		// and the mailbox it was read from, newest first, at most 20), so dismissing the thread in
+		// Helm can mark them read in Mail. Mail only, never served. Null for every row until its next
+		// Mail poll. Additive: ids and events untouched.
+		version: 48,
+		sql: `
+ALTER TABLE signal_threads ADD COLUMN mail_messages TEXT;
+`,
+	},
 ]

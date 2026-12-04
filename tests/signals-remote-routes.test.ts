@@ -42,6 +42,8 @@ interface Harness {
 	post: (path: string, body?: unknown, auth?: Auth) => Promise<Response>
 	db: DB
 	clock: { now: Date }
+	/** Threads the routes reported moved to done, with who closed them (`onThreadClosed`). */
+	closed: Array<[number, string]>
 }
 
 function header(auth: Auth): Record<string, string> {
@@ -59,6 +61,7 @@ async function withRemoteApi(
 	const store = new ProfileStore(root, ['work'])
 	const db = new DB(store.activeRuntime().dbPath, () => store.activeProfile().id)
 	const clock = { now: NOW }
+	const closed: Array<[number, string]> = []
 	const remoteAuthorized =
 		options.remote === false
 			? undefined
@@ -84,6 +87,9 @@ async function withRemoteApi(
 				},
 				now: () => clock.now,
 				remoteAuthorized,
+				onThreadClosed: (thread, by) => {
+					closed.push([thread.id, by])
+				},
 			},
 		},
 	})
@@ -98,7 +104,7 @@ async function withRemoteApi(
 			}),
 		)
 	try {
-		await run({ get, post, db, clock })
+		await run({ get, post, db, clock, closed })
 	} finally {
 		db.close()
 		rmSync(root, { recursive: true, force: true })
@@ -370,7 +376,7 @@ test('remote reply refusals: answers, non-agent threads, done asks, bodies, unkn
 })
 
 test('POST /remote/:id/done closes as Jakub with a CAS on activity; seen moves new to seen', async () => {
-	await withRemoteApi(async ({ post, db, clock }) => {
+	await withRemoteApi(async ({ post, db, clock, closed: closedHook }) => {
 		const ask = fileAsk(db)
 		clock.now = later(1)
 		const stale = await post(route(DAEMON_SIGNALS_PATHS.done(ask.id)), { expectedActivityAt: later(-60).toISOString() })
@@ -386,6 +392,8 @@ test('POST /remote/:id/done closes as Jakub with a CAS on activity; seen moves n
 		assert.equal(closed.thread.canReply, false)
 		const again = await post(route(DAEMON_SIGNALS_PATHS.done(ask.id)), { expectedActivityAt: ask.lastActivityAt })
 		assert.equal(again.status, 200)
+		// The close hook (Mail marks a dismissed thread read) hears the one transition, as Jakub's.
+		assert.deepEqual(closedHook, [[ask.id, 'jakub']])
 		assert.equal((await post(route(DAEMON_SIGNALS_PATHS.done(ask.id)), {})).status, 400)
 		assert.equal(
 			(await post(route(DAEMON_SIGNALS_PATHS.done(9999)), { expectedActivityAt: ask.lastActivityAt })).status,

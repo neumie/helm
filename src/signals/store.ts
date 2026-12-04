@@ -17,6 +17,7 @@ import {
 	SIGNAL_FILTER_SOURCES,
 	SIGNAL_KINDS,
 	SIGNAL_LIMITS,
+	SIGNAL_MAIL_MESSAGES_MAX,
 	SIGNAL_OWNERS,
 	SIGNAL_POLL_SOURCES,
 	SIGNAL_REPLY_VIA,
@@ -37,6 +38,7 @@ import {
 	type SignalFilteredObservation,
 	type SignalFilteredPage,
 	type SignalKind,
+	type SignalMailMessageRef,
 	type SignalObservation,
 	type SignalOwner,
 	type SignalPollResult,
@@ -178,6 +180,7 @@ interface ThreadRow {
 	reply_claimed_at?: string | null
 	sender: string | null
 	sender_address: string | null
+	mail_messages?: string | null
 	created_at: string
 	updated_at: string
 }
@@ -229,6 +232,57 @@ function cleanOptional(value: string | null | undefined, max: number): string | 
 	if (typeof value !== 'string') return null
 	const text = clean(value, max)
 	return text === '' ? null : text
+}
+
+/** Longest Message-ID kept (RFC 5322 line limit); a longer or odd one is dropped, never clipped. */
+const MAIL_MESSAGE_ID_MAX = 998
+
+/**
+ * A mail thread's message refs as stored: a Message-ID with no whitespace, controls or bidi (never
+ * clipped: the mark-read script compares it before it changes anything), Mail's id when it is a
+ * safe integer, the mailbox name bounded. Deduplicated by Message-ID, at most
+ * SIGNAL_MAIL_MESSAGES_MAX, order kept.
+ */
+export function cleanMailMessageRefs(value: unknown): SignalMailMessageRef[] {
+	if (!Array.isArray(value)) return []
+	const out: SignalMailMessageRef[] = []
+	const seen = new Set<string>()
+	for (const item of value) {
+		if (out.length >= SIGNAL_MAIL_MESSAGES_MAX) break
+		if (typeof item !== 'object' || item === null) continue
+		const ref = item as Record<string, unknown>
+		if (typeof ref.messageId !== 'string') continue
+		const messageId = ref.messageId.trim().replace(/^<|>$/g, '')
+		if (messageId === '' || messageId.length > MAIL_MESSAGE_ID_MAX) continue
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: an id with controls or spaces is dropped
+		if (/[\s\u0000-\u001f\u007f-\u009f]/.test(messageId) || HAS_BIDI.test(messageId)) continue
+		const key = messageId.toLowerCase()
+		if (seen.has(key)) continue
+		seen.add(key)
+		const mailId =
+			typeof ref.mailId === 'number' && Number.isSafeInteger(ref.mailId) && ref.mailId >= 0 ? ref.mailId : null
+		const mailbox = typeof ref.mailbox === 'string' ? cleanOptional(ref.mailbox, SIGNAL_LIMITS.ref) : null
+		out.push({ messageId, mailId, mailbox })
+	}
+	return out
+}
+
+function parseMailMessageRefs(raw: string | null | undefined): SignalMailMessageRef[] {
+	if (!raw) return []
+	try {
+		return cleanMailMessageRefs(JSON.parse(raw))
+	} catch {
+		return []
+	}
+}
+
+/**
+ * This poll's refs first, then the ones stored before that it no longer reported (a truncated poll,
+ * a message read meanwhile), bounded; null when there are none.
+ */
+function mergedMailMessageRefs(current: SignalMailMessageRef[], stored: string | null | undefined): string | null {
+	const merged = cleanMailMessageRefs([...current, ...parseMailMessageRefs(stored)])
+	return merged.length > 0 ? JSON.stringify(merged) : null
 }
 
 /** Only https: (GitHub) and message: (Mail) links survive; anything else is dropped, not clipped. */
@@ -468,6 +522,8 @@ function sanitizeObservation(observation: SignalObservation, source: SignalPollS
 		sender: source === 'mail' || source === 'slack' ? signalSenderAddress(observation.sender) || null : null,
 		senderAddress:
 			source === 'mail' || source === 'slack' ? signalSenderAddress(observation.senderAddress) || null : null,
+		// Mail only: where the thread's messages live, so dismissing it can mark them read. Never served.
+		...(source === 'mail' ? { mailMessages: cleanMailMessageRefs(observation.mailMessages) } : {}),
 	}
 }
 
@@ -563,7 +619,7 @@ function sanitizeFiltered(
 }
 
 /** Columns a poll refresh may write that people never see change (no `updated_at` bump). */
-const BOOKKEEPING_COLUMNS = new Set(['missed_polls', 'activity_key', 'sender', 'sender_address'])
+const BOOKKEEPING_COLUMNS = new Set(['missed_polls', 'activity_key', 'sender', 'sender_address', 'mail_messages'])
 
 const HEAD_COLUMNS = [
 	['kind', 'kind'],
@@ -906,6 +962,15 @@ export class SignalStore {
 			| ThreadRow
 			| undefined
 		return row ? toSignalThread(row) : null
+	}
+
+	/**
+	 * Where a mail thread's messages live in Apple Mail (newest first), for marking them read when it
+	 * is dismissed. Empty for every other source and for mail threads not polled since migration 48.
+	 */
+	mailMessages(id: number): SignalMailMessageRef[] {
+		const row = this.row(id)
+		return row && row.source === 'mail' ? parseMailMessageRefs(row.mail_messages) : []
 	}
 
 	/**
@@ -1515,8 +1580,8 @@ export class SignalStore {
 				`INSERT INTO signal_threads (
 				   thread_key, source, kind, reasons, ref, full_ref, title, head, actor, url, repo, number, branch,
 				   state, owner, activity_key, last_activity_at, active, missed_polls, sender, sender_address,
-				   created_at, updated_at
-				 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 'jakub', ?, ?, 1, 0, ?, ?, ?, ?)`,
+				   mail_messages, created_at, updated_at
+				 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', 'jakub', ?, ?, 1, 0, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				observation.threadKey,
@@ -1536,6 +1601,7 @@ export class SignalStore {
 				observation.lastActivityAt,
 				observation.sender ?? null,
 				observation.senderAddress ?? null,
+				observation.mailMessages?.length ? JSON.stringify(observation.mailMessages) : null,
 				at,
 				at,
 			)
@@ -1560,6 +1626,10 @@ export class SignalStore {
 		if ((row.sender ?? null) !== sender) update.sender = sender
 		const senderAddress = observation.senderAddress ?? null
 		if ((row.sender_address ?? null) !== senderAddress) update.sender_address = senderAddress
+		if (observation.mailMessages !== undefined) {
+			const mailMessages = mergedMailMessageRefs(observation.mailMessages, row.mail_messages)
+			if ((row.mail_messages ?? null) !== mailMessages) update.mail_messages = mailMessages
+		}
 		let state = row.state
 		const newer =
 			observation.activityKey !== row.activity_key &&
