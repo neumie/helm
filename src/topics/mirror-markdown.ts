@@ -17,6 +17,43 @@
 const FENCE = /^( *)(`{3,}|~{3,})(.*)$/
 /** Quote markers and list item markers before a fence inside a quote, callout or list item. */
 const CONTAINER_FENCE = /^((?: {0,3}>[ \t]?| *(?:[-+*]|\d{1,9}[.)])[ \t]+)+)(`{3,}|~{3,})(.*)$/
+/**
+ * Any line that could open a fence once its containers are read (quotes, list markers, any mix of
+ * spaces and tabs): the last pass drops its info string wherever the scanner placed the line, even
+ * inside what it took for code, so a parser that reads tabs or containers differently never gets a
+ * ```dataviewjs (or any plugin) block.
+ */
+const ANY_FENCE = /^([ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*)(`{3,}|~{3,})(.*)$/
+
+/** Tabs in a line's leading whitespace and container markers as spaces (tab stops of 4). */
+function expandLeadingTabs(line: string): string {
+	const lead = /^[ \t>*+\-0-9.)]*/.exec(line)?.[0] ?? ''
+	if (!lead.includes('\t')) return line
+	let column = 0
+	let expanded = ''
+	for (const char of lead) {
+		if (char === '\t') {
+			const width = 4 - (column % 4)
+			expanded += ' '.repeat(width)
+			column += width
+		} else {
+			expanded += char
+			column++
+		}
+	}
+	return expanded + line.slice(lead.length)
+}
+
+/** The last pass (see ANY_FENCE): a fence-shaped line keeps its marker, never its info string. */
+function dropInfoString(line: string): string {
+	const fence = ANY_FENCE.exec(line)
+	if (!fence) return line
+	const run = fence[2] as string
+	const info = fence[3] as string
+	// A backtick run followed by text holding a backtick is an inline code span, not a fence.
+	if (info.trim() === '' || (run[0] === '`' && info.includes('`'))) return line
+	return `${fence[1]}${run}`
+}
 const SAFE_DESTINATION = /^(?:https?:\/\/|mailto:)/i
 const ZERO_WIDTH_SPACE = '​'
 
@@ -86,8 +123,10 @@ function defuseText(text: string): string {
 			continue
 		}
 		if (char === ']' && text[index + 1] === '(') {
+			// The destination may sit on the next line, out of this scanner's sight: an empty one here
+			// is unsafe (an escaped `](` links nothing).
 			const destination = /^\]\(\s*(<[^>\n]*>?|[^\s)]*)/.exec(rest)?.[1] ?? ''
-			out += safeDestination(destination) ? '](' : ']\\('
+			out += destination !== '' && safeDestination(destination) ? '](' : ']\\('
 			index++
 			continue
 		}
@@ -167,7 +206,7 @@ export function vaultMarkdown(text: string, { inline = false }: { inline?: boole
 	const out: string[] = []
 	let fence: Fence | null = null
 	let untrusted = false
-	const lines = text.replace(/\r\n?/g, '\n').split('\n')
+	const lines = text.replace(/\r\n?/g, '\n').split('\n').map(expandLeadingTabs)
 	lines.forEach((line, row) => {
 		const indent = /^ */.exec(line)?.[0].length ?? 0
 		if (fence) {
@@ -216,5 +255,5 @@ export function vaultMarkdown(text: string, { inline = false }: { inline?: boole
 		out.push(defused.text)
 	})
 	if (fence) out.push(`${' '.repeat((fence as Fence).indent)}${(fence as Fence).marker}`)
-	return out.join('\n')
+	return out.map(dropInfoString).join('\n')
 }

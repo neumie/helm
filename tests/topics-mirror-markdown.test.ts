@@ -61,6 +61,9 @@ test('links leave the note only as http(s) or mailto', () => {
 		'[x](file:///etc/passwd)',
 	])
 		assert.ok(vaultMarkdown(unsafe).startsWith('[x]\\('), unsafe)
+	// A destination on the next line (CommonMark allows one line ending before it) is not checked here.
+	assert.equal(vaultMarkdown('[x](\njavascript:alert(1))'), '[x]\\(\njavascript:alert(1))')
+	assert.equal(vaultMarkdown('[x]( \n<obsidian://open>)'), '[x]\\( \n&lt;obsidian://open>)')
 	assert.equal(vaultMarkdown('[x]: javascript:alert(1)'), '[x\\]: javascript:alert(1)')
 	assert.equal(vaultMarkdown('[x]:\n  obsidian://open'), '[x\\]:\n  obsidian://open')
 	assert.equal(vaultMarkdown('[x]: https://ok.example'), '[x]: https://ok.example')
@@ -81,6 +84,12 @@ test('code keeps its text, not its plugin', () => {
 	assert.equal(vaultMarkdown('`` `= x` ``'), '`` `= x` ``')
 	// HTML inside code stays code.
 	assert.equal(vaultMarkdown('```\n<b>bold?</b>\n```'), '```\n<b>bold?</b>\n```')
+	// Tabs before or inside containers read as columns: the info string goes all the same.
+	assert.equal(vaultMarkdown('- a\n\t```dataviewjs\n\tx\n\t```'), '- a\n    ```\n    x\n    ```')
+	assert.equal(vaultMarkdown('-\t```dataviewjs'), '-   ```')
+	assert.equal(vaultMarkdown('>\t```dataviewjs\n> x'), '>   ```\n> x')
+	// Whatever the scanner took for code, a fence-shaped line never keeps an info string.
+	assert.equal(vaultMarkdown('```\n  ```dataviewjs\n```'), '```\n  ```\n```')
 	// An unclosed fence is closed, so it cannot swallow the rest of the note.
 	assert.equal(vaultMarkdown('```\nopen'), '```\nopen\n```')
 	assert.equal(vaultMarkdown('  ```\n  code'), '  ```\n  code\n  ```')
