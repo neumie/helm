@@ -53,6 +53,7 @@ import {
 	type SignalStore,
 } from '../../signals/store.js'
 import type { SignalsWatcher } from '../../signals/watcher.js'
+import { answerQuestionFromSignal } from '../../topics/signals-bridge.js'
 
 /** Named dependency carried on `ProfileContext.signals`; routes still serve the store without it. */
 export interface SignalRouteDependencies {
@@ -172,6 +173,16 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		return after
 	}
 
+	/** A reply to an ask that carries a Topic question answers it and closes the ask (signals-bridge.ts). */
+	const replied = (thread: SignalThread, at: Date): SignalThread => {
+		try {
+			return answerQuestionFromSignal(db, thread, at) ? (storeFor().get(thread.id) ?? thread) : thread
+		} catch {
+			// The reply is committed; the Topic stays as it was and shows the open question.
+			return thread
+		}
+	}
+
 	const failure = (c: Context, err: unknown) => {
 		if (err instanceof SignalNotFoundError) return c.json({ error: 'Signal not found' }, 404)
 		if (err instanceof SignalInvalidError) return c.json({ error: err.message }, 400)
@@ -258,7 +269,7 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		if ('error' in body) return body.error
 		try {
 			const at = now()
-			const thread = storeFor().reply(id, body.data.text, at, 'remote', body.data.expectedActivityAt)
+			const thread = replied(storeFor().reply(id, body.data.text, at, 'remote', body.data.expectedActivityAt), at)
 			return c.json({ data: { thread: projectRemoteSignalThreadResult(thread, at.toISOString()) } })
 		} catch (err) {
 			return failure(c, err)
@@ -503,7 +514,8 @@ export function signalRoutes(db: DB, deps?: SignalRouteDependencies): Hono {
 		const body = await parseBody(c, signalReplySchema)
 		if ('error' in body) return body.error
 		try {
-			return c.json({ data: storeFor().reply(id, body.data.text, now(), 'helm') })
+			const at = now()
+			return c.json({ data: replied(storeFor().reply(id, body.data.text, at, 'helm'), at) })
 		} catch (err) {
 			return failure(c, err)
 		}

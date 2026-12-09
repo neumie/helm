@@ -8,9 +8,14 @@ import {
 } from 'react'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 
-export type RemoteDestination = 'sessions' | 'signals' | 'usage'
+export type RemoteDestination = 'sessions' | 'signals' | 'topics' | 'usage'
 
-const LABELS: Record<RemoteDestination, string> = { sessions: 'Sessions', signals: 'Signals', usage: 'Usage' }
+const LABELS: Record<RemoteDestination, string> = {
+	sessions: 'Sessions',
+	signals: 'Signals',
+	topics: 'Topics',
+	usage: 'Usage',
+}
 
 /**
  * Signals that wait on Jakub (`waitsOnJakub`), for the small count on every navigation control.
@@ -49,6 +54,7 @@ export function RemoteNavigationMenu({
 	conversationTitle,
 	onModel,
 	signals = false,
+	topics = false,
 }: {
 	current: RemoteDestination
 	onClose: () => void
@@ -57,10 +63,17 @@ export function RemoteNavigationMenu({
 	onModel?: () => void
 	/** The host negotiated Signals; without it there is no Signals item at all. */
 	signals?: boolean
+	/** The host negotiated Topics; without it there is no Topics item. */
+	topics?: boolean
 }) {
 	const signalsCount = useContext(RemoteSignalsCount)
 	const count = signalsCount.count
-	const destinations: readonly RemoteDestination[] = signals ? ['sessions', 'signals', 'usage'] : ['sessions', 'usage']
+	const destinations: readonly RemoteDestination[] = [
+		'sessions',
+		...(signals ? (['signals'] as const) : []),
+		...(topics ? (['topics'] as const) : []),
+		'usage',
+	]
 	const menu = useRef<HTMLDialogElement>(null)
 	const activeItem = useRef<HTMLButtonElement>(null)
 	useLayoutEffect(() => {

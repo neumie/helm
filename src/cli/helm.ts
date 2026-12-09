@@ -11,6 +11,7 @@ import { runOpenCli } from './open.js'
 import { runReviewCli } from './review.js'
 import { runSignalProcess } from './signal.js'
 import { runSlackProcess } from './slack.js'
+import { runTopicProcess } from './topic.js'
 
 // Re-exported for existing callers/tests; the helpers live in the side-effect-free daemon-http.ts.
 export { postToDaemon, resolveBaseUrl }
@@ -29,6 +30,7 @@ Commands:
   review   Legacy advanced document-connection commands
   dock     Agent dock: Claude sessions (Okena, Helm terminals) that need you (watch/ls/show)
   signal   Signals: GitHub, Mail and agent asks that want you (ls/show/add/done/set/note/watch/poll)
+  topic    Topics: long-running work, its state, questions, decisions, links (ls/show/add/set/ask/decide/link/log)
   slack    Slack: connect, read, send and react (connect/status/user/read/send/react)
   help     Show this help message`
 
@@ -328,6 +330,17 @@ switch (command) {
 	case 'dock':
 	case 'signal':
 		;(command === 'dock' ? runDockProcess : runSignalProcess)(process.argv.slice(3)).then(
+			code => {
+				process.exitCode = code
+			},
+			error => {
+				console.error(`Error: ${error instanceof Error ? error.message.slice(0, 400) : error}`)
+				process.exitCode = 1
+			},
+		)
+		break
+	case 'topic':
+		runTopicProcess(process.argv.slice(3)).then(
 			code => {
 				process.exitCode = code
 			},

@@ -23,6 +23,7 @@ import type {
 	SignalOkenaProjects,
 	SignalsApi,
 	SignalsBridgeState,
+	TOPICS_IPC,
 	TabGroup,
 	TabGroupActionAuthorization,
 	TerminalPlacementCommitResult,
@@ -31,6 +32,8 @@ import type {
 	TerminalTransferMoveResult,
 	TerminalTransferPreflight,
 	ThemeListEntry,
+	TopicsApi,
+	TopicsBridgeState,
 	UiPreview,
 } from './shared'
 import type {
@@ -47,6 +50,8 @@ import type {
 	SignalSlackMuteResult,
 	SignalThread,
 	SignalUpdate,
+	TopicDetail,
+	TopicQuestion,
 } from './shared-helm'
 
 // Captured synchronously at preload time so the renderer gets the URL without an async hop.
@@ -124,6 +129,14 @@ const AGENT_DOCK_CHANNELS: typeof AGENT_DOCK_IPC = {
 	reveal: 'agent-dock:reveal',
 	setNotify: 'agent-dock:set-notify',
 	openItem: 'agent-dock:open-item',
+}
+const TOPICS_CHANNELS: typeof TOPICS_IPC = {
+	snapshot: 'topics:snapshot',
+	subscribe: 'topics:subscribe',
+	setVisible: 'topics:set-visible',
+	detail: 'topics:detail',
+	answer: 'topics:answer',
+	open: 'topics:open',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -412,6 +425,18 @@ const api: HelmApi = {
 		openLink: (id: number, index: number, url: string) => invokeHelm<true>(SIGNALS_CHANNELS.openLink, id, index, url),
 		openTextLink: (id: number, url: string) => invokeHelm<true>(SIGNALS_CHANNELS.openTextLink, id, url),
 	} satisfies SignalsApi,
+	topics: {
+		onSnapshot: listener =>
+			subscribe<[TopicsBridgeState, string]>(TOPICS_CHANNELS.snapshot, (state, profileToken) => {
+				if (profileToken === sessionProfileToken) listener(state)
+			}),
+		subscribe: () => ipcRenderer.invoke(TOPICS_CHANNELS.subscribe, sessionProfileToken) as Promise<TopicsBridgeState>,
+		setVisible: visible => ipcRenderer.send(TOPICS_CHANNELS.setVisible, visible === true, sessionProfileToken),
+		detail: (slug: string) => invokeHelm<TopicDetail>(TOPICS_CHANNELS.detail, slug),
+		answer: (slug: string, questionId: number, text: string) =>
+			invokeHelm<TopicQuestion>(TOPICS_CHANNELS.answer, slug, questionId, text),
+		open: (url: string) => invokeHelm<true>(TOPICS_CHANNELS.open, url),
+	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),
 		onGo: listener =>

@@ -14,6 +14,8 @@ import { mountSidebar } from './sidebar/SidebarRoot'
 import { mountSignals } from './signals/Signals'
 import { createDockService, createSignalsService } from './signals/services'
 import { mountTerminalWorkspace } from './terminal-workspace'
+import { mountTopics } from './topics/Topics'
+import { createTopicsService } from './topics/services'
 
 // Apply the persisted theme/scale/font-size before anything paints or mounts.
 appearance.init()
@@ -33,7 +35,15 @@ const leftPane = el<HTMLElement>('left')
 
 clearLegacyLeftColumnPreference(window.localStorage)
 const signalsApi = window.helm.signals
+// An older preload without the Topics bridge keeps the column Signals-only (no switch).
+const topicsApi = window.helm.topics as typeof window.helm.topics | undefined
 const columnMode = memoryLeftColumnMode('signals')
+// Back from the Settings root returns to the view that opened it.
+let settingsOpener: 'signals' | 'topics' = 'signals'
+const openSettings = (from: 'signals' | 'topics') => {
+	settingsOpener = from
+	columnMode.set('settings')
+}
 const column = mountLeftColumn({
 	left: leftPane,
 	mode: columnMode,
@@ -41,14 +51,27 @@ const column = mountLeftColumn({
 		mountSignals(host, {
 			service: createSignalsService(signalsApi),
 			dock: createDockService(window.helm.agentDock),
-			onOpenSettings: () => columnMode.set('settings'),
+			onOpenSettings: () => openSettings('signals'),
+			...(topicsApi ? { onSwitchColumn: (view: 'signals' | 'topics') => columnMode.set(view) } : {}),
 			onLeave: () => focusActiveTerminal(document),
 			mod: window.helm.platform === 'darwin' ? 'cmd' : 'ctrl',
 		}),
+	...(topicsApi
+		? {
+				mountTopics: (host: HTMLElement) =>
+					mountTopics(host, {
+						service: createTopicsService(topicsApi),
+						onOpenSettings: () => openSettings('topics'),
+						onSwitchColumn: view => columnMode.set(view),
+						onLeave: () => focusActiveTerminal(document),
+						mod: window.helm.platform === 'darwin' ? 'cmd' : 'ctrl',
+					}),
+			}
+		: {}),
 	mountSettings: host => {
 		mountSidebar(host, {
 			base: 'settings',
-			onExit: () => columnMode.set('signals'),
+			onExit: () => columnMode.set(settingsOpener),
 			shown: { get: () => columnMode.get() === 'settings', subscribe: columnMode.subscribe },
 		})
 		return undefined
@@ -70,6 +93,7 @@ const layout = mountSidebarLayout({
 		mode: column.mode,
 		subscribe: column.subscribe,
 		setSignalsVisible: visible => signalsApi.setVisible(visible),
+		setTopicsVisible: visible => topicsApi?.setVisible(visible),
 	},
 })
 mountSignalsShortcut({

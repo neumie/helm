@@ -1330,4 +1330,77 @@ ALTER TABLE signal_threads ADD COLUMN reply_claimed_at TEXT;
 ALTER TABLE signal_threads ADD COLUMN mail_messages TEXT;
 `,
 	},
+	{
+		// Topics (docs/plans/topics/proposal.md): long-running work with its state, next step, open
+		// questions, decisions, links and history. Global like Signals (no profile_id): one list across
+		// every profile. Live worktrees/PRs/tasks are observed, never stored here; observed changes land in
+		// topic_events (dedupe_key keeps a poll from writing one twice). signal_threads.topic tags an agent
+		// ask with its topic (`helm signal add --topic`). Additive; IF NOT EXISTS because the Signals
+		// migration tests rerun every version above 37/40 on a database that already has these tables.
+		version: 49,
+		sql: `
+CREATE TABLE IF NOT EXISTS topics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  slug TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  area TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','done')),
+  state TEXT NOT NULL DEFAULT '',
+  next TEXT NOT NULL DEFAULT '',
+  turn_override TEXT CHECK (turn_override IS NULL OR turn_override IN ('jakub','agent','others','idle')),
+  waiting_on TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS topic_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  for_whom TEXT NOT NULL CHECK (for_whom IN ('jakub','others')),
+  source TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT 'open' CHECK (state IN ('open','answered','dropped')),
+  answer TEXT,
+  signal_id INTEGER,
+  asked_by TEXT NOT NULL DEFAULT '',
+  asked_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_by TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_topic_questions_topic ON topic_questions(topic_id, state);
+CREATE INDEX IF NOT EXISTS idx_topic_questions_signal ON topic_questions(signal_id);
+CREATE TABLE IF NOT EXISTS topic_decisions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT '',
+  at TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topic_decisions_topic ON topic_decisions(topic_id, at);
+CREATE TABLE IF NOT EXISTS topic_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('branch','pr','task','meeting','doc','url')),
+  ref TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (topic_id, kind, ref)
+);
+CREATE TABLE IF NOT EXISTS topic_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  dedupe_key TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (topic_id, dedupe_key)
+);
+CREATE INDEX IF NOT EXISTS idx_topic_events_topic ON topic_events(topic_id, at);
+ALTER TABLE signal_threads ADD COLUMN topic TEXT;
+CREATE INDEX IF NOT EXISTS idx_signal_threads_topic ON signal_threads(topic);
+`,
+	},
 ]

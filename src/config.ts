@@ -59,6 +59,14 @@ const scheduledRunsSchema = z
 /** Default senders that always count as signals (Sentry alert mail), one glob per line. */
 export const DEFAULT_SIGNAL_INCLUDE_SENDERS = '*@sentry.io\n*@*.sentry.io\n*@getsentry.com\n*@*.getsentry.com'
 
+// Topics: the read-only Markdown mirror Helm writes per topic (one file each) for vault search and
+// Obsidian links. Off while empty. Helm never overwrites a file it did not write.
+const topicsSchema = z
+	.object({
+		mirrorDir: z.string().default(''),
+	})
+	.default({})
+
 // Signals: read-only polling of what the world wants from Jakub (GitHub via gh, Apple Mail via
 // JXA); the one write is marking a dismissed mail thread read (`markReadOnDone`). Runs whenever enabled, independently of the task sidebar. Mail stays off by default
 // because its first poll triggers the macOS Automation prompt.
@@ -249,6 +257,7 @@ export const configSchema = z
 			.default({}),
 		scheduledRuns: scheduledRunsSchema,
 		signals: signalsSchema,
+		topics: topicsSchema,
 		knowledge: knowledgeSchema.optional(),
 	})
 	.superRefine((config, ctx) => {

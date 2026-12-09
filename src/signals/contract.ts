@@ -123,6 +123,9 @@ export function signalSenderAddress(value: unknown): string {
 }
 
 /** `--key` of `helm signal add`: the caller's idempotency key (thread key `agent:<key>`). */
+/** A Topics slug (`helm signal add --topic`): lowercase kebab-case, 1–48 characters. */
+export const SIGNAL_TOPIC_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
+
 export const SIGNAL_ASK_KEY = /^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$/
 
 /** An Okena terminal id (`$OKENA_TERMINAL_ID`), the only delivery target of a reply. */
@@ -231,6 +234,8 @@ export interface SignalThread {
 	 * Absent from a daemon older than this field.
 	 */
 	choices?: string[]
+	/** Agent asks and answers only: the Topic it belongs to (`--topic`, a slug), else null. Absent from older daemons. */
+	topic?: string | null
 	/** Agent asks only: the asking agent's Okena terminal id, where Jakub's reply is delivered. */
 	askTerminal: string | null
 	/** Agent asks only: Jakub's answer (kept on the thread whether or not it was delivered) and when. */
@@ -424,7 +429,12 @@ export const signalAskSchema = z
 	.object({
 		/** `ask` (default) waits on Jakub; `answer` is an informational reply (no reply, no terminal). */
 		kind: z.enum(SIGNAL_AGENT_KINDS).optional(),
-		key: z.string().regex(SIGNAL_ASK_KEY, 'Key: letters, digits and . _ : / # @ + - (at most 200)').optional(),
+		key: z
+			.string()
+			.regex(SIGNAL_ASK_KEY, 'Key: letters, digits and . _ : / # @ + - (at most 200)')
+			// `topic:` keys carry Topic questions (src/topics/signals-bridge.ts): only the daemon files them.
+			.refine(key => !key.toLowerCase().startsWith('topic:'), 'Keys starting with topic: are reserved for Topics')
+			.optional(),
 		title: z
 			.string()
 			.trim()
@@ -456,6 +466,8 @@ export const signalAskSchema = z
 			.optional(),
 		/** Who asks, shown as the row's label (default `agent`). */
 		from: z.string().trim().min(1).max(SIGNAL_LIMITS.actor).optional(),
+		/** The Topic it belongs to (a slug); shown there and counted in its whose-move. */
+		topic: z.string().regex(SIGNAL_TOPIC_SLUG, 'Topic: a topic slug').optional(),
 		/** The asking agent's `$OKENA_TERMINAL_ID` (asks only: an answer takes no reply). */
 		terminal: z.string().regex(SIGNAL_TERMINAL_ID).optional(),
 	})

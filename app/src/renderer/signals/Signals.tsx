@@ -23,6 +23,7 @@ import type { SignalOkenaProject } from '../../shared'
 import type { SignalFilteredPage, SignalIncludeResult, SignalMuteResult, SignalThread } from '../../shared-helm'
 import { statusGlyph } from '../agent-dock/presentation'
 import { Btn } from '../button'
+import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { showToast } from '../toast'
@@ -83,6 +84,8 @@ export interface SignalsColumnProps {
 	dock: DockService
 	/** The header's Settings button: switch the column to Settings. */
 	onOpenSettings(): void
+	/** The header's Signals | Topics switch (D29 B); without it the header reads Signals. */
+	onSwitchColumn?(view: ColumnView): void
 	/** Esc on the list: hand the keys back to the terminal. */
 	onLeave?(): void
 	/** `cmd` on macOS (⌘↵), else `ctrl`. */
@@ -309,6 +312,7 @@ export function SignalsColumn({
 	service,
 	dock,
 	onOpenSettings,
+	onSwitchColumn,
 	onLeave,
 	mod = 'cmd',
 	now: clock = Date.now,
@@ -829,9 +833,16 @@ export function SignalsColumn({
 			) : (
 				<>
 					<header className="signals-title">
-						<span className="signals-title-text">
-							<span className="signals-title-kind">Signals</span>
-						</span>
+						{onSwitchColumn ? (
+							<>
+								<ColumnSwitch active="signals" onSwitch={onSwitchColumn} />
+								<span className="topics-title-fill" />
+							</>
+						) : (
+							<span className="signals-title-text">
+								<span className="signals-title-kind">Signals</span>
+							</span>
+						)}
 						<IconBtn label="Settings" className="signals-settings" onClick={onOpenSettings}>
 							{GLYPH.settings}
 						</IconBtn>

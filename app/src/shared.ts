@@ -462,6 +462,44 @@ export const SIGNALS_IPC = {
 } as const
 
 /** What main pushes: the daemon snapshot, or null with why it is unavailable. */
+/** Topics column (app/src/topics-main.ts): read while the column is on screen; Jakub answers questions. */
+export const TOPICS_IPC = {
+	/** main → renderer push of the latest TopicsBridgeState. */
+	snapshot: 'topics:snapshot',
+	/** invoke → current TopicsBridgeState. */
+	subscribe: 'topics:subscribe',
+	/** send(visible): the Topics column is (not) on screen; main reads the daemon only while some window shows it. */
+	setVisible: 'topics:set-visible',
+	/** invoke(slug) → one topic with questions, decisions, links and history. */
+	detail: 'topics:detail',
+	/** invoke(slug, questionId, text) → Jakub's answer (closes its Signals ask). */
+	answer: 'topics:answer',
+	/** invoke(url) → opens a pull request link of a topic in the browser. */
+	open: 'topics:open',
+} as const
+
+export interface TopicsBridgeState {
+	snapshot: import('./shared-helm').TopicsSnapshot | null
+	/** Daemon unreachable / error text; null when the snapshot is fresh. */
+	error: string | null
+	/** ms since epoch of the last successful read. */
+	at: number | null
+}
+
+export interface TopicsApi {
+	onSnapshot(listener: (state: TopicsBridgeState) => void): () => void
+	subscribe(): Promise<TopicsBridgeState>
+	setVisible(visible: boolean): void
+	detail(slug: string): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
+	answer(
+		slug: string,
+		questionId: number,
+		text: string,
+	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicQuestion>>
+	/** Opens a GitHub pull request URL (main checks it is one). */
+	open(url: string): Promise<import('./shared-helm').HelmResult<true>>
+}
+
 export interface SignalsBridgeState {
 	snapshot: import('./shared-helm').SignalsSnapshot | null
 	/** Daemon unreachable / protocol mismatch / error text; null when snapshot is fresh. */
@@ -634,6 +672,8 @@ export interface HelmApi {
 	daemon: DaemonApi
 	/** Signals column: threads from the daemon, open/route actions (app/src/signals-main.ts). */
 	signals: SignalsApi
+	/** Topics column: long-running work, its state, questions and history (app/src/topics-main.ts). */
+	topics: TopicsApi
 	/** Profile management and coordinated app/daemon switching. */
 	profiles: ProfilesApi
 	/** Opens/focuses the full-size external editor for one Item. */

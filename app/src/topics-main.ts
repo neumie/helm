@@ -1,0 +1,236 @@
+// The Topics column's main-process side: reads `/api/topics` only while some window shows the
+// column (every 5 s, single flight, pushes only on change), reads one topic on demand, saves
+// Jakub's answer to a topic question (the daemon request carries the local control token, so it is
+// recorded as Jakub's and closes the question's Signals ask) and opens a topic's GitHub pull request
+// links. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses the answer.
+
+import { TOPICS_IPC, type TopicsBridgeState } from './shared'
+import type { HelmResult, TopicDetail, TopicQuestion, TopicsSnapshot } from './shared-helm'
+
+export const TOPICS_POLL_MS = 5_000
+export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
+const ANSWER_MAX = 4_000
+const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
+const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/pull\/\d{1,9}\/?$/
+
+export type TopicsRequest = <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<HelmResult<T>>
+
+export interface TopicsTimers {
+	setTimeout(callback: () => void, ms: number): unknown
+	clearTimeout(handle: unknown): void
+}
+
+export interface TopicsMainOptions {
+	/** Daemon `/api` request (createSignalsDaemonRequest: control token on writes, read-only refusal). */
+	request: TopicsRequest
+	/** Current profile token AND the main window's renderer. */
+	acceptsIpc(sender: unknown, profileToken: unknown): boolean
+	publish(state: TopicsBridgeState): void
+	openExternal(url: string): Promise<void>
+	readOnly: boolean
+	readOnlyError?: string
+	now?: () => number
+	timers?: TopicsTimers
+}
+
+export interface TopicsIpc {
+	on(channel: string, listener: (event: { sender: unknown }, ...args: unknown[]) => void): unknown
+	handle(channel: string, listener: (event: { sender: unknown }, ...args: unknown[]) => unknown): unknown
+}
+
+/** A GitHub pull request URL a topic may open, else null. */
+export function topicOpenableUrl(value: unknown): string | null {
+	return typeof value === 'string' && GITHUB_PR.test(value) ? value : null
+}
+
+function isSnapshot(value: unknown): value is TopicsSnapshot {
+	return value !== null && typeof value === 'object' && Array.isArray((value as { topics?: unknown }).topics)
+}
+
+function plain(text: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are replaced
+	return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').slice(0, 300)
+}
+
+export class TopicsMain {
+	private readonly options: TopicsMainOptions
+	private readonly timers: TopicsTimers
+	private readonly now: () => number
+	private readonly visible = new Set<unknown>()
+	private readonly watched = new WeakSet<object>()
+	private state: TopicsBridgeState = { snapshot: null, error: null, at: null }
+	private lastComparable = ''
+	private timer: unknown = null
+	private reading: Promise<void> | null = null
+	private again = false
+	private stopped = false
+
+	constructor(options: TopicsMainOptions) {
+		this.options = options
+		this.timers = options.timers ?? {
+			setTimeout: (callback, ms) => {
+				const handle = setTimeout(callback, ms)
+				handle.unref?.()
+				return handle
+			},
+			clearTimeout: handle => clearTimeout(handle as ReturnType<typeof setTimeout>),
+		}
+		this.now = options.now ?? Date.now
+	}
+
+	getState(): TopicsBridgeState {
+		return this.state
+	}
+
+	isPolling(): boolean {
+		return this.visible.size > 0 && !this.stopped
+	}
+
+	setVisible(sender: unknown, visible: boolean): void {
+		if (this.stopped) return
+		const was = this.visible.size > 0
+		if (visible) {
+			this.visible.add(sender)
+			this.watchDestroyed(sender)
+		} else this.visible.delete(sender)
+		const is = this.visible.size > 0
+		if (!was && is) void this.refresh()
+		else if (was && !is) this.clearTimer()
+	}
+
+	forget(sender: unknown): void {
+		this.setVisible(sender, false)
+	}
+
+	refresh(): Promise<void> {
+		if (this.stopped) return Promise.resolve()
+		if (this.reading) {
+			this.again = true
+			return this.reading
+		}
+		this.clearTimer()
+		this.reading = this.readLoop().finally(() => {
+			this.reading = null
+			this.schedule()
+		})
+		return this.reading
+	}
+
+	async detail(slug: unknown): Promise<HelmResult<TopicDetail>> {
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		return this.call<TopicDetail>('GET', `/topics/${slug}`)
+	}
+
+	async answer(slug: unknown, questionId: unknown, text: unknown): Promise<HelmResult<TopicQuestion>> {
+		if (this.options.readOnly)
+			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (typeof questionId !== 'number' || !Number.isSafeInteger(questionId) || questionId <= 0)
+			return { error: 'Not a question.', status: 400 }
+		if (typeof text !== 'string' || text.trim() === '') return { error: 'The answer is empty.', status: 400 }
+		if (text.length > ANSWER_MAX) return { error: `At most ${ANSWER_MAX} characters.`, status: 400 }
+		const result = await this.call<TopicQuestion>('POST', `/topics/${slug}/questions/${questionId}/answer`, { text })
+		void this.refresh()
+		return result
+	}
+
+	async open(url: unknown): Promise<HelmResult<true>> {
+		const safe = topicOpenableUrl(url)
+		if (!safe) return { error: 'Only GitHub pull request links open from Topics.', status: 400 }
+		try {
+			await this.options.openExternal(safe)
+			return { data: true }
+		} catch (error) {
+			return { error: plain(error instanceof Error ? error.message : String(error)) }
+		}
+	}
+
+	registerIpc(ipc: TopicsIpc): void {
+		const refused = { error: 'This window cannot use Topics for the current profile.', status: 409 }
+		ipc.on(TOPICS_IPC.setVisible, (event, visible, profileToken) => {
+			if (!this.options.acceptsIpc(event.sender, profileToken)) return
+			this.setVisible(event.sender, visible === true)
+		})
+		ipc.handle(TOPICS_IPC.subscribe, (event, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken)
+				? this.getState()
+				: { snapshot: null, error: refused.error, at: null },
+		)
+		ipc.handle(TOPICS_IPC.detail, (event, slug, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.detail(slug) : refused,
+		)
+		ipc.handle(TOPICS_IPC.answer, (event, slug, id, text, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.answer(slug, id, text) : refused,
+		)
+		ipc.handle(TOPICS_IPC.open, (event, url, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.open(url) : refused,
+		)
+	}
+
+	stop(): void {
+		this.stopped = true
+		this.clearTimer()
+		this.visible.clear()
+	}
+
+	private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<HelmResult<T>> {
+		try {
+			const result = await this.options.request<T>(method, path, body)
+			if (result.data === undefined && result.status === undefined) return { error: TOPICS_UNREACHABLE }
+			if (result.data !== undefined) return { data: result.data }
+			return {
+				error: plain(result.error ?? 'Request failed'),
+				...(result.status === undefined ? {} : { status: result.status }),
+			}
+		} catch (error) {
+			return { error: plain(error instanceof Error ? error.message : String(error)) }
+		}
+	}
+
+	private async readLoop(): Promise<void> {
+		do {
+			this.again = false
+			const previous = this.state
+			const result = await this.call<TopicsSnapshot>('GET', '/topics')
+			if (this.stopped) return
+			if (result.data !== undefined && isSnapshot(result.data))
+				this.setState({ snapshot: result.data, error: null, at: this.now() })
+			else
+				this.setState({
+					snapshot: previous.snapshot,
+					error: result.data !== undefined ? 'Helm daemon sent unreadable topics.' : result.error,
+					at: previous.at,
+				})
+		} while (this.again && !this.stopped)
+	}
+
+	private setState(state: TopicsBridgeState): void {
+		this.state = state
+		const comparable = JSON.stringify({ error: state.error, snapshot: state.snapshot })
+		if (comparable === this.lastComparable) return
+		this.lastComparable = comparable
+		this.options.publish(state)
+	}
+
+	private schedule(): void {
+		if (this.stopped || this.visible.size === 0 || this.timer !== null) return
+		this.timer = this.timers.setTimeout(() => {
+			this.timer = null
+			void this.refresh()
+		}, TOPICS_POLL_MS)
+	}
+
+	private clearTimer(): void {
+		if (this.timer === null) return
+		this.timers.clearTimeout(this.timer)
+		this.timer = null
+	}
+
+	private watchDestroyed(sender: unknown): void {
+		if (sender === null || typeof sender !== 'object' || this.watched.has(sender)) return
+		const once = (sender as { once?(event: 'destroyed', listener: () => void): unknown }).once
+		if (typeof once !== 'function') return
+		this.watched.add(sender)
+		once.call(sender, 'destroyed', () => this.forget(sender))
+	}
+}

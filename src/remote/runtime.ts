@@ -33,6 +33,7 @@ import { readOwnerPrivateFile } from './private-file.js'
 import { remoteRegistrationRequestSchema, remoteSourceConfirmationSchema } from './protocol.js'
 import { reclaimDeadRuntime } from './reclaim.js'
 import { RemoteSignals } from './signals.js'
+import { RemoteTopics } from './topics.js'
 import { RemoteUsage } from './usage.js'
 
 const RUNTIME_PROTOCOL = 1
@@ -202,7 +203,23 @@ export async function startRemoteRuntime(options: RemoteRuntimeOptions): Promise
 		} catch {
 			console.warn('Remote Signals unavailable: HELM_REMOTE_DAEMON_URL must be a loopback http origin.')
 		}
-		const host = new RemoteHost({ origin: config.origin, access, catalog, favorites, usage, signals, now: options.now })
+		// Topics read through the same Remote capability and loopback daemon as Signals.
+		let topics: RemoteTopics | undefined
+		try {
+			topics = new RemoteTopics({ now: options.now })
+		} catch {
+			console.warn('Remote Topics unavailable: HELM_REMOTE_DAEMON_URL must be a loopback http origin.')
+		}
+		const host = new RemoteHost({
+			origin: config.origin,
+			access,
+			catalog,
+			favorites,
+			usage,
+			signals,
+			topics,
+			now: options.now,
+		})
 		const assets = createRemoteAssets(options.assetsDirectory)
 		browser = createServer(
 			{ maxHeaderSize: 8192 },

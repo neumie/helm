@@ -111,6 +111,12 @@ Visible (each gets Proposals stories and a link before anything changes; S9):
 - **D26 Remote entrance travel and scale.** Remote's entrances move 10–18px and scale: the sheet 18px at 0.985, the menus 6px at 0.98, the Info rail and reading views 10/12px. §2.5 and §9 ruling 18 say entrances move 8px, and ruling 123 left travel and scale unchanged. Snap them to 8px without scale, or rule large surfaces their own travel. No lint entry. No proposal yet.
 - **D27 Quick answer feedback in Signals.** In an agent ask's detail panel (§3.25) a pressed quick answer only greys every answer for a moment, then a dim footer note (`Replied to …`) and the row's `✓ replied` receipt; Jakub (2026-11-25): "když v signal panelu dám Jo, tak to skoro nejde vidět, že jsem něco udělal". Keep it, keep the sent answer pressed with a receipt line under the answers (A), fold the answers and the field into the answer given with Answer again (B), or flash the pressed answer and show a toast (C)? Proposal: **Proposals / D27 Quick answer feedback / Signals detail** (`answerFeedback` on the Signals column, the pick keeps one). No lint entry or contrast pair depends on it.
 
+### Rozhodnuto 2026-12-09
+
+Jakub's pick from Proposals / All decisions, relayed by the dispatcher 2026-12-09.
+
+- D29 Témata: B · vlastní záložka s dlaždicemi, desktop i telefon (§9 ruling 127): the left column switches Signals | Topics, one filled borderless tile per topic grouped by area, a tile opens the topic page over the terminals (desktop) or as a pushed page with Overview / History (Helm Remote, the 320px split from 800px); `771a04f`. The A (band in Signals) and C (brief by whose move) variants and the Proposals / D29 stories are deleted; the stories are **Views / Topics** and **Views / Helm Remote / Topics**.
+
 ### Rozhodnuto 2026-11-27
 
 Jakub's pick from Proposals / All decisions, relayed by the dispatcher 2026-11-27.

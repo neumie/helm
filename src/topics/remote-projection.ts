@@ -1,0 +1,238 @@
+// What Helm Remote (the phone) gets of Topics: the daemon's topics projected to the narrow wire in
+// src/remote/topics-protocol.ts. Pure: no store, no clock of its own. docs/remote/topics-v1.md.
+//
+// Drops everything the phone does not show and must not hold: link refs other than GitHub pull
+// requests (doc paths, meeting URLs, branch globs, plain URLs are never served), task ids and URLs,
+// Signals ids, hand-set turn flags and resolved questions. Every string is re-bounded to its schema
+// bound (with an ellipsis) so the schemas always accept the result, and the serialized result stays
+// under the host's byte caps: a topic that would not fit the list is left out and counted, a detail
+// that would not fit loses its oldest history first, never a field cut mid-way.
+
+import { boundText, oneLine } from '../agent-dock/text.js'
+import {
+	type RemoteTopicDetail,
+	type RemoteTopicEvent,
+	type RemoteTopicList,
+	type RemoteTopicQuestion,
+	type RemoteTopicSummary,
+	TOPICS_DECISIONS_MAX,
+	TOPICS_DETAIL_BYTES,
+	TOPICS_EVENTS_MAX,
+	TOPICS_LIST_BYTES,
+	TOPICS_LIST_MAX,
+	TOPICS_LIVE_MAX,
+	TOPICS_QUESTIONS_MAX,
+	TOPICS_TEXT_MAX,
+} from '../remote/topics-protocol.js'
+import {
+	TOPIC_EVENT_KINDS,
+	TOPIC_LIMITS,
+	TOPIC_SLUG,
+	type TopicDetail,
+	type TopicLive,
+	type TopicSummary,
+	columnTurn,
+} from './contract.js'
+
+/** Room left in the list byte cap for the `{"data":…}` envelope and the counters. */
+const LIST_ENVELOPE_BYTES = 2 * 1024
+/** Room left in the detail byte cap for the `{"data":{"topic":…}}` envelope. */
+const DETAIL_ENVELOPE_BYTES = 1024
+const ISO_MAX = 40
+const COUNT_MAX = 100_000
+const UNAVAILABLE_MAX = 8
+const UNAVAILABLE_TEXT = 40
+/** Bidi overrides/isolates and marks: they could reorder text where it is shown. */
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+/** The only link a phone gets: a plain GitHub pull request URL. */
+const PULL_REQUEST_URL = /^https:\/\/github\.com\/[^/\s?#]+\/[^/\s?#]+\/pull\/[1-9]\d{0,8}$/
+
+const line = (value: string | null | undefined, max: number): string =>
+	typeof value === 'string' ? oneLine(value.replace(BIDI, ''), max) : ''
+
+/** Multi-line text (a question, a decision, the state): line breaks kept, bounded. */
+const text = (value: string | null | undefined, max: number): string => {
+	if (typeof value !== 'string') return ''
+	return boundText(value.replace(BIDI, '').replace(/\r\n|[\r\u2028\u2029]/g, '\n'), max).trim()
+}
+
+const iso = (value: string | null | undefined, fallback: string): string =>
+	typeof value === 'string' && value.length > 0 && value.length <= ISO_MAX ? value : fallback
+
+const count = (value: number): number => (Number.isSafeInteger(value) && value > 0 ? Math.min(value, COUNT_MAX) : 0)
+
+const positive = (value: number): boolean => Number.isSafeInteger(value) && value > 0
+
+const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
+
+const time = (value: string): number => {
+	const parsed = Date.parse(value)
+	return Number.isFinite(parsed) ? parsed : 0
+}
+
+/** A pull request still to land: not merged, not closed (unknown counts as open). */
+const openPullRequest = (state: TopicLive['pullRequests'][number]['state']): boolean =>
+	state !== 'merged' && state !== 'closed'
+
+/** The tile's counts, the same as the desktop's (`tileCounts`) plus agents working right now. */
+export function remoteTopicCounts(
+	topic: TopicSummary,
+): Pick<RemoteTopicSummary, 'questions' | 'worktrees' | 'working' | 'pullRequests' | 'tasks'> {
+	return {
+		questions: count(topic.counts.questionsForJakub + topic.live.asks),
+		worktrees: count(topic.live.worktrees.length),
+		working: count(topic.live.worktrees.filter(worktree => worktree.working).length),
+		pullRequests: count(topic.live.pullRequests.filter(pr => openPullRequest(pr.state)).length),
+		tasks: count(topic.live.tasks.length),
+	}
+}
+
+/** One topic's list row, or null when it has no servable slug. */
+export function projectRemoteTopicSummary(topic: TopicSummary, generatedAt: string): RemoteTopicSummary | null {
+	if (!TOPIC_SLUG.test(topic.slug)) return null
+	return {
+		slug: topic.slug,
+		title: line(topic.title, TOPIC_LIMITS.title),
+		area: line(topic.area, TOPIC_LIMITS.area),
+		status: topic.status,
+		turn: topic.turn.turn,
+		turnText: line(topic.turn.text, TOPICS_TEXT_MAX),
+		next: line(topic.next, TOPIC_LIMITS.next),
+		updatedAt: iso(topic.updatedAt, generatedAt),
+		...remoteTopicCounts(topic),
+	}
+}
+
+/** Jakub's move first, then the newest update. */
+function byTurnThenUpdate(a: TopicSummary, b: TopicSummary): number {
+	const mine = (topic: TopicSummary) => (topic.turn.turn === 'jakub' ? 0 : 1)
+	return mine(a) - mine(b) || time(b.updatedAt) - time(a.updatedAt) || b.id - a.id
+}
+
+export interface RemoteTopicListInput {
+	/** Topics as the routes summarize them; done ones are left out here. */
+	topics: readonly TopicSummary[]
+	observedAt: string | null
+	now: Date
+}
+
+/** `GET /api/topics/remote`: not-done topics, Jakub's move first, capped and counted. */
+export function projectRemoteTopicList(input: RemoteTopicListInput): RemoteTopicList {
+	const generatedAt = input.now.toISOString()
+	const open = input.topics.filter(topic => topic.status !== 'done').sort(byTurnThenUpdate)
+	let budget = TOPICS_LIST_BYTES - LIST_ENVELOPE_BYTES
+	const topics: RemoteTopicSummary[] = []
+	for (const topic of open) {
+		if (topics.length === TOPICS_LIST_MAX) break
+		const projected = projectRemoteTopicSummary(topic, generatedAt)
+		if (projected === null) continue
+		const size = bytes(projected) + 1
+		if (size > budget) continue
+		budget -= size
+		topics.push(projected)
+	}
+	const observedAt = input.observedAt
+	return {
+		generatedAt,
+		topics,
+		omitted: count(open.length - topics.length),
+		observedAt:
+			typeof observedAt === 'string' && observedAt.length > 0 && observedAt.length <= ISO_MAX ? observedAt : null,
+	}
+}
+
+function projectQuestions(detail: TopicDetail, generatedAt: string): RemoteTopicQuestion[] {
+	const open = detail.questions.filter(question => question.state === 'open' && positive(question.id))
+	// Over the cap, Jakub's own questions are kept first (they are the ones he can answer here).
+	const kept = new Set(
+		[...open.filter(question => question.for === 'jakub'), ...open.filter(question => question.for !== 'jakub')]
+			.slice(0, TOPICS_QUESTIONS_MAX)
+			.map(question => question.id),
+	)
+	return open
+		.filter(question => kept.has(question.id))
+		.sort((a, b) => time(a.askedAt) - time(b.askedAt) || a.id - b.id)
+		.map(question => ({
+			id: question.id,
+			text: text(question.text, TOPIC_LIMITS.question),
+			for: question.for,
+			source: line(question.source, TOPIC_LIMITS.source),
+			askedBy: line(question.askedBy, TOPIC_LIMITS.by),
+			askedAt: iso(question.askedAt, generatedAt),
+		}))
+}
+
+function projectEvents(detail: TopicDetail, generatedAt: string): RemoteTopicEvent[] {
+	return [...detail.events]
+		.filter(event => positive(event.id) && (TOPIC_EVENT_KINDS as readonly string[]).includes(event.kind))
+		.sort((a, b) => time(b.at) - time(a.at) || b.id - a.id)
+		.slice(0, TOPICS_EVENTS_MAX)
+		.map(event => ({
+			id: event.id,
+			at: iso(event.at, generatedAt),
+			kind: event.kind,
+			text: text(event.text, TOPIC_LIMITS.eventText),
+			source: line(event.source, TOPIC_LIMITS.source),
+		}))
+}
+
+/** `GET /api/topics/remote/:slug`: one topic's page, within `TOPICS_DETAIL_BYTES`. Null for a bad slug. */
+export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): RemoteTopicDetail | null {
+	const generatedAt = now.toISOString()
+	const summary = projectRemoteTopicSummary(detail, generatedAt)
+	if (summary === null) return null
+	const { questions, worktrees, working, pullRequests, tasks, ...head } = summary
+	const projected: RemoteTopicDetail = {
+		...head,
+		state: text(detail.state, TOPIC_LIMITS.state),
+		waitingOn: line(detail.waitingOn, TOPIC_LIMITS.waitingOn),
+		counts: { questions, worktrees, working, pullRequests, tasks },
+		questions: projectQuestions(detail, generatedAt),
+		decisions: [...detail.decisions]
+			.sort((a, b) => time(b.at) - time(a.at) || b.id - a.id)
+			.slice(0, TOPICS_DECISIONS_MAX)
+			.map(decision => ({
+				text: text(decision.text, TOPIC_LIMITS.decision),
+				by: line(decision.by, TOPIC_LIMITS.by),
+				at: iso(decision.at, generatedAt),
+				source: line(decision.source, TOPIC_LIMITS.source),
+			})),
+		events: projectEvents(detail, generatedAt),
+		worktrees: detail.live.worktrees.slice(0, TOPICS_LIVE_MAX).map(worktree => ({
+			name: line(worktree.name, TOPICS_TEXT_MAX),
+			branch: line(worktree.branch, 255),
+			repo: line(worktree.repo, TOPICS_TEXT_MAX),
+			column: line(worktree.column, 60) || null,
+			attention: columnTurn(worktree.column) === 'jakub',
+			working: worktree.working === true,
+		})),
+		pullRequests: detail.live.pullRequests
+			.filter(pr => typeof pr.url === 'string' && PULL_REQUEST_URL.test(pr.url) && positive(pr.number))
+			.slice(0, TOPICS_LIVE_MAX)
+			.map(pr => ({
+				url: pr.url,
+				repo: line(pr.repo, TOPICS_TEXT_MAX),
+				number: pr.number,
+				title: line(pr.title, TOPICS_TEXT_MAX),
+				state: pr.state === 'open' || pr.state === 'merged' || pr.state === 'closed' ? pr.state : null,
+				draft: pr.draft === true,
+			})),
+		tasks: detail.live.tasks.slice(0, TOPICS_LIVE_MAX).map(task => ({
+			title: line(task.title, TOPICS_TEXT_MAX),
+			status: line(task.status, 80),
+		})),
+		unavailable: detail.live.unavailable
+			.map(source => line(source, UNAVAILABLE_TEXT))
+			.filter(source => source !== '')
+			.slice(0, UNAVAILABLE_MAX),
+	}
+	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the newest
+	// questions (open questions are what the page is for).
+	// Each array entry costs its own bytes plus at most one comma.
+	const budget = TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES
+	let size = bytes(projected)
+	for (const list of [projected.events, projected.decisions, projected.questions] as unknown[][]) {
+		while (size > budget && list.length > 0) size -= bytes(list.pop()) + 1
+	}
+	return projected
+}

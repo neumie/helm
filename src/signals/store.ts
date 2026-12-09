@@ -26,6 +26,7 @@ import {
 	SIGNAL_SOURCE_STATUSES,
 	SIGNAL_STATES,
 	SIGNAL_TERMINAL_ID,
+	SIGNAL_TOPIC_SLUG,
 	type SignalAgentKind,
 	type SignalAsk,
 	type SignalAskOutcome,
@@ -173,6 +174,7 @@ interface ThreadRow {
 	body: string | null
 	links: string
 	choices: string | null
+	topic?: string | null
 	ask_terminal: string | null
 	reply: string | null
 	reply_at: string | null
@@ -386,6 +388,7 @@ interface CleanAsk {
 	choices: string[]
 	from: string
 	terminal: string | null
+	topic: string | null
 }
 
 function cleanAsk(input: SignalAsk): CleanAsk {
@@ -420,6 +423,7 @@ function cleanAsk(input: SignalAsk): CleanAsk {
 		choices,
 		from: cleanOptional(input.from, SIGNAL_LIMITS.actor) ?? 'agent',
 		terminal,
+		topic: typeof input.topic === 'string' && SIGNAL_TOPIC_SLUG.test(input.topic) ? input.topic : null,
 	}
 }
 
@@ -570,6 +574,7 @@ export function toSignalThread(row: ThreadRow): SignalThread {
 		body: row.body ?? null,
 		links: parseLinks(row.links ?? null),
 		choices: parseChoices(row.choices ?? null),
+		topic: row.topic ?? null,
 		askTerminal: row.ask_terminal ?? null,
 		reply: row.reply ?? null,
 		replyAt: row.reply_at ?? null,
@@ -1233,9 +1238,9 @@ export class SignalStore {
 						`INSERT INTO signal_threads (
 						   thread_key, source, kind, reasons, ref, full_ref, title, head, actor, url, repo, number, branch,
 						   state, owner, activity_key, last_activity_at, active, missed_polls,
-						   body, links, choices, ask_terminal, created_at, updated_at
+						   body, links, choices, ask_terminal, topic, created_at, updated_at
 						 ) VALUES (?, 'agent', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL,
-						   'new', 'jakub', ?, ?, 1, 0, ?, ?, ?, ?, ?, ?)`,
+						   'new', 'jakub', ?, ?, 1, 0, ?, ?, ?, ?, ?, ?, ?)`,
 					)
 					.run(
 						ask.threadKey,
@@ -1252,6 +1257,7 @@ export class SignalStore {
 						links,
 						choices,
 						ask.terminal,
+						ask.topic,
 						at,
 						at,
 					)
@@ -1263,7 +1269,7 @@ export class SignalStore {
 				this.db
 					.prepare(
 						`UPDATE signal_threads SET kind = ?, reasons = ?, title = ?, head = ?, body = ?, links = ?, choices = ?, ref = ?,
-						   full_ref = ?, actor = ?, ask_terminal = ?, activity_key = ?, last_activity_at = ?, state = 'new',
+						   full_ref = ?, actor = ?, ask_terminal = ?, topic = ?, activity_key = ?, last_activity_at = ?, state = 'new',
 						   snoozed_until = NULL, closed_reason = NULL, closed_by = NULL, reply = NULL, reply_at = NULL,
 						   reply_via = NULL, reply_claimed_at = NULL, routed_agent = NULL, routed_how = NULL, routed_at = NULL, updated_at = ?
 						 WHERE id = ?`,
@@ -1280,6 +1286,7 @@ export class SignalStore {
 						labels.full_ref,
 						labels.actor,
 						ask.terminal,
+						ask.topic,
 						`${ask.kind}:${at}`,
 						at,
 						at,
@@ -1292,13 +1299,14 @@ export class SignalStore {
 				(row.choices ?? '[]') !== choices ||
 				row.ref !== labels.ref ||
 				row.full_ref !== labels.full_ref ||
-				row.actor !== labels.actor
+				row.actor !== labels.actor ||
+				(row.topic ?? null) !== ask.topic
 			) {
 				id = row.id
 				// No state change and no event; like a poll refresh, a done ask keeps its done time.
 				this.db
 					.prepare(
-						`UPDATE signal_threads SET links = ?, choices = ?, ref = ?, full_ref = ?, actor = ?, updated_at = ?
+						`UPDATE signal_threads SET links = ?, choices = ?, ref = ?, full_ref = ?, actor = ?, topic = ?, updated_at = ?
 						 WHERE id = ?`,
 					)
 					.run(
@@ -1307,6 +1315,7 @@ export class SignalStore {
 						labels.ref,
 						labels.full_ref,
 						labels.actor,
+						ask.topic,
 						row.state === 'done' ? row.updated_at : at,
 						id,
 					)

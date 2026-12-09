@@ -1,0 +1,354 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { DB } from '../src/db/client.js'
+import {
+	EMPTY_TOPIC_LIVE,
+	TOPIC_LIMITS,
+	branchMatches,
+	cleanTopicLinkRef,
+	columnTurn,
+	deriveTurn,
+	toTopicSummary,
+} from '../src/topics/contract.js'
+import {
+	TOPIC_DEFAULT_BY,
+	TopicConflictError,
+	TopicInvalidError,
+	TopicLimitError,
+	TopicNotFoundError,
+} from '../src/topics/store.js'
+
+const T0 = new Date('2026-12-09T09:00:00.000Z')
+const at = (minutes: number) => new Date(T0.getTime() + minutes * 60_000)
+
+function withDb(run: (db: DB) => void) {
+	const root = mkdtempSync(join(tmpdir(), 'helm-topics-store-'))
+	const db = new DB(join(root, 'helm.db'), 'alpha')
+	try {
+		run(db)
+	} finally {
+		db.close()
+		rmSync(root, { recursive: true, force: true })
+	}
+}
+
+test('create, get by slug or id, list; slug unique; one history row', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba & Servis', area: 'JVS', by: 'dispatcher' }, T0)
+		assert.equal(topic.slug, 'udrzba')
+		assert.equal(topic.status, 'active')
+		assert.equal(db.topics.get('udrzba')?.id, topic.id)
+		assert.equal(db.topics.get(`#${topic.id}`)?.slug, 'udrzba')
+		assert.equal(db.topics.get(String(topic.id))?.slug, 'udrzba')
+		assert.equal(db.topics.get('nope'), null)
+		assert.equal(db.topics.get('Bad Slug'), null)
+		assert.throws(() => db.topics.create({ slug: 'udrzba', title: 'Again' }, T0), TopicConflictError)
+		assert.throws(() => db.topics.create({ slug: 'Bad', title: 'x' }, T0), TopicInvalidError)
+		const events = db.topics.events(topic.id)
+		assert.equal(events.length, 1)
+		assert.equal(events[0]?.kind, 'created')
+		assert.equal(events[0]?.source, 'dispatcher')
+		assert.deepEqual(
+			db.topics.list().map(t => t.slug),
+			['udrzba'],
+		)
+	})
+})
+
+test('topics are global: a profile-bound view sees the same list', () => {
+	withDb(db => {
+		db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		assert.equal(db.forProfile('beta').topics.get('udrzba')?.title, 'Údržba')
+	})
+})
+
+test('update writes only changed fields, one history row each; done topics leave the default list', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const same = db.topics.update('udrzba', { title: 'Údržba' }, at(1))
+		assert.equal(same.updatedAt, topic.updatedAt)
+		const changed = db.topics.update(
+			'udrzba',
+			{
+				next: 'Promítnout call do P6',
+				state: 'Spec hotová.\n\n\nImplementace nezačala.',
+				waitingOn: 'JVS',
+				by: 'dispatcher',
+			},
+			at(2),
+		)
+		assert.equal(changed.next, 'Promítnout call do P6')
+		assert.equal(changed.state, 'Spec hotová.\n\nImplementace nezačala.')
+		assert.equal(changed.waitingOn, 'JVS')
+		assert.equal(changed.updatedAt, at(2).toISOString())
+		const kinds = db.topics.events(topic.id).map(event => event.kind)
+		assert.deepEqual(kinds.sort(), ['created', 'next', 'state', 'state'].sort())
+		db.topics.update('udrzba', { turn: 'others' }, at(3))
+		assert.equal(db.topics.get('udrzba')?.turnOverride, 'others')
+		db.topics.update('udrzba', { turn: 'auto' }, at(4))
+		assert.equal(db.topics.get('udrzba')?.turnOverride, null)
+		db.topics.update('udrzba', { status: 'done' }, at(5))
+		assert.deepEqual(db.topics.list(), [])
+		assert.equal(db.topics.list({ includeDone: true }).length, 1)
+		assert.throws(() => db.topics.update('udrzba', { title: '' }, at(6)), TopicInvalidError)
+		assert.throws(() => db.topics.update('nope', { next: 'x' }, at(6)), TopicNotFoundError)
+	})
+})
+
+test('untrusted text: controls and bidi stripped, one-line fields collapsed, bounded', () => {
+	withDb(db => {
+		const topic = db.topics.create(
+			{ slug: 'x', title: 'A\u202eB\u0007C', next: 'one\ttwo', state: `${'y'.repeat(3000)}` },
+			T0,
+		)
+		assert.equal(topic.title, 'AB C')
+		assert.equal(topic.next, 'one two')
+		assert.ok(topic.state.length <= TOPIC_LIMITS.state)
+		assert.ok(topic.state.endsWith('…'))
+	})
+})
+
+test('questions: ask, duplicate open question returns the same one, answer, drop, counts', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const q1 = db.topics.ask(
+			'udrzba',
+			{ text: 'Žlutá v semaforu?', for: 'jakub', source: 'P6', by: 'dispatcher' },
+			at(1),
+		)
+		const again = db.topics.ask('udrzba', { text: 'Žlutá v semaforu?', for: 'jakub' }, at(2))
+		assert.equal(again.id, q1.id)
+		const q2 = db.topics.ask('udrzba', { text: 'Název 4. stavu?', for: 'others', source: 'spec Q1' }, at(3))
+		assert.equal(q2.askedBy, TOPIC_DEFAULT_BY)
+		assert.deepEqual(db.topics.counts(topic.id), {
+			questionsForJakub: 1,
+			questionsForOthers: 1,
+			decisions: 0,
+			links: 0,
+		})
+		const answered = db.topics.answer(q1.id, 'Nová barva jen pro semafor', 'Jakub', at(4))
+		assert.equal(answered.state, 'answered')
+		assert.equal(answered.resolvedBy, 'Jakub')
+		// The same answer again is a no-op; another one is refused.
+		assert.equal(db.topics.answer(q1.id, 'Nová barva jen pro semafor', 'Jakub', at(5)).resolvedAt, at(4).toISOString())
+		assert.throws(() => db.topics.answer(q1.id, 'Jinak', 'Jakub', at(5)), TopicConflictError)
+		const dropped = db.topics.drop(q2.id, 'vyřešeno na callu', 'dispatcher', at(6))
+		assert.equal(dropped.state, 'dropped')
+		assert.equal(db.topics.drop(q2.id, undefined, undefined, at(7)).resolvedAt, at(6).toISOString())
+		assert.throws(() => db.topics.answer(q2.id, 'x', undefined, at(7)), TopicConflictError)
+		assert.equal(db.topics.counts(topic.id).questionsForJakub, 0)
+		// Open first, then resolved newest first.
+		const q3 = db.topics.ask('udrzba', { text: 'Další?', for: 'jakub' }, at(8))
+		assert.deepEqual(
+			db.topics.questions(topic.id).map(q => q.id),
+			[q3.id, q2.id, q1.id],
+		)
+		assert.throws(() => db.topics.ask('udrzba', { text: '  ', for: 'jakub' }, at(9)), TopicInvalidError)
+	})
+})
+
+test('questions carry their Signals ask', () => {
+	withDb(db => {
+		db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const q = db.topics.ask('udrzba', { text: 'Žlutá?', for: 'jakub' }, at(1))
+		db.topics.setQuestionSignal(q.id, 42)
+		assert.equal(db.topics.questionBySignal(42)?.id, q.id)
+		assert.equal(db.topics.questionBySignal(43), null)
+	})
+})
+
+test('open questions per topic are bounded', () => {
+	withDb(db => {
+		db.topics.create({ slug: 'many', title: 'Many' }, T0)
+		for (let i = 0; i < TOPIC_LIMITS.openQuestions; i += 1) db.topics.ask('many', { text: `Q${i}`, for: 'others' }, T0)
+		assert.throws(() => db.topics.ask('many', { text: 'one more', for: 'others' }, T0), TopicLimitError)
+	})
+})
+
+test('decisions: backdated, newest first; deciding a question answers it in the same write', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const other = db.topics.create({ slug: 'other', title: 'Other' }, T0)
+		const q = db.topics.ask('udrzba', { text: 'Výměna dílu: b, nebo c?', for: 'jakub' }, at(1))
+		const d1 = db.topics.decide('udrzba', { text: 'Notifikace pryč', at: '2026-11-25', source: 'call' }, at(2))
+		assert.equal(d1.at, '2026-11-25T00:00:00.000Z')
+		const d2 = db.topics.decide('udrzba', { text: 'Varianta b', question: q.id, by: 'Jakub' }, at(3))
+		assert.equal(db.topics.question(q.id)?.state, 'answered')
+		assert.equal(db.topics.question(q.id)?.answer, 'Varianta b')
+		assert.deepEqual(
+			db.topics.decisions(topic.id).map(d => d.id),
+			[d2.id, d1.id],
+		)
+		assert.throws(() => db.topics.decide('other', { text: 'x', question: q.id }, at(4)), TopicInvalidError)
+		assert.throws(() => db.topics.decide('udrzba', { text: 'x', at: 'not a date' }, at(4)), TopicInvalidError)
+		assert.equal(db.topics.decisions(other.id).length, 0)
+		// The decision's history row sits at the time it was decided.
+		const decision = db.topics.events(topic.id).find(event => event.text === 'Notifikace pryč')
+		assert.equal(decision?.at, '2026-11-25T00:00:00.000Z')
+	})
+})
+
+test('links: validated per kind, deduplicated, relabeled, unlinked; active links skip done topics', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		db.topics.link('udrzba', { kind: 'branch', ref: '*udrzba*' }, at(1))
+		const pr = db.topics.link('udrzba', { kind: 'pr', ref: 'https://github.com/contember/crane/pull/12/' }, at(1))
+		assert.equal(pr.ref, 'https://github.com/contember/crane/pull/12')
+		const again = db.topics.link(
+			'udrzba',
+			{ kind: 'pr', ref: 'https://github.com/contember/crane/pull/12', label: 'P6' },
+			at(2),
+		)
+		assert.equal(again.id, pr.id)
+		assert.equal(again.label, 'P6')
+		db.topics.link('udrzba', { kind: 'task', ref: '0eaf690e' }, at(3))
+		db.topics.link('udrzba', { kind: 'doc', ref: 'projects/jvs/udrzba-spec-refined.md' }, at(3))
+		db.topics.link('udrzba', { kind: 'meeting', ref: '4. 12. Maintenance Inventory' }, at(3))
+		assert.throws(
+			() => db.topics.link('udrzba', { kind: 'pr', ref: 'https://evil.example/pull/1' }, at(3)),
+			TopicInvalidError,
+		)
+		assert.throws(() => db.topics.link('udrzba', { kind: 'url', ref: 'javascript:alert(1)' }, at(3)), TopicInvalidError)
+		assert.throws(() => db.topics.link('udrzba', { kind: 'branch', ref: '../etc' }, at(3)), TopicInvalidError)
+		assert.equal(db.topics.links(topic.id).length, 5)
+		assert.equal(db.topics.activeLinks().length, 5)
+		db.topics.unlink('udrzba', pr.id, 'dispatcher', at(4))
+		assert.equal(db.topics.links(topic.id).length, 4)
+		assert.throws(() => db.topics.unlink('udrzba', pr.id, undefined, at(4)), TopicNotFoundError)
+		assert.ok(db.topics.events(topic.id).some(event => event.kind === 'meeting'))
+		db.topics.update('udrzba', { status: 'done' }, at(5))
+		assert.equal(db.topics.activeLinks().length, 0)
+	})
+})
+
+test('log and observe: observed changes are written once per dedupe key and do not bump updatedAt', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const entry = db.topics.log(
+			'udrzba',
+			{ text: 'Call s JVS', kind: 'meeting', at: '2026-12-04T09:03:00Z', by: 'dispatcher' },
+			at(1),
+		)
+		assert.equal(entry.kind, 'meeting')
+		assert.equal(entry.at, '2026-12-04T09:03:00.000Z')
+		const before = db.topics.get('udrzba')?.updatedAt
+		const observation = {
+			kind: 'pr' as const,
+			text: 'PR #12 merged',
+			source: 'GitHub',
+			at: at(2).toISOString(),
+			dedupeKey: 'pr:12:merged',
+		}
+		assert.equal(db.topics.observe(topic.id, observation, at(3)), true)
+		assert.equal(db.topics.observe(topic.id, observation, at(4)), false)
+		assert.equal(db.topics.get('udrzba')?.updatedAt, before)
+		assert.equal(db.topics.events(topic.id).filter(event => event.kind === 'pr').length, 1)
+	})
+})
+
+test('deriveTurn: override, Jakub, agent, others, idle, done', () => {
+	const base = {
+		override: null,
+		status: 'active' as const,
+		questionsForJakub: 0,
+		questionsForOthers: 0,
+		waitingOn: '',
+		asks: 0,
+		worktrees: [] as { columnTurn: 'jakub' | 'agent' | 'others' | 'idle' | null; working: boolean }[],
+	}
+	assert.deepEqual(deriveTurn(base), { turn: 'idle', text: 'Quiet', manual: false })
+	assert.equal(deriveTurn({ ...base, status: 'paused' }).text, 'Paused')
+	assert.deepEqual(
+		deriveTurn({
+			...base,
+			questionsForJakub: 3,
+			worktrees: [
+				{ columnTurn: 'jakub', working: false },
+				{ columnTurn: 'jakub', working: false },
+			],
+		}),
+		{ turn: 'jakub', text: 'You: 3 questions, 2 worktrees', manual: false },
+	)
+	assert.equal(deriveTurn({ ...base, asks: 1 }).text, 'You: 1 ask')
+	assert.deepEqual(deriveTurn({ ...base, worktrees: [{ columnTurn: null, working: true }] }), {
+		turn: 'agent',
+		text: 'Agent working',
+		manual: false,
+	})
+	assert.equal(
+		deriveTurn({
+			...base,
+			worktrees: [
+				{ columnTurn: 'agent', working: false },
+				{ columnTurn: null, working: true },
+			],
+		}).text,
+		'Agents working in 2 worktrees',
+	)
+	// Jakub's move wins over a working agent.
+	assert.equal(
+		deriveTurn({ ...base, questionsForJakub: 1, worktrees: [{ columnTurn: 'agent', working: true }] }).turn,
+		'jakub',
+	)
+	assert.deepEqual(deriveTurn({ ...base, questionsForOthers: 4, waitingOn: 'JVS' }), {
+		turn: 'others',
+		text: 'Waiting on JVS: 4 questions',
+		manual: false,
+	})
+	assert.equal(deriveTurn({ ...base, waitingOn: 'JVS' }).text, 'Waiting on JVS')
+	assert.equal(deriveTurn({ ...base, questionsForOthers: 1 }).text, 'Waiting: 1 question')
+	assert.deepEqual(deriveTurn({ ...base, questionsForJakub: 2, override: 'others', waitingOn: 'Petr' }), {
+		turn: 'others',
+		text: 'Waiting on Petr',
+		manual: true,
+	})
+	assert.equal(deriveTurn({ ...base, questionsForJakub: 2, status: 'done' }).turn, 'idle')
+})
+
+test('columnTurn and branchMatches', () => {
+	assert.equal(columnTurn('Human'), 'jakub')
+	assert.equal(columnTurn('agent'), 'agent')
+	assert.equal(columnTurn('Deploying'), 'agent')
+	assert.equal(columnTurn('On hold'), 'others')
+	assert.equal(columnTurn('Done'), null)
+	assert.equal(columnTurn(null), null)
+	assert.equal(branchMatches('*udrzba*', 'proposal/p6-udrzba-design'), true)
+	assert.equal(branchMatches('feat/servis-*', 'feat/servis-list-preview'), true)
+	assert.equal(branchMatches('feat/servis-*', 'fix/servis-list'), false)
+	assert.equal(branchMatches('feat/topics', 'feat/topics'), true)
+	assert.equal(branchMatches('feat.topics', 'featXtopics'), false)
+	assert.equal(branchMatches('fix/?', 'fix/a'), true)
+	assert.equal(branchMatches('', 'x'), false)
+	assert.equal(branchMatches('a*b*c', 'abc'), true)
+	assert.equal(branchMatches('*a*a*a*a*a*a*b', 'a'.repeat(200)), false)
+	assert.equal(branchMatches('**', 'x'), true)
+	assert.equal(branchMatches('*-design', 'p6-design-design'), true)
+})
+
+test('cleanTopicLinkRef per kind', () => {
+	assert.equal(cleanTopicLinkRef('task', '0eaf690e'), '0eaf690e')
+	assert.equal(cleanTopicLinkRef('task', 'a b'), null)
+	assert.equal(cleanTopicLinkRef('url', 'https://user:pw@example.com'), null)
+	assert.equal(cleanTopicLinkRef('url', 'https://example.com/x'), 'https://example.com/x')
+	assert.equal(cleanTopicLinkRef('doc', 'a\u202eb'), null)
+	assert.equal(cleanTopicLinkRef('meeting', 'line\nbreak'), null)
+})
+
+test('toTopicSummary derives the turn from counts and live state', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba', waitingOn: 'JVS' }, T0)
+		db.topics.ask('udrzba', { text: 'Q', for: 'others' }, T0)
+		const summary = toTopicSummary(topic, db.topics.counts(topic.id), EMPTY_TOPIC_LIVE)
+		assert.equal(summary.turn.turn, 'others')
+		const live = {
+			...EMPTY_TOPIC_LIVE,
+			worktrees: [
+				{ name: 'p6', branch: 'p6', repo: 'crane', column: 'Human', columnTurn: 'jakub' as const, working: false },
+			],
+		}
+		assert.equal(toTopicSummary(topic, db.topics.counts(topic.id), live).turn.text, 'You: 1 worktree')
+	})
+})

@@ -1,0 +1,529 @@
+// `helm topic`: read and write Topics (long-running work such as Údržba) through the RUNNING daemon
+// (`/api/topics`), which owns the DB. Never opens the DB. Agents (the dispatcher above all) keep a
+// topic's state, next step, questions, decisions, links and history here; Jakub sees it in Helm.
+// Printed text is agent-written data: control/bidi stripped and bounded.
+
+import { readFile } from 'node:fs/promises'
+import { oneLine } from '../agent-dock/text.js'
+import { SIGNAL_TERMINAL_ID } from '../signals/contract.js'
+import {
+	TOPIC_LINK_KINDS,
+	TOPIC_LOG_KINDS,
+	TOPIC_QUESTION_FOR,
+	TOPIC_STATUSES,
+	TOPIC_TURNS,
+	type TopicDecision,
+	type TopicDetail,
+	type TopicEvent,
+	type TopicLink,
+	type TopicQuestion,
+	type TopicSummary,
+	type TopicsSnapshot,
+} from '../topics/contract.js'
+import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
+import { okenaTerminalNameFromCli } from './signal.js'
+
+export const TOPIC_HELP = `Usage: helm topic <command> [options]
+
+Topics: long-running work (Údržba, a client migration) with its state, next
+step, whose move it is, open questions, decisions, links and history. A thin
+client of the RUNNING Helm daemon; works from any directory. Jakub reads them
+in Helm (desktop and phone); agents keep them current with these commands.
+
+Commands:
+  ls                       Every open topic: whose move, next step, counts
+  show SLUG                One topic: state, next step, open questions,
+                           decisions, links, live worktrees/PRs/tasks, history
+  add SLUG --title T       New topic (SLUG: lowercase letters, digits, dashes)
+  set SLUG                 Change fields: --title --area --status --state
+                           (--state-file F|-) --next --waiting-on --turn
+  next SLUG "TEXT"         Set the next step
+  ask SLUG "QUESTION"      Open a question (--for jakub|others, default
+                           jakub; --source "P6"). A question for Jakub also
+                           shows in Signals; his reply there answers it
+  answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask)
+  drop SLUG QID            Drop a question no longer relevant (--reason)
+  decide SLUG "TEXT"       Record a decision (--at 2026-12-04, --source
+                           "call", --question QID also answers that question)
+  link SLUG KIND REF       Link work: branch (glob, e.g. "*udrzba*"), pr (a
+                           GitHub PR URL), task (ClientCare task id), meeting,
+                           doc (a vault path), url; --label "P6"
+  unlink SLUG LINK_ID      Remove a link (ids in helm topic show)
+  log SLUG "TEXT"          History entry: --kind note|meeting|agent (or
+                           --meeting), --at TIME
+  help                     Show this help
+
+Options:
+  --by NAME          Who writes (default: this Okena terminal's name when
+                     $OKENA_TERMINAL_ID is set, else "agent")
+  --json             Machine-readable output
+  --all              ls: include done topics
+  --turn T           set: jakub, agent, others or idle by hand; auto derives
+                     it again (open questions, Okena columns, working agents)
+  --url <baseUrl>    Daemon base URL (default: $HELM_URL or http://localhost:7474)
+
+Examples:
+  helm topic add udrzba --title "Údržba & Servis" --area JVS
+  helm topic link udrzba branch "*udrzba*"
+  helm topic ask udrzba "Žlutá v semaforu: nová barva, nebo jen pro semafor?" --source P6
+  helm topic decide udrzba "Notifikace pryč z MVP" --at 2026-12-04 --source "call s JVS"
+  helm topic log udrzba "Call s JVS: Maintenance Inventory" --meeting --at 2026-12-04T09:00
+`
+
+export interface TopicCliDeps {
+	out(line: string): void | Promise<void>
+	err(line: string): void
+	env?: NodeJS.ProcessEnv
+	fetch?: typeof fetch
+	/** The Okena name of terminal `id` (the default --by); defaults to `okena term ls --json`. */
+	okenaTerminalName?(terminalId: string): Promise<string | null>
+	readStdin?(): Promise<string>
+}
+
+class UsageError extends Error {}
+
+const VALUE_OPTIONS = new Set([
+	'--by',
+	'--url',
+	'--title',
+	'--area',
+	'--status',
+	'--state',
+	'--state-file',
+	'--next',
+	'--waiting-on',
+	'--turn',
+	'--for',
+	'--source',
+	'--reason',
+	'--at',
+	'--question',
+	'--label',
+	'--kind',
+])
+const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--help', '-h'])
+
+const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
+	ls: new Set(['--json', '--all']),
+	show: new Set(['--json']),
+	add: new Set(['--json', '--by', '--title', '--area', '--state', '--state-file', '--next', '--waiting-on']),
+	set: new Set([
+		'--json',
+		'--by',
+		'--title',
+		'--area',
+		'--status',
+		'--state',
+		'--state-file',
+		'--next',
+		'--waiting-on',
+		'--turn',
+	]),
+	next: new Set(['--json', '--by']),
+	ask: new Set(['--json', '--by', '--for', '--source']),
+	answer: new Set(['--json', '--by']),
+	drop: new Set(['--json', '--by', '--reason']),
+	decide: new Set(['--json', '--by', '--at', '--source', '--question']),
+	link: new Set(['--json', '--by', '--label']),
+	unlink: new Set(['--json', '--by']),
+	log: new Set(['--json', '--by', '--kind', '--meeting', '--at']),
+}
+
+interface ParsedArgs {
+	values: Map<string, string>
+	flags: Set<string>
+	positional: string[]
+}
+
+function parseArgs(args: string[]): ParsedArgs {
+	const values = new Map<string, string>()
+	const flags = new Set<string>()
+	const positional: string[] = []
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index] as string
+		if (arg === '--') {
+			positional.push(...args.slice(index + 1))
+			break
+		}
+		if (FLAG_OPTIONS.has(arg)) flags.add(arg)
+		else if (VALUE_OPTIONS.has(arg)) {
+			const value = args[++index]
+			if (value === undefined || (value.startsWith('--') && value !== '--'))
+				throw new UsageError(`Expected a value for ${arg}`)
+			if (values.has(arg)) throw new UsageError(`${arg} given twice`)
+			values.set(arg, value)
+		} else if (arg.startsWith('--')) throw new UsageError(`Unknown topic option: ${arg}`)
+		else positional.push(arg)
+	}
+	return { values, flags, positional }
+}
+
+function oneOfOption<T extends string>(name: string, value: string | undefined, allowed: readonly T[]): T | undefined {
+	if (value === undefined) return undefined
+	if (!(allowed as readonly string[]).includes(value)) throw new UsageError(`${name}: one of ${allowed.join(', ')}`)
+	return value as T
+}
+
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+const safe = (text: string | null | undefined, max = 200) => oneLine((text ?? '').replace(BIDI, ''), max)
+function block(text: string, indent: string, maxLines = 30): string[] {
+	const lines = text.split(/\r\n|[\n\r\u2028\u2029]/).map(line => `${indent}${safe(line, 300)}`)
+	return lines.length <= maxLines
+		? lines
+		: [...lines.slice(0, maxLines), `${indent}… ${lines.length - maxLines} more lines`]
+}
+
+function day(iso: string | null): string {
+	return iso ? iso.slice(0, 10) : ''
+}
+
+const TURN_WORD: Record<string, string> = { jakub: 'JAKUB', agent: 'AGENT', others: 'OTHERS', idle: 'IDLE' }
+
+function lsLines(snapshot: TopicsSnapshot): string[] {
+	if (snapshot.topics.length === 0) return ['No topics. Add one with helm topic add SLUG --title "…".']
+	const slugWidth = Math.min(24, Math.max(...snapshot.topics.map(t => t.slug.length)))
+	const lines: string[] = []
+	for (const topic of snapshot.topics) {
+		const counts = [
+			topic.counts.questionsForJakub ? `${topic.counts.questionsForJakub}? jakub` : '',
+			topic.counts.questionsForOthers ? `${topic.counts.questionsForOthers}? others` : '',
+			topic.live.worktrees.length ? `${topic.live.worktrees.length} wt` : '',
+			topic.live.pullRequests.filter(pr => pr.state === 'open').length
+				? `${topic.live.pullRequests.filter(pr => pr.state === 'open').length} PR`
+				: '',
+		]
+			.filter(Boolean)
+			.join(', ')
+		lines.push(
+			`${topic.slug.padEnd(slugWidth)}  ${(TURN_WORD[topic.turn.turn] ?? '').padEnd(6)}  ${safe(topic.title, 60)}${topic.status !== 'active' ? ` [${topic.status}]` : ''}`,
+		)
+		lines.push(
+			`${' '.repeat(slugWidth)}  ${' '.repeat(6)}  ${safe(topic.turn.text, 80)}${counts ? ` · ${counts}` : ''}`,
+		)
+		if (topic.next) lines.push(`${' '.repeat(slugWidth)}  ${' '.repeat(6)}  next: ${safe(topic.next, 120)}`)
+	}
+	if (snapshot.observedAt === null) lines.push('', 'Live worktrees/PRs/tasks: not observed yet.')
+	return lines
+}
+
+function questionLine(q: TopicQuestion): string {
+	const tail = q.state === 'open' ? '' : q.state === 'answered' ? ` → ${safe(q.answer, 160)}` : ' (dropped)'
+	return `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}`
+}
+
+function showLines(topic: TopicDetail): string[] {
+	const lines = [
+		`${safe(topic.title, 120)}  (${topic.slug}, #${topic.id})`,
+		`status: ${topic.status}${topic.area ? ` · area: ${safe(topic.area, 60)}` : ''} · updated ${day(topic.updatedAt)}`,
+		`whose move: ${TURN_WORD[topic.turn.turn]} · ${safe(topic.turn.text, 120)}${topic.turn.manual ? ' (set by hand)' : ''}`,
+	]
+	if (topic.waitingOn) lines.push(`waiting on: ${safe(topic.waitingOn, 60)}`)
+	if (topic.next) lines.push(`next: ${safe(topic.next, 300)}`)
+	if (topic.state) lines.push('', 'STATE', ...block(topic.state, '  '))
+	const open = topic.questions.filter(q => q.state === 'open')
+	const resolved = topic.questions.filter(q => q.state !== 'open')
+	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.map(questionLine))
+	if (topic.decisions.length)
+		lines.push(
+			'',
+			'DECISIONS',
+			...topic.decisions
+				.slice(0, 20)
+				.map((d: TopicDecision) => `  ${day(d.at)}  ${safe(d.text, 200)}${d.source ? ` (${safe(d.source, 40)})` : ''}`),
+		)
+	if (topic.links.length)
+		lines.push(
+			'',
+			'LINKS',
+			...topic.links.map(
+				(l: TopicLink) =>
+					`  #${l.id} ${l.kind.padEnd(7)} ${safe(l.ref, 160)}${l.label ? ` (${safe(l.label, 60)})` : ''}`,
+			),
+		)
+	const live = topic.live
+	if (live.worktrees.length || live.pullRequests.length || live.tasks.length || live.unavailable.length) {
+		lines.push('', 'LIVE')
+		for (const w of live.worktrees)
+			lines.push(
+				`  worktree ${safe(w.name, 60)} (${safe(w.branch, 80)})${w.column ? ` · ${safe(w.column, 20)}` : ''}${w.working ? ' · agent working' : ''}`,
+			)
+		for (const pr of live.pullRequests)
+			lines.push(
+				`  PR ${safe(pr.repo, 60)}#${pr.number} ${pr.state ?? '?'}${pr.draft ? ' draft' : ''} ${safe(pr.title, 100)}`,
+			)
+		for (const task of live.tasks)
+			lines.push(`  task ${safe(task.id, 20)} ${safe(task.status, 30)} ${safe(task.title, 100)}`)
+		if (live.unavailable.length) lines.push(`  unavailable: ${live.unavailable.map(s => safe(s, 40)).join(', ')}`)
+	}
+	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).map(questionLine))
+	if (topic.events.length)
+		lines.push(
+			'',
+			'HISTORY (newest first)',
+			...topic.events
+				.slice(0, 15)
+				.map(
+					(e: TopicEvent) =>
+						`  ${e.at.slice(0, 16).replace('T', ' ')}  ${e.kind.padEnd(8)} ${safe(e.text, 160)}${e.source ? ` · ${safe(e.source, 40)}` : ''}`,
+				),
+		)
+	return lines
+}
+
+function slugArg(parsed: ParsedArgs, command: string): string {
+	const slug = parsed.positional[1]
+	if (!slug) throw new UsageError(`${command} needs a topic SLUG`)
+	return slug
+}
+
+function textArg(parsed: ParsedArgs, index: number, what: string): string {
+	const text = parsed.positional[index]
+	if (text === undefined || text.trim() === '') throw new UsageError(`Missing ${what}`)
+	return text
+}
+
+function idArg(parsed: ParsedArgs, index: number, what: string): number {
+	const raw = (parsed.positional[index] ?? '').replace(/^#/, '')
+	if (!/^[1-9]\d{0,15}$/.test(raw)) throw new UsageError(`Missing or bad ${what} (a number from helm topic show)`)
+	return Number(raw)
+}
+
+async function stateValue(parsed: ParsedArgs, deps: TopicCliDeps): Promise<string | undefined> {
+	const file = parsed.values.get('--state-file')
+	if (file !== undefined && parsed.values.has('--state')) throw new UsageError('Use --state or --state-file, not both')
+	if (file === undefined) return parsed.values.get('--state')
+	if (file === '-') return (await (deps.readStdin ?? readStdin)()).slice(0, 64 * 1024)
+	return (await readFile(file, 'utf8')).slice(0, 64 * 1024)
+}
+
+async function readStdin(): Promise<string> {
+	const chunks: Buffer[] = []
+	let size = 0
+	for await (const chunk of process.stdin) {
+		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+		chunks.push(buffer)
+		size += buffer.length
+		if (size > 64 * 1024) break
+	}
+	return Buffer.concat(chunks).toString('utf8')
+}
+
+/** `--by`, else this Okena terminal's name, else nothing (the daemon writes `agent`). */
+async function byValue(parsed: ParsedArgs, deps: TopicCliDeps): Promise<string | undefined> {
+	const given = parsed.values.get('--by')?.trim()
+	if (given) return given
+	const env = deps.env ?? process.env
+	const terminal = env.OKENA_TERMINAL_ID?.trim()
+	if (!terminal || !SIGNAL_TERMINAL_ID.test(terminal)) return undefined
+	const lookup = deps.okenaTerminalName ?? (id => okenaTerminalNameFromCli(id, env))
+	const name = await lookup(terminal.toLowerCase()).catch(() => null)
+	return name ? safe(name, 80) : undefined
+}
+
+function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
+	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
+}
+
+export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<number> {
+	try {
+		const parsed = parseArgs(args)
+		const command = parsed.positional[0] ?? 'help'
+		if (parsed.flags.has('--help') || parsed.flags.has('-h') || command === 'help') {
+			await deps.out(TOPIC_HELP.trimEnd())
+			return 0
+		}
+		const allowed = COMMAND_OPTIONS[command]
+		if (!allowed) throw new UsageError(`Unknown topic command: ${command}`)
+		for (const name of [...parsed.values.keys(), ...parsed.flags])
+			if (name !== '--url' && !allowed.has(name))
+				throw new UsageError(`${name} does not apply to helm topic ${command}`)
+		const base = daemonBaseUrl(parsed.values.get('--url'), deps.env ?? process.env)
+		const call = <T>(method: DaemonMethod, path: string, body?: unknown) =>
+			requestDaemon<T>(method, base, `/api/topics${path}`, { body, fetch: deps.fetch })
+		const json = parsed.flags.has('--json')
+		const print = async (value: unknown, lines: string[]) => {
+			if (json) await deps.out(JSON.stringify(value, null, 2))
+			else for (const line of lines) await deps.out(line)
+		}
+		const path = (slug: string) => `/${encodeURIComponent(slug)}`
+
+		switch (command) {
+			case 'ls': {
+				const snapshot = await call<TopicsSnapshot>('GET', parsed.flags.has('--all') ? '?all=1' : '')
+				await print(snapshot, lsLines(snapshot))
+				return 0
+			}
+			case 'show': {
+				const topic = await call<TopicDetail>('GET', path(slugArg(parsed, 'show')))
+				await print(topic, showLines(topic))
+				return 0
+			}
+			case 'add': {
+				const slug = slugArg(parsed, 'add')
+				const title = parsed.values.get('--title')
+				if (!title) throw new UsageError('add needs --title "…"')
+				const topic = await call<TopicDetail>(
+					'POST',
+					'',
+					compact({
+						slug,
+						title,
+						area: parsed.values.get('--area'),
+						state: await stateValue(parsed, deps),
+						next: parsed.values.get('--next'),
+						waitingOn: parsed.values.get('--waiting-on'),
+						by: await byValue(parsed, deps),
+					}),
+				)
+				await print(topic, [`Added topic ${topic.slug} (#${topic.id}).`])
+				return 0
+			}
+			case 'set':
+			case 'next': {
+				const slug = slugArg(parsed, command)
+				const body =
+					command === 'next'
+						? { next: textArg(parsed, 2, 'next step text') }
+						: compact({
+								title: parsed.values.get('--title'),
+								area: parsed.values.get('--area'),
+								status: oneOfOption('--status', parsed.values.get('--status'), TOPIC_STATUSES),
+								state: await stateValue(parsed, deps),
+								next: parsed.values.get('--next'),
+								waitingOn: parsed.values.get('--waiting-on'),
+								turn: oneOfOption('--turn', parsed.values.get('--turn'), [...TOPIC_TURNS, 'auto'] as const),
+							})
+				if (Object.keys(body).length === 0) throw new UsageError('set: nothing to change')
+				const topic = await call<TopicDetail>('POST', path(slug), {
+					...body,
+					...compact({ by: await byValue(parsed, deps) }),
+				})
+				await print(topic, [`Updated ${topic.slug}. Whose move: ${safe(topic.turn.text, 120)}.`])
+				return 0
+			}
+			case 'ask': {
+				const slug = slugArg(parsed, 'ask')
+				const question = await call<TopicQuestion>(
+					'POST',
+					`${path(slug)}/questions`,
+					compact({
+						text: textArg(parsed, 2, 'question text'),
+						for: oneOfOption('--for', parsed.values.get('--for'), TOPIC_QUESTION_FOR) ?? 'jakub',
+						source: parsed.values.get('--source'),
+						by: await byValue(parsed, deps),
+					}),
+				)
+				await print(question, [
+					`Question #${question.id} open in ${slug}${question.signalId ? ` (Signals #${question.signalId})` : ''}.`,
+				])
+				return 0
+			}
+			case 'answer': {
+				const slug = slugArg(parsed, 'answer')
+				const id = idArg(parsed, 2, 'question id')
+				const question = await call<TopicQuestion>(
+					'POST',
+					`${path(slug)}/questions/${id}/answer`,
+					compact({ text: textArg(parsed, 3, 'answer text'), by: await byValue(parsed, deps) }),
+				)
+				await print(question, [`Question #${question.id} answered.`])
+				return 0
+			}
+			case 'drop': {
+				const slug = slugArg(parsed, 'drop')
+				const id = idArg(parsed, 2, 'question id')
+				const question = await call<TopicQuestion>(
+					'POST',
+					`${path(slug)}/questions/${id}/drop`,
+					compact({ reason: parsed.values.get('--reason'), by: await byValue(parsed, deps) }),
+				)
+				await print(question, [`Question #${question.id} dropped.`])
+				return 0
+			}
+			case 'decide': {
+				const slug = slugArg(parsed, 'decide')
+				const questionRaw = parsed.values.get('--question')
+				const decision = await call<TopicDecision>(
+					'POST',
+					`${path(slug)}/decisions`,
+					compact({
+						text: textArg(parsed, 2, 'decision text'),
+						at: parsed.values.get('--at'),
+						source: parsed.values.get('--source'),
+						question:
+							questionRaw === undefined
+								? undefined
+								: idArg({ ...parsed, positional: ['', '', questionRaw] }, 2, '--question'),
+						by: await byValue(parsed, deps),
+					}),
+				)
+				await print(decision, [`Decision #${decision.id} recorded in ${slug}.`])
+				return 0
+			}
+			case 'link': {
+				const slug = slugArg(parsed, 'link')
+				const kind = oneOfOption('KIND', parsed.positional[2], TOPIC_LINK_KINDS)
+				if (!kind) throw new UsageError(`link needs KIND (${TOPIC_LINK_KINDS.join(', ')}) and REF`)
+				const link = await call<TopicLink>(
+					'POST',
+					`${path(slug)}/links`,
+					compact({
+						kind,
+						ref: textArg(parsed, 3, 'link REF'),
+						label: parsed.values.get('--label'),
+						by: await byValue(parsed, deps),
+					}),
+				)
+				await print(link, [`Linked ${link.kind} #${link.id} to ${slug}.`])
+				return 0
+			}
+			case 'unlink': {
+				const slug = slugArg(parsed, 'unlink')
+				const id = idArg(parsed, 2, 'link id')
+				const by = await byValue(parsed, deps)
+				const result = await call<{ removed: number }>(
+					'DELETE',
+					`${path(slug)}/links/${id}${by ? `?by=${encodeURIComponent(by)}` : ''}`,
+				)
+				await print(result, [`Removed link #${id} from ${slug}.`])
+				return 0
+			}
+			default: {
+				const slug = slugArg(parsed, 'log')
+				if (parsed.flags.has('--meeting') && parsed.values.has('--kind'))
+					throw new UsageError('Use --meeting or --kind, not both')
+				const kind = parsed.flags.has('--meeting')
+					? 'meeting'
+					: oneOfOption('--kind', parsed.values.get('--kind'), TOPIC_LOG_KINDS)
+				const event = await call<TopicEvent>(
+					'POST',
+					`${path(slug)}/log`,
+					compact({
+						text: textArg(parsed, 2, 'entry text'),
+						kind,
+						at: parsed.values.get('--at'),
+						by: await byValue(parsed, deps),
+					}),
+				)
+				await print(event, [`Logged ${event.kind} in ${slug}.`])
+				return 0
+			}
+		}
+	} catch (error) {
+		const message = error instanceof Error ? error.message.slice(0, 400) : String(error)
+		deps.err(error instanceof UsageError ? `${message}\nRun helm topic help.` : `Error: ${message}`)
+		return 1
+	}
+}
+
+/** Process wiring for src/cli/helm.ts. */
+export function runTopicProcess(args: string[]): Promise<number> {
+	return runTopicCli(args, {
+		out: line => {
+			process.stdout.write(`${line}\n`)
+		},
+		err: line => process.stderr.write(`${line}\n`),
+	})
+}
+
+export type { TopicSummary }

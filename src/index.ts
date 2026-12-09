@@ -32,6 +32,8 @@ import { createCanUnmuteSlackUser, createIncludeSlackUser, createMuteSlackUser }
 import { SignalsWatcher } from './signals/watcher.js'
 import { createSolver } from './solver/registry.js'
 import { createSpawner } from './spawner/registry.js'
+import { TopicsMirror } from './topics/mirror.js'
+import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { log } from './util/logger.js'
 
 async function main() {
@@ -116,6 +118,9 @@ async function main() {
 	const issueSettler = itemIssues ? new ItemIssueSettler(itemIssues, config, db, registeredProfileIds) : undefined
 	if (knowledge) knowledgeDelivery = new KnowledgeOutboxDrainer(db, knowledge, registeredProfileIds)
 	// Signals are global (not per profile) and poll whenever enabled; not gated by the task sidebar watch.
+	// Topics: live worktrees/PRs/tasks around each topic, read-only, in memory.
+	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
+	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
 	const signalsWatcher = new SignalsWatcher(config, db, {
 		github: createGithubSignalReader(config),
 		mail: createMailSignalReader(config),
@@ -131,10 +136,14 @@ async function main() {
 		messagesOf: id => db.signals.mailMessages(id),
 		stillClosed: id => db.signals.get(id)?.state === 'done',
 	})
-	// Helm Remote's Signals-only capability (docs/remote/signals-v1.md). Its failure only leaves
-	// Remote Signals off (503); never log the value.
+	// Helm Remote's capability for the Signals and Topics remote routes (docs/remote/signals-v1.md,
+	// docs/remote/topics-v1.md). Its failure only leaves Remote Signals and Topics off (503); never log
+	// the value.
 	const remoteSignalsCapability = await loadOrCreateRemoteSignalsCapability().catch((err: unknown) => {
-		log.warn('signals', `Remote Signals is off: ${err instanceof Error ? err.message : 'capability unavailable'}`)
+		log.warn(
+			'signals',
+			`Remote Signals and Topics are off: ${err instanceof Error ? err.message : 'capability unavailable'}`,
+		)
 		return undefined
 	})
 	const scheduledRuns = new ScheduledRunService(config, db, queue, {
@@ -179,6 +188,18 @@ async function main() {
 					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
 					: undefined,
 			},
+			topics: {
+				// Helm Remote reads Topics with the same capability as Signals (docs/remote/topics-v1.md).
+				remoteAuthorized: remoteSignalsCapability
+					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
+					: undefined,
+				onChanged: () => topicsMirror.changed(),
+				live: {
+					live: topic => topicsObserver.liveFor(topic),
+					observedAt: () => topicsObserver.observedAt(),
+					refresh: () => topicsObserver.refresh(),
+				},
+			},
 		},
 		scheduledRuns,
 		watching => {
@@ -210,6 +231,8 @@ async function main() {
 	issueSettler?.start()
 	knowledgeDelivery?.start()
 	signalsWatcher.start()
+	topicsObserver.start()
+	topicsMirror.start()
 
 	// Graceful shutdown. Enricher/Drainer/HTTP do not yet expose a complete
 	// admission-and-drain contract, so SQLite deliberately remains open until
@@ -229,6 +252,8 @@ async function main() {
 				scheduledRuns.stop(),
 				knowledgeDelivery?.stop(),
 				signalsWatcher.stop(),
+				topicsObserver.stop(),
+				topicsMirror.stop(),
 			])
 			process.exit(0)
 		})()

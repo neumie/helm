@@ -1,0 +1,114 @@
+import { type Page, expect, test } from '@playwright/test'
+import type { TopicsFixture } from '../src/renderer/topics/topics-fixtures'
+
+declare global {
+	interface Window {
+		__topicsFixture?: TopicsFixture
+	}
+}
+
+// Topics (design §3.31, D29 B): the column header switches Signals | Topics; tiles grouped by area; a tile
+// opens the topic page over the terminals; Jakub answers a question there; Esc closes the page.
+
+const story = (id: string) => `/iframe.html?id=${id}&viewMode=story`
+
+async function open(page: Page, id: string, width = 1400) {
+	await page.setViewportSize({ width, height: 820 })
+	await page.goto(story(id))
+	await expect(page.locator('.term-holder.active .xterm-screen')).toBeVisible()
+	await expect.poll(() => page.evaluate(() => Boolean(window.__topicsFixture))).toBe(true)
+	return {
+		topics: page.locator('section.topics'),
+		signals: page.locator('section.signals:not(.topics)'),
+		page: page.locator('.topics-page'),
+	}
+}
+
+test('the switch moves between Signals and Topics, keeping Settings', async ({ page }) => {
+	const view = await open(page, 'views-topics--signals-with-switch')
+	await expect(view.signals).toBeVisible()
+	await expect(view.topics).toBeHidden()
+	const switchTabs = view.signals.locator('.column-switch-tab')
+	await expect(switchTabs).toHaveText(['Signals', 'Topics'])
+	await expect(view.signals.getByRole('button', { name: 'Settings' })).toBeVisible()
+	await switchTabs.nth(1).click()
+	await expect(view.topics).toBeVisible()
+	await expect(view.signals).toBeHidden()
+	await expect(view.topics.locator('.column-switch-tab[aria-selected="true"]')).toHaveText('Topics')
+	await expect(view.topics.getByRole('button', { name: 'Settings' })).toBeVisible()
+	await view.topics.locator('.column-switch-tab').first().click()
+	await expect(view.signals).toBeVisible()
+})
+
+test('tiles are grouped by area with whose move it is and the live counts', async ({ page }) => {
+	const view = await open(page, 'views-topics--tiles')
+	await expect(view.topics.locator('.topics-area-label')).toHaveText(['JVS', 'Helm'])
+	const udrzba = view.topics.locator('.topics-tile[data-slug="udrzba"]')
+	await expect(udrzba.locator('.topics-tile-title')).toHaveText('Údržba & Servis')
+	await expect(udrzba.locator('.topics-tile-turn')).toHaveAttribute('data-turn', 'jakub')
+	await expect(udrzba.locator('.topics-tile-turn')).toContainText('You')
+	await expect(udrzba.locator('[data-attention="true"]')).toHaveText('? 3')
+	await expect(udrzba.locator('.topics-tile-meta')).toContainText('⎇ 2 ●')
+	await expect(udrzba.locator('.topics-tile-meta')).toContainText('□ 1')
+	// The column keeps its width: tiles never overflow it.
+	const column = await view.topics.boundingBox()
+	const tile = await udrzba.boundingBox()
+	expect(tile && column && tile.x + tile.width <= column.x + column.width + 0.5).toBe(true)
+	// No page until a tile is opened; the switch publishes nothing about Signals.
+	await expect(view.page).toHaveCount(0)
+})
+
+test('a tile opens the topic page over the terminals; Esc closes it and focus returns to the tile', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	const column = await view.topics.boundingBox()
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page).toBeVisible()
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+	// Past its entering slide, the page starts right of the column (over the terminals).
+	await expect
+		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
+		.toBeGreaterThanOrEqual(0)
+	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
+	await expect(view.page.locator('.topics-heading').first()).toContainText('For you')
+	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
+	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
+	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
+	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
+	// History filter: Decisions only.
+	await view.page.getByRole('tab', { name: 'Decisions' }).click()
+	await expect(view.page.locator('.topics-event')).toHaveCount(1)
+	await expect(view.page.locator('.topics-event')).toHaveAttribute('data-kind', 'decision')
+	await view.page.focus()
+	await page.keyboard.press('Escape')
+	await expect(view.page).toHaveCount(0)
+	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"]')).toBeFocused()
+})
+
+test('Jakub answers a question; it leaves For you and lands in history', async ({ page }) => {
+	const view = await open(page, 'views-topics--topic')
+	await expect(view.page).toBeVisible()
+	const first = view.page.locator('.topics-question[data-for="jakub"]').first()
+	await first.getByRole('button', { name: 'Answer' }).click()
+	const field = first.locator('textarea')
+	await expect(field).toBeFocused()
+	// Arrow keys move the caret in the answer; they never jump to the tiles.
+	await field.fill('první\ndruhý')
+	await page.keyboard.press('ArrowUp')
+	await expect(field).toBeFocused()
+	await field.fill('Nová barva jen pro semafor.')
+	await page.keyboard.press('Meta+Enter')
+	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(2)
+	await expect(view.page.locator('.topics-event').first()).toContainText('Nová barva jen pro semafor.')
+	const answers = await page.evaluate(() => window.__topicsFixture?.answers)
+	expect(answers).toEqual([{ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor.' }])
+	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] [data-attention="true"]')).toHaveText('? 2')
+})
+
+test('an empty or unreachable list says so', async ({ page }) => {
+	let view = await open(page, 'views-topics--empty')
+	await expect(view.topics.locator('.topics-problem')).toContainText('No topics')
+	view = await open(page, 'views-topics--unreachable')
+	await expect(view.topics.locator('.topics-problem')).toHaveText('Helm daemon is not reachable')
+})

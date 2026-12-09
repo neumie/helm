@@ -10,6 +10,7 @@ import type {
 import { type HistoryFixtureState, createHistoryFixture } from './history-fixture.js'
 import { informationFixture } from './information-fixture.js'
 import { type SignalsFixtureOptions, enableSignalsFixture } from './signals-fixture.js'
+import { type TopicsFixtureOptions, enableTopicsFixture } from './topics-fixture.js'
 import { RemoteAccessError, type RemoteTransport, createRemoteTransport } from './transport.js'
 
 export function createRemoteFixture() {
@@ -177,6 +178,10 @@ export function createRemoteFixture() {
 		/** Signals over an in-memory host on this fixture's host epoch (signals-fixture.ts). */
 		enableSignals(options: SignalsFixtureOptions = {}) {
 			return enableSignalsFixture(transport, { hostEpoch, ...options })
+		},
+		/** Topics over an in-memory host on this fixture's host epoch (topics-fixture.ts). */
+		enableTopics(options: TopicsFixtureOptions = {}) {
+			return enableTopicsFixture(transport, { hostEpoch, ...options })
 		},
 		enableHistory(count = 440, http = false, state?: HistoryFixtureState, thinkingBoundary = false) {
 			// Stories use a display-only service; HTTP acceptance selects the production transport with fixture interception.

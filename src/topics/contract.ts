@@ -1,0 +1,481 @@
+// Topics (Témata): long-running work such as Údržba with its state, next step, whose move it is,
+// open questions, decisions, links and history. Global like Signals (one list across every Helm
+// profile), stored in Helm's DB; the vault gets a generated copy (mirror.ts). docs/plans/topics/proposal.md.
+// Import-light: the CLI, the daemon and (type-only) the renderer share it.
+import { z } from 'zod'
+import { SIGNAL_TOPIC_SLUG, signalAskLinkUrl } from '../signals/contract.js'
+
+export const TOPIC_STATUSES = ['active', 'paused', 'done'] as const
+export type TopicStatus = (typeof TOPIC_STATUSES)[number]
+
+/** Whose move it is in the whole topic. */
+export const TOPIC_TURNS = ['jakub', 'agent', 'others', 'idle'] as const
+export type TopicTurn = (typeof TOPIC_TURNS)[number]
+
+/** Who a question waits on: Jakub, or someone outside (the client, a colleague). */
+export const TOPIC_QUESTION_FOR = ['jakub', 'others'] as const
+export type TopicQuestionFor = (typeof TOPIC_QUESTION_FOR)[number]
+
+export const TOPIC_QUESTION_STATES = ['open', 'answered', 'dropped'] as const
+export type TopicQuestionState = (typeof TOPIC_QUESTION_STATES)[number]
+
+/**
+ * A link from a topic to work Helm can follow: `branch` = a branch glob matched against Okena worktrees,
+ * `pr` = a GitHub pull request URL, `task` = a ClientCare (provider) task id, `meeting` = a meeting a
+ * dispatcher recorded (title + optional URL), `doc` = a file path (vault note, spec), `url` = any web link.
+ */
+export const TOPIC_LINK_KINDS = ['branch', 'pr', 'task', 'meeting', 'doc', 'url'] as const
+export type TopicLinkKind = (typeof TOPIC_LINK_KINDS)[number]
+
+/** Kinds of history entries; the timeline filter groups them (decisions, meetings, agents, tasks). */
+export const TOPIC_EVENT_KINDS = [
+	'created',
+	'note',
+	'state',
+	'next',
+	'question',
+	'answer',
+	'decision',
+	'link',
+	'meeting',
+	'agent',
+	'worktree',
+	'pr',
+	'task',
+] as const
+export type TopicEventKind = (typeof TOPIC_EVENT_KINDS)[number]
+
+/** Kinds a caller may log by hand (`helm topic log --kind`). The rest come from the matching command. */
+export const TOPIC_LOG_KINDS = ['note', 'meeting', 'agent'] as const
+export type TopicLogKind = (typeof TOPIC_LOG_KINDS)[number]
+
+/** A topic's slug: lowercase kebab-case, 1–48 characters. Also the mirror's file name. */
+export const TOPIC_SLUG = SIGNAL_TOPIC_SLUG
+
+export const TOPIC_LIMITS = {
+	title: 120,
+	area: 60,
+	state: 2000,
+	stateLines: 20,
+	next: 500,
+	waitingOn: 60,
+	question: 1000,
+	questionLines: 12,
+	answer: 2000,
+	answerLines: 40,
+	source: 120,
+	by: 80,
+	decision: 1000,
+	decisionLines: 12,
+	linkRef: 2048,
+	linkLabel: 200,
+	eventText: 1000,
+	eventLines: 20,
+	/** Not-done topics; a new one beyond it is refused (a looping agent must not flood the list). */
+	openTopics: 200,
+	/** Open questions per topic. */
+	openQuestions: 100,
+	links: 100,
+	/** History rows kept per topic (oldest pruned). */
+	events: 2000,
+	/** History rows a detail read returns. */
+	eventsShown: 300,
+	/** Decisions a detail read returns (newest first). */
+	decisionsShown: 200,
+	/** Answered/dropped questions a detail read returns besides every open one. */
+	resolvedQuestionsShown: 50,
+} as const
+
+export interface Topic {
+	id: number
+	slug: string
+	title: string
+	area: string
+	status: TopicStatus
+	/** What is going on, a short prose paragraph ('' when not written yet). */
+	state: string
+	next: string
+	/** Set by hand (`helm topic set --turn`); null = derived (deriveTurn). */
+	turnOverride: TopicTurn | null
+	/** Who outside the topic is on the move when nobody here is (e.g. "JVS"); '' when nobody. */
+	waitingOn: string
+	createdAt: string
+	updatedAt: string
+}
+
+export interface TopicQuestion {
+	id: number
+	topicId: number
+	text: string
+	for: TopicQuestionFor
+	/** Where it came from ("P6", "spec Q1"); '' when not said. */
+	source: string
+	state: TopicQuestionState
+	answer: string | null
+	/** The Signals ask that carries a question for Jakub (closed together); null otherwise. */
+	signalId: number | null
+	askedBy: string
+	askedAt: string
+	resolvedAt: string | null
+	resolvedBy: string | null
+}
+
+export interface TopicDecision {
+	id: number
+	topicId: number
+	text: string
+	by: string
+	/** When it was decided (may be earlier than recorded). */
+	at: string
+	/** Where it was decided ("call 4. 12."); '' when not said. */
+	source: string
+	createdAt: string
+}
+
+export interface TopicLink {
+	id: number
+	topicId: number
+	kind: TopicLinkKind
+	ref: string
+	label: string
+	createdAt: string
+}
+
+export interface TopicEvent {
+	id: number
+	topicId: number
+	at: string
+	kind: TopicEventKind
+	text: string
+	/** Who or what: an agent's name, Jakub, Okena, GitHub, ClientCare. */
+	source: string
+}
+
+/** An Okena worktree whose branch matches one of the topic's `branch` links. */
+export interface TopicWorktree {
+	name: string
+	branch: string
+	/** The parent project's name (the repository), '' when unknown. */
+	repo: string
+	/** The Okena status board column it sits in ("Human", "Agent"), null when none or unknown. */
+	column: string | null
+	/** What that column means for the topic (Human → jakub …), null when it means nothing. */
+	columnTurn: TopicTurn | null
+	/** An agent in one of its terminals is working right now (Okena lifecycle). */
+	working: boolean
+}
+
+export interface TopicPullRequest {
+	url: string
+	repo: string
+	number: number
+	title: string
+	state: 'open' | 'merged' | 'closed' | null
+	draft: boolean
+}
+
+export interface TopicTask {
+	id: string
+	title: string
+	status: string
+	url: string | null
+}
+
+/** What Helm sees right now around a topic (TopicsObserver); never stored. */
+export interface TopicLive {
+	worktrees: TopicWorktree[]
+	pullRequests: TopicPullRequest[]
+	tasks: TopicTask[]
+	/** Open Signals asks filed with `--topic <slug>` (not the ones that carry its own questions). */
+	asks: number
+	/** When the observation was made; null before the first one (or when the observer is off). */
+	observedAt: string | null
+	/** A source that could not be read this time (shown, never guessed around). */
+	unavailable: string[]
+}
+
+export interface TopicCounts {
+	questionsForJakub: number
+	questionsForOthers: number
+	decisions: number
+	links: number
+}
+
+export interface TopicTurnView {
+	turn: TopicTurn
+	/** "You: 3 questions, 2 worktrees" */
+	text: string
+	/** True when `turnOverride` decided it. */
+	manual: boolean
+}
+
+export interface TopicSummary extends Topic {
+	counts: TopicCounts
+	live: TopicLive
+	turn: TopicTurnView
+}
+
+export interface TopicDetail extends TopicSummary {
+	questions: TopicQuestion[]
+	decisions: TopicDecision[]
+	links: TopicLink[]
+	events: TopicEvent[]
+}
+
+export interface TopicsSnapshot {
+	topics: TopicSummary[]
+	observedAt: string | null
+}
+
+export const EMPTY_TOPIC_LIVE: TopicLive = {
+	worktrees: [],
+	pullRequests: [],
+	tasks: [],
+	asks: 0,
+	observedAt: null,
+	unavailable: [],
+}
+
+function plural(count: number, one: string, many: string): string {
+	return `${count} ${count === 1 ? one : many}`
+}
+
+/**
+ * Whose move it is. Unless set by hand, the first rule that holds: Jakub (an open question for him,
+ * an open Signals ask of the topic, a worktree in a column that means him), an agent (a worktree in an
+ * agent column, an agent working in one), others (an open question for others, `waitingOn`), else idle.
+ */
+export function deriveTurn(input: {
+	override: TopicTurn | null
+	status: TopicStatus
+	questionsForJakub: number
+	questionsForOthers: number
+	waitingOn: string
+	asks: number
+	worktrees: readonly Pick<TopicWorktree, 'columnTurn' | 'working'>[]
+}): TopicTurnView {
+	const mine = input.worktrees.filter(worktree => worktree.columnTurn === 'jakub').length
+	const agents = input.worktrees.filter(worktree => worktree.working || worktree.columnTurn === 'agent').length
+	if (input.override) {
+		const text =
+			input.override === 'jakub'
+				? 'You'
+				: input.override === 'agent'
+					? 'Agent'
+					: input.override === 'others'
+						? input.waitingOn
+							? `Waiting on ${input.waitingOn}`
+							: 'Waiting on others'
+						: 'Quiet'
+		return { turn: input.override, text, manual: true }
+	}
+	if (input.status === 'done') return { turn: 'idle', text: 'Done', manual: false }
+	const you: string[] = []
+	if (input.questionsForJakub > 0) you.push(plural(input.questionsForJakub, 'question', 'questions'))
+	if (input.asks > 0) you.push(plural(input.asks, 'ask', 'asks'))
+	if (mine > 0) you.push(plural(mine, 'worktree', 'worktrees'))
+	if (you.length > 0) return { turn: 'jakub', text: `You: ${you.join(', ')}`, manual: false }
+	if (agents > 0)
+		return {
+			turn: 'agent',
+			text: agents === 1 ? 'Agent working' : `Agents working in ${agents} worktrees`,
+			manual: false,
+		}
+	if (input.questionsForOthers > 0 || input.waitingOn) {
+		const on = input.waitingOn ? `Waiting on ${input.waitingOn}` : 'Waiting'
+		const what = input.questionsForOthers > 0 ? `: ${plural(input.questionsForOthers, 'question', 'questions')}` : ''
+		return { turn: 'others', text: `${on}${what}`, manual: false }
+	}
+	if (input.status === 'paused') return { turn: 'idle', text: 'Paused', manual: false }
+	return { turn: 'idle', text: 'Quiet', manual: false }
+}
+
+/**
+ * What an Okena status board column means for a topic, by its name: Human → Jakub; Agent and
+ * Deploying → an agent; On hold → others; Done or any other name → nothing.
+ */
+export function columnTurn(column: string | null | undefined): TopicTurn | null {
+	const name = (column ?? '').trim().toLowerCase()
+	if (name === 'human') return 'jakub'
+	if (name === 'agent' || name === 'deploying') return 'agent'
+	if (name === 'on hold') return 'others'
+	return null
+}
+
+/** Match a branch glob (`*` = any run, `?` = one character; case-sensitive) against a branch. */
+export function branchMatches(glob: string, branch: string): boolean {
+	if (glob === '' || branch === '' || glob.length > 255 || branch.length > 255) return false
+	// Greedy matcher that backtracks only to the last `*`: O(glob × branch), never exponential
+	// (a regex with several `.*` can backtrack exponentially on a long branch name).
+	const g = [...glob]
+	const b = [...branch]
+	let gi = 0
+	let bi = 0
+	let star = -1
+	let mark = 0
+	while (bi < b.length) {
+		if (gi < g.length && (g[gi] === '?' || (g[gi] !== '*' && g[gi] === b[bi]))) {
+			gi += 1
+			bi += 1
+		} else if (gi < g.length && g[gi] === '*') {
+			star = gi
+			mark = bi
+			gi += 1
+		} else if (star !== -1) {
+			gi = star + 1
+			mark += 1
+			bi = mark
+		} else return false
+	}
+	while (gi < g.length && g[gi] === '*') gi += 1
+	return gi === g.length
+}
+
+const GITHUB_PR = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/pull\/(\d{1,9})\/?$/
+
+/** A GitHub pull request URL's parts, or null. */
+export function parsePullRequestUrl(url: string): { owner: string; repo: string; number: number } | null {
+	const match = GITHUB_PR.exec(url)
+	if (!match?.[1] || !match[2] || !match[3]) return null
+	return { owner: match[1], repo: match[2], number: Number(match[3]) }
+}
+
+/** Bidi overrides/isolates and marks: they could reorder text where it is shown. */
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/
+
+/**
+ * A link's ref as stored, or null when it is not one: `branch` a glob of branch characters plus `*`/`?`;
+ * `pr` a github.com pull request URL; `task` a provider task id; `url` an absolute http(s) link without
+ * credentials; `doc` and `meeting` one line of text (a path, a meeting title or link).
+ */
+export function cleanTopicLinkRef(kind: TopicLinkKind, ref: string): string | null {
+	const value = ref.trim()
+	if (value === '' || value.length > TOPIC_LIMITS.linkRef || BIDI.test(value)) return null
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: a ref with controls is refused
+	if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return null
+	switch (kind) {
+		case 'branch':
+			return /^[A-Za-z0-9._/#+*?@-]{1,255}$/.test(value) && !value.includes('..') ? value : null
+		case 'pr':
+			return parsePullRequestUrl(value) ? value.replace(/\/$/, '') : null
+		case 'task':
+			return /^[A-Za-z0-9_-]{1,80}$/.test(value) ? value : null
+		case 'url':
+			return signalAskLinkUrl(value)
+		case 'doc':
+		case 'meeting':
+			return value.length <= 1024 ? value : null
+	}
+}
+
+/** One topic with its counts and what Helm sees right now, ready to serve. */
+export function toTopicSummary(topic: Topic, counts: TopicCounts, live: TopicLive): TopicSummary {
+	return {
+		...topic,
+		counts,
+		live,
+		turn: deriveTurn({
+			override: topic.turnOverride,
+			status: topic.status,
+			questionsForJakub: counts.questionsForJakub,
+			questionsForOthers: counts.questionsForOthers,
+			waitingOn: topic.waitingOn,
+			asks: live.asks,
+			worktrees: live.worktrees,
+		}),
+	}
+}
+
+// ---------- request bodies (strict) ----------
+
+const line = (max: number) =>
+	z
+		.string()
+		.trim()
+		.max(max)
+		.refine(value => !/[\r\n]/.test(value), 'One line')
+
+const by = z.string().trim().min(1).max(TOPIC_LIMITS.by).optional()
+
+/** An ISO date or date-time (a decision decided earlier than recorded). */
+const when = z
+	.string()
+	.trim()
+	.refine(value => Number.isFinite(Date.parse(value)), 'A date (YYYY-MM-DD or ISO time)')
+	.optional()
+
+export const topicCreateSchema = z
+	.object({
+		slug: z.string().regex(TOPIC_SLUG, 'Slug: lowercase letters, digits and dashes (at most 48)'),
+		title: line(TOPIC_LIMITS.title).pipe(z.string().min(1)),
+		area: line(TOPIC_LIMITS.area).optional(),
+		state: z.string().max(TOPIC_LIMITS.state).optional(),
+		next: line(TOPIC_LIMITS.next).optional(),
+		waitingOn: line(TOPIC_LIMITS.waitingOn).optional(),
+		by,
+	})
+	.strict()
+export type TopicCreate = z.infer<typeof topicCreateSchema>
+
+export const topicUpdateSchema = z
+	.object({
+		title: line(TOPIC_LIMITS.title).pipe(z.string().min(1)).optional(),
+		area: line(TOPIC_LIMITS.area).optional(),
+		status: z.enum(TOPIC_STATUSES).optional(),
+		state: z.string().max(TOPIC_LIMITS.state).optional(),
+		next: line(TOPIC_LIMITS.next).optional(),
+		waitingOn: line(TOPIC_LIMITS.waitingOn).optional(),
+		/** `auto` clears a hand-set turn. */
+		turn: z.enum([...TOPIC_TURNS, 'auto']).optional(),
+		by,
+	})
+	.strict()
+export type TopicUpdate = z.infer<typeof topicUpdateSchema>
+
+export const topicAskSchema = z
+	.object({
+		text: z.string().trim().min(1).max(TOPIC_LIMITS.question),
+		for: z.enum(TOPIC_QUESTION_FOR),
+		source: line(TOPIC_LIMITS.source).optional(),
+		by,
+	})
+	.strict()
+export type TopicAsk = z.infer<typeof topicAskSchema>
+
+export const topicAnswerSchema = z.object({ text: z.string().trim().min(1).max(TOPIC_LIMITS.answer), by }).strict()
+export type TopicAnswer = z.infer<typeof topicAnswerSchema>
+
+export const topicDropSchema = z.object({ reason: line(TOPIC_LIMITS.source).optional(), by }).strict()
+export type TopicDrop = z.infer<typeof topicDropSchema>
+
+export const topicDecideSchema = z
+	.object({
+		text: z.string().trim().min(1).max(TOPIC_LIMITS.decision),
+		at: when,
+		source: line(TOPIC_LIMITS.source).optional(),
+		/** A question this decision settles (answered with the decision's text). */
+		question: z.number().int().positive().optional(),
+		by,
+	})
+	.strict()
+export type TopicDecide = z.infer<typeof topicDecideSchema>
+
+export const topicLinkSchema = z
+	.object({
+		kind: z.enum(TOPIC_LINK_KINDS),
+		ref: z.string().trim().min(1).max(TOPIC_LIMITS.linkRef),
+		label: line(TOPIC_LIMITS.linkLabel).optional(),
+		by,
+	})
+	.strict()
+export type TopicLinkInput = z.infer<typeof topicLinkSchema>
+
+export const topicLogSchema = z
+	.object({
+		text: z.string().trim().min(1).max(TOPIC_LIMITS.eventText),
+		kind: z.enum(TOPIC_LOG_KINDS).optional(),
+		at: when,
+		by,
+	})
+	.strict()
+export type TopicLog = z.infer<typeof topicLogSchema>

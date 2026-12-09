@@ -63,6 +63,7 @@ import {
 	AGENT_DOCK_IPC,
 	type PiAgentStatusIntegrationSnapshot,
 	SIGNALS_IPC,
+	TOPICS_IPC,
 	type TerminalPlacementCommitCommand,
 	type TerminalTransferEvent,
 } from './shared'
@@ -89,6 +90,7 @@ import { TerminalTransferMainAdapter, type TerminalTransferProfileStorage } from
 import { TerminalWarmPool, type WarmProcess } from './terminal-warm'
 import { listThemes, seedPresetFiles } from './theme-files'
 import { PRESET_EARLIER_VALUES, THEME_PRESETS } from './theme-presets'
+import { TopicsMain } from './topics-main'
 import {
 	type ShortcutRoute,
 	type ShortcutWindowKind,
@@ -423,6 +425,19 @@ const signalsMain = new SignalsMain({
 		execFileAsync(file, [...args], { ...options, encoding: 'utf8', maxBuffer: options.maxBuffer ?? 1024 * 1024 }),
 	openExternal: url => shell.openExternal(url),
 	userDataDir: app.getPath('userData'),
+	readOnly: signalsReadOnly,
+	readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR,
+})
+// Topics column (topics-main.ts): reads only while the column is on screen; Jakub's answers carry the
+// control token so they are recorded as his. Read-only in a side-by-side run, like Signals.
+const topicsMain = new TopicsMain({
+	request: createSignalsDaemonRequest(
+		daemonUrl,
+		signalsReadOnly ? { readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR } : { controlToken: () => readLocalControlToken() },
+	),
+	acceptsIpc: (sender, profileToken) => sessionIpcGate.allows(profileToken) && sender === mainWindow?.webContents,
+	publish: state => sendToLiveRenderer(mainWindow?.webContents, TOPICS_IPC.snapshot, state, sessionProfileToken()),
+	openExternal: url => shell.openExternal(url),
 	readOnly: signalsReadOnly,
 	readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR,
 })
@@ -1161,10 +1176,12 @@ function createWindow(): BrowserWindow {
 	win.webContents.on('did-start-loading', () => {
 		agentDock.setVisible(false)
 		signalsMain.forget(win.webContents)
+		topicsMain.forget(win.webContents)
 	})
 	win.webContents.on('render-process-gone', (_event, details) => {
 		agentDock.setVisible(false)
 		signalsMain.forget(win.webContents)
+		topicsMain.forget(win.webContents)
 		if (screenshotPath || profileSwitchAttestationMode) return
 		const recovering = rendererCrashRecovery.recover(win.webContents, details)
 		console.error(
@@ -2030,6 +2047,7 @@ ipcMain.handle(
 
 agentDock.registerIpc(ipcMain)
 signalsMain.registerIpc(ipcMain)
+topicsMain.registerIpc(ipcMain)
 
 ipcMain.handle('external:open', async (event, value: unknown, profileToken: unknown) => {
 	if (!sessionIpcGate.allows(profileToken) || event.sender !== mainWindow?.webContents) return false
@@ -3385,6 +3403,7 @@ app.on('will-quit', () => {
 	void signalsRemoteReplies?.stop()
 	agentDock.stop()
 	signalsMain.stop()
+	topicsMain.stop()
 	// before-quit waits for stop/revoke before re-entering app.quit, so bridge
 	// shutdown always follows the final resident lease attempt. Release the
 	// provider watch first so a quit does not leave ClientCare polling on.

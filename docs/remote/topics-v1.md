@@ -1,0 +1,101 @@
+# Topics in Helm Remote (v1)
+
+Status: on `feat/topics`, not deployed: it works only after the daemon and the Remote host restart
+on the new build. Built exactly like [Signals in Helm Remote](signals-v1.md): the same capability,
+the same daemon client rules, the same host route rules.
+
+## What it does
+
+Helm Remote (the phone PWA) gets a **Topics** destination. It shows the same not-done topics as
+the desktop Topics column / `helm topic ls`, Jakub's move first, each with whose move it is, the
+next step and its counts (questions for Jakub, worktrees, agents working, open pull requests,
+tasks). A topic's page shows its state, open questions (for Jakub and for others), decisions,
+history, worktrees, pull requests and tasks.
+
+The one write: Jakub **answers an open question for him**. The answer is recorded as Jakub's (the
+phone is Jakub) and closes the question's Signals ask as his, exactly as answering in Helm on the
+Mac does.
+
+Everything else stays on the desktop or the CLI: creating and editing topics, asking, dropping,
+deciding, links, logging, turn overrides, answering a question for others.
+
+## Three seams
+
+```
+phone ──/v1/topics (Remote auth, grant read/answer)──▶ Remote host (com.helm.remote)
+Remote host ──fixed loopback paths, Remote capability──▶ daemon /api/topics/remote/*
+```
+
+There is no third seam: an answer needs no delivery into an agent's terminal. Agents read it from
+the topic (`helm topic show`) and the closed Signals ask.
+
+### 1. Daemon → Remote: `/api/topics/remote/*`
+
+- **Capability.** The same `~/.helm/remote-signals-token` as Remote Signals
+  (`src/auth/remote-signals-capability.ts`; the file keeps its original name). It grants the
+  Signals and Topics remote routes and nothing else; the full local control token is never given
+  to Remote. Wired in `src/index.ts` as `topics.remoteAuthorized`.
+- **Routes** (`src/server/routes/topics.ts`, mounted before `/:ref`; each requires
+  `Authorization: Bearer <remote token>`; the control token is NOT accepted here, and the ordinary
+  topic routes never treat the Remote token as Jakub). No capability loaded → 503
+  `Remote Topics is not configured`; missing or wrong → 401.
+  - `GET /api/topics/remote` → `RemoteTopicList` (`src/remote/topics-protocol.ts`).
+  - `GET /api/topics/remote/:slug` → `RemoteTopicDetail`. The exact slug only (never a numeric id);
+    unknown → 404.
+  - `POST /api/topics/remote/:slug/questions/:id/answer {text}` (strict, body ≤
+    `TOPICS_REQUEST_BYTES`) → `{topic}`. The question must belong to the topic (else 404), be for
+    Jakub and open (else 409: answered, dropped or for others). Recorded with writer `Jakub`,
+    closes the Signals ask with `closedBy: 'jakub'`, refreshes the vault mirror.
+  - The slug `remote` is reserved: creating a topic with it is refused (400).
+- **Projection** (`src/topics/remote-projection.ts`, pure): not-done topics only, Jakub's move
+  first then newest update, capped at `TOPICS_LIST_MAX` with `omitted` counted. Counts follow the
+  desktop tiles (`tileCounts`): questions = open questions for Jakub + open Signals asks of the
+  topic, open pull requests = not merged and not closed, plus `working` = worktrees with an agent
+  working. Detail: open questions only, oldest first (over the cap, Jakub's are kept first);
+  decisions and history newest first, capped; worktrees with `attention` when their Okena column
+  means Jakub's move (`columnTurn`); pull requests only with a plain
+  `https://github.com/<owner>/<repo>/pull/<n>` URL; tasks as title + status only. Never served:
+  doc, meeting, branch and url link refs, task ids/URLs, Signals ids, Okena ids, resolved
+  questions and their answers. Every string is clipped to its schema bound; a list row that would
+  not fit `TOPICS_LIST_BYTES` is left out and counted, a detail over `TOPICS_DETAIL_BYTES` drops
+  its oldest history first, then its oldest decisions.
+
+### 2. Remote host → phone: `/v1/topics*`
+
+- `RemoteTopics` (`src/remote/topics.ts`) is the host's daemon client for Topics and shares
+  `RemoteSignals`' transport (`src/remote/signals.ts`): fixed paths from `DAEMON_TOPICS_PATHS`, the
+  loopback base URL (`HELM_REMOTE_DAEMON_URL`, same rules), the capability read per request
+  (re-read once after a 401), an absolute deadline (`TOPICS_REQUEST_TIMEOUT_MS`), actual-byte caps
+  (`TOPICS_LIST_BYTES`, `TOPICS_DETAIL_BYTES`) and strict re-validation before caching or serving.
+  One list read is shared by every device for `TOPICS_CACHE_MS`; a failed read serves the last
+  good list for at most `TOPICS_STALE_MS`; an answer invalidates it. Writes are never retried.
+- Routes negotiate `X-Helm-Topics: 1` (absent → 404 `unsupported`). Personal, not tied to a Pi
+  session: authority is checked with scope `null`. Reading needs grant `read`; answering needs
+  `answer` (`canAnswer` on both responses). The answer carries `hostEpoch` (409 `stale_target`
+  on mismatch) and re-authenticates after every await, like the Signals writes.
+  - `GET /v1/topics` → `RemoteTopicsResponse`.
+  - `GET /v1/topics/:slug` → `RemoteTopicResponse`.
+  - `POST /v1/topics/:slug/questions/:id/answer {text, hostEpoch}` → `RemoteTopicResponse`.
+- Errors: daemon 409 → `409 {error:'stale'}` (the question is no longer open for Jakub), 404 →
+  `404 {error:'not_found'}`, daemon down or capability missing → `503 {error:'unavailable'}`, an
+  answer whose response never came or could not be read → `504 {error:'unknown'}` (it may have
+  applied; the phone re-reads and never retries on its own).
+
+## Phone UI
+
+Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Code: `app/src/renderer/remote/RemoteTopics.tsx` (view), `topics-controller.ts` (reads and answers), `transport.ts` (`topics`, `topic`, `answerTopic`, the `X-Helm-Topics` negotiation and byte caps).
+
+- **Destination.** Topics is a drawer item after Signals, shown only while the host negotiates Topics (an older host, a 404 or a device without a read grant has none). It adds no navigation count: questions for Jakub already show in Signals.
+- **Reads.** `RemoteTopicsController` reads the list once to learn whether the host has Topics, then every 5 s only while the destination is shown and the page is visible. Reads never overlap and are fenced by a generation. An open topic's page is read when it opens and again when the list's `updatedAt` or `observedAt` moves. 401/403 end access; a failed read keeps the last list with a stale note.
+- **Tiles.** One filled tile per topic, grouped by area (Other last): title, whose move, next step, counts, age.
+- **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, For you (with Answer), Waiting on others, Live (pull requests are the only links), Decisions. History: the desktop's filters, grouped by day.
+- **Answers.** Admitted synchronously, one per question; empty or over `TOPIC_LIMITS.answer` is refused before sending. Stale refusals re-read the page. An unknown outcome shows `Not confirmed` and is never sent again by itself; once Jakub has checked, `Answer again` clears it and re-reads the topic. Read-only devices get no Answer.
+- **Proof.** `tests/remote-topics-controller.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts`, stories **Views / Helm Remote / Topics**. Fixture proof, not a physical phone.
+
+## Not covered (v1)
+
+- Every topic write except answering a question for Jakub.
+- Done topics (the list serves not-done ones only).
+- Opening docs, meetings, branches or tasks from the phone; only pull request URLs are served.
+- Push notifications.
+- Physical-phone certification: browser stories and tests only.

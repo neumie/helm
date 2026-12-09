@@ -117,6 +117,8 @@ Asks and answers (add, answer):
                      that ask instead of filing a second one; a changed title,
                      body or Okena terminal (another one, or none) makes it new
                      again (and clears an earlier reply)
+  --topic SLUG       The Topic it belongs to (helm topic ls): shown there, and
+                     an open ask counts as the topic waiting on Jakub
   --terminal ID      File the ask for the agent in Okena terminal ID (a UUID
                      from okena term ls --json) instead of this terminal; it
                      must be open in Okena. Default --from: its name
@@ -226,6 +228,7 @@ const VALUE_OPTIONS = new Set([
 	'--note',
 	'--terminal',
 	'--kind',
+	'--topic',
 ])
 /** Value options that may repeat; every other value option given twice is refused. */
 const MULTI_OPTIONS = new Set(['--link', '--choice'])
@@ -248,8 +251,9 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 		'--terminal',
 		'--kind',
 		'--choice',
+		'--topic',
 	]),
-	answer: new Set(['--json', '--title', '--body', '--body-file', '--link', '--from', '--key']),
+	answer: new Set(['--json', '--title', '--body', '--body-file', '--link', '--from', '--key', '--topic']),
 	done: new Set(['--json', '--key', '--note']),
 	watch: new Set(['--after', '--owner']),
 	poll: new Set(),
@@ -969,7 +973,7 @@ async function okenaTerminalListFromCli(env: NodeJS.ProcessEnv): Promise<string 
 }
 
 /** Best effort: any failure (no Okena, timeout, odd output) is null, and `--from` becomes `agent`. */
-async function okenaTerminalNameFromCli(terminalId: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+export async function okenaTerminalNameFromCli(terminalId: string, env: NodeJS.ProcessEnv): Promise<string | null> {
 	const stdout = await okenaTerminalListFromCli(env)
 	return stdout === null ? null : okenaTerminalLabel(stdout, terminalId)
 }
@@ -1080,6 +1084,7 @@ export async function buildAskBody(parsed: ParsedArgs, deps: SignalCliDeps): Pro
 		...(choices.length > 0 ? { choices } : {}),
 		from: from ?? 'agent',
 		...(terminal !== undefined ? { terminal } : {}),
+		...(values.has('--topic') ? { topic: values.get('--topic') } : {}),
 	})
 	if (!ask.success) throw new UsageError(ask.error.issues[0]?.message ?? 'Invalid ask')
 	return ask.data

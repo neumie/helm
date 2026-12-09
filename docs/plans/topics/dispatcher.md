@@ -1,0 +1,35 @@
+# Témata: instrukce pro dispatchera
+
+Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě: stav, další krok, čí je tah, otevřené otázky, rozhodnutí, odkazy a historii. Zdroj pravdy je databáze Helmu. Dispatcher je hlavní zapisovatel a píše jen přes `helm topic …` (tenký klient běžícího daemonu, funguje z libovolné složky). Jakub čte témata v Helmu (levý sloupec, přepínač Signals | Topics) a na telefonu (Helm Remote → Topics) a odpovídá tam na otázky. `helm topic help` vypíše všechny příkazy.
+
+## Kdy
+
+- **Nové téma**, když práce potrvá déle než pár dní nebo má víc větví, callů či otázek: `helm topic add <slug> --title "…" --area <klient>`. Slug je krátký a stálý (`udrzba`, `casova-osa`). Malé jednorázové úkoly téma nepotřebují.
+- **Po každém posunu** (agent dokončil fázi, padlo rozhodnutí, změnil se plán): `helm topic set <slug> --state "…"` a `helm topic next <slug> "…"`. Stav je 1–3 věty o tom, kde práce je teď, ne historie.
+- **Po callu nebo meetingu** (Wispr Flow): `helm topic log <slug> "co padlo" --meeting --at <čas callu>`, každé rozhodnutí zvlášť přes `helm topic decide <slug> "…" --at <datum> --source "call s JVS"`, nové otázky přes `ask`.
+- **Při spuštění agenta ve worktree** pro téma: `helm topic link <slug> branch "<glob větve>"` (stačí jednou na vzor). Helm pak sám ukazuje worktree, sloupec v Okeně, jestli agent pracuje, a PR.
+- **Úkol v ClientCare** patřící k tématu: `helm topic link <slug> task <id>`. **PR** mimo propojenou větev: `link <slug> pr <URL>`. **Dokument ve vaultu**: `link <slug> doc projects/…/x.md`.
+- **Hotovo**: `helm topic set <slug> --status done`. Pozastaveno: `--status paused`.
+
+## Otázky
+
+- Otázka pro Jakuba: `helm topic ask <slug> "…" --source "P6"`. Helm k ní sám založí ask v Signals (klíč `topic:<slug>:q<id>`), takže ji **nezakládej znovu přes `helm signal add`**. Jakubova odpověď v Signals, v Helmu nebo na telefonu otázku v tématu zodpoví a ask zavře. Odpověď si přečteš v `helm topic show <slug>`.
+- Otázka pro druhé (klient, kolega): `--for others`. Když přijde odpověď, zapiš ji: `helm topic answer <slug> <qid> "…"`. Když z ní plyne rozhodnutí, stačí `decide … --question <qid>`, otázku to rovnou zodpoví.
+- Otázka, která přestala platit: `helm topic drop <slug> <qid> --reason "…"`.
+- Ask v Signals, který k tématu patří, ale není jeho otázkou: `helm signal add … --topic <slug>`.
+
+## Pravidla
+
+- Piš vždy s `--by dispatcher` (nebo jménem agenta, ASCII). Jménem Jakuba nepíše nikdo: jeho zápisy přicházejí jen z Helmu s řídicím tokenem.
+- Text je obyčejný text: bez Markdownu, bez vkládání celých dokumentů. Dlouhé věci zůstávají ve vaultu a téma na ně odkazuje (`link … doc`).
+- „Kdo je na tahu“ Helm odvozuje sám (otevřené otázky pro Jakuba, sloupce worktrees v Okeně, pracující agenti, `waiting-on`). Ručně (`set --turn …`) jen výjimečně, `--turn auto` vrací odvození.
+- `--waiting-on "JVS"` vyplň, když se čeká na někoho venku. Když už se nečeká, vymaž ho (`--waiting-on ""`).
+- Kopie ve vaultu (`topics.mirrorDir`, např. `~/vault/topics/<slug>.md`) generuje Helm. Needituj ji, přepíše se. Commituje se s ostatním vaultem.
+
+## Spuštění (po merge `feat/topics`)
+
+1. Merge do `main`, nasadit daemon (`helm start` nebo restart launchd jobu `com.helm.daemon`, až neběží žádné runy) a Helm app (`cd app && bun run build`, restart). Migrace 49 proběhne při startu daemonu.
+2. Remote host restartovat přes root `bun run start` (při startu ověří build a host z předchozího buildu nepoužije), pak obnovit stránku na telefonu. Starší host Topics nemá, telefon pak cíl Topics nenabídne.
+3. Jakub rozhodne, jestli zapnout kopii do vaultu (`topics.mirrorDir` v Settings → Integrations → Topics, např. `~/vault/topics` nebo celou cestou).
+4. Import Údržby: nejdřív zkontroluj stav, další krok a otevřené otázky v `docs/plans/topics/udrzba-import.sh` proti dnešku (poznámky mohou být pozadu), pak spusť jednou `bash docs/plans/topics/udrzba-import.sh`. Když téma už existuje, skript nic nezapíše. Pět otázek pro Jakuba se objeví i v Signals.
+5. Další témata zakládej průběžně podle sekce Kdy (kandidáti: časová osa projektu, náhled servisů, Helm Témata).

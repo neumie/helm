@@ -486,6 +486,21 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 				},
 			],
 		},
+		{
+			id: 'topics',
+			title: 'Topics',
+			description:
+				'Helm writes one read-only Markdown file per topic into this folder (for example a folder in your Obsidian vault). Empty = no mirror. Files Helm did not write are never overwritten.',
+			controls: [
+				{
+					type: 'field',
+					path: ['topics', 'mirrorDir'],
+					label: 'Mirror folder',
+					input: 'text',
+					placeholder: '/Users/you/vault/Topics',
+				},
+			],
+		},
 	],
 })
 
