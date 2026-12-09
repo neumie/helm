@@ -32,6 +32,7 @@ import {
 } from './RemoteNavigationMenu.js'
 import { RemoteSessionMenu } from './RemoteSessionMenu.js'
 import { RemoteSignals, SIGNAL_HISTORY_KEY } from './RemoteSignals.js'
+import { RemoteTabBar, useRemoteTabBar } from './RemoteTabBar.js'
 import { RemoteTopics, TOPIC_HISTORY_KEY } from './RemoteTopics.js'
 import { RemoteUsagePanel } from './RemoteUsagePanel.js'
 import { RemoteHistoryController } from './history-controller.js'
@@ -289,6 +290,12 @@ function Workspace({
 	useEffect(() => {
 		if (!topicsAvailable && tabRef.current === 'topics') setTab('sessions')
 	}, [topicsAvailable])
+	// D32 proposal only: the bottom tab bar (null in production; see RemoteTabBar.tsx).
+	const tabBar = useRemoteTabBar()
+	const topicsTurn = useMemo(
+		() => topics.state.response?.topics.filter(topic => topic.turn === 'jakub').length ?? 0,
+		[topics.state.response],
+	)
 	const drafts = useRef(new Map<string, Draft>())
 	const [imageResources] = useState(() => new ImageDraftResources())
 	const mounted = useRef(false)
@@ -600,7 +607,13 @@ function Workspace({
 	}
 	return (
 		<RemoteSignalsCount.Provider value={signalsCount}>
-			<main ref={workspaceRef} className="remote-workspace" data-open={!!session} data-tab={tab}>
+			<main
+				ref={workspaceRef}
+				className="remote-workspace"
+				data-open={!!session}
+				data-tab={tab}
+				data-tab-bar={tabBar ?? undefined}
+			>
 				<aside
 					ref={directoryRef}
 					className="remote-directory"
@@ -797,6 +810,16 @@ function Workspace({
 							<p>Read and control the same Pi conversation without restarting its terminal.</p>
 						</section>
 					))}
+				{tabBar && (
+					<RemoteTabBar
+						variant={tabBar}
+						current={tab}
+						onSelect={chooseDestination}
+						signals={signalsAvailable}
+						topics={topicsAvailable}
+						topicsTurn={topicsTurn}
+					/>
+				)}
 				{navigationOpen && (
 					<RemoteNavigationMenu
 						current={tab}

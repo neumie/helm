@@ -2676,3 +2676,133 @@ body.remote-page {
 		animation: none;
 	}
 }
+
+/* ---------- D32 proposal only: bottom tab bar (RemoteTabBar.tsx; Proposals / D32 Remote tab bar) ---------- */
+/* A second grid row under every destination, so nothing scrolls under it and no content moves. */
+.remote-workspace[data-tab-bar] {
+	grid-template-rows: minmax(0, 1fr) auto;
+}
+.remote-workspace[data-tab-bar] .remote-usage {
+	padding-bottom: 8px;
+}
+.remote-tab-bar {
+	grid-row: 2;
+	grid-column: 1 / -1;
+	min-width: 0;
+	padding-bottom: env(safe-area-inset-bottom, 0px);
+	background: var(--chrome);
+	box-shadow: inset 0 1px 0 var(--hairline);
+}
+/* A conversation keeps the whole phone for reading and its composer. */
+@media (max-width: 799px) {
+	.remote-workspace[data-open="true"][data-tab="sessions"] .remote-tab-bar {
+		display: none;
+	}
+}
+.remote-tab-bar-items {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: minmax(0, 1fr);
+	max-width: 800px;
+	margin: 0 auto;
+}
+.remote-tab {
+	position: relative;
+	min-width: 0;
+	min-height: 52px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	padding: 6px 4px;
+	border: none;
+	background: transparent;
+	color: var(--text-2);
+	font: inherit;
+	font-size: calc(12px * var(--ui-scale, 1));
+	line-height: 16px;
+	cursor: pointer;
+	-webkit-tap-highlight-color: transparent;
+	transition: color var(--motion-state) var(--ease-out), background-color var(--motion-state) var(--ease-out);
+}
+.remote-tab[aria-current="page"] {
+	color: var(--accent-text);
+}
+.remote-tab:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+.remote-tab-icon {
+	display: flex;
+}
+.remote-tab-label {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.remote-tab-count {
+	position: absolute;
+	top: 2px;
+	left: calc(50% + 6px);
+	min-width: 18px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--warn-soft);
+	color: var(--warn);
+	font-size: calc(11px * var(--ui-scale, 1));
+	font-weight: 600;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+}
+@media (hover: hover) {
+	.remote-tab:hover {
+		color: var(--text-0);
+	}
+}
+
+/* capsule: the composer's frosted capsule, floating above the home indicator. */
+.remote-tab-bar[data-variant="capsule"] {
+	padding: 8px 16px max(8px, env(safe-area-inset-bottom, 0px));
+	background: transparent;
+	box-shadow: none;
+}
+.remote-tab-bar[data-variant="capsule"] .remote-tab-bar-items {
+	position: relative;
+	max-width: 480px;
+	padding: 4px;
+	border-radius: var(--radius-capsule);
+	background: color-mix(in srgb, var(--chrome) 68%, transparent);
+	-webkit-backdrop-filter: blur(12px);
+	backdrop-filter: blur(12px);
+	box-shadow: inset 0 0 0 1px var(--hairline), inset 0 1px 0 var(--hairline-strong);
+}
+.remote-tab-bar[data-variant="capsule"] .remote-tab {
+	min-height: 48px;
+	border-radius: var(--radius-capsule);
+}
+.remote-tab-bar[data-variant="capsule"] .remote-tab[aria-current="page"] {
+	background: var(--fill-raised);
+	color: var(--text-0);
+}
+
+/* text: words only, the selected one on a raised pill (the desktop column switch's tabs). */
+.remote-tab-bar[data-variant="text"] {
+	padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
+}
+.remote-tab-bar[data-variant="text"] .remote-tab {
+	min-height: 44px;
+	flex-direction: row;
+	gap: 6px;
+	border-radius: var(--radius-touch);
+	font-size: calc(13px * var(--ui-scale, 1));
+}
+.remote-tab-bar[data-variant="text"] .remote-tab[aria-current="page"] {
+	background: var(--fill-raised);
+	color: var(--text-0);
+}
+.remote-tab-bar[data-variant="text"] .remote-tab-count {
+	position: static;
+}

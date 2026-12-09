@@ -119,6 +119,10 @@ test('every module icon is a Heroicons 24 outline icon drawn with stroke 2 (§9 
 		folder: 'css',
 		backgroundStack: '16',
 		sidebarToggle: '16',
+		remoteSessions: '16',
+		remoteSignals: '16',
+		remoteTopics: '16',
+		remoteUsage: '16',
 	})
 })
 

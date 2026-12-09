@@ -20,7 +20,13 @@ const preview: Preview = {
 					'Proposals',
 					// All decisions (the one page to decide everything) first, then numeric D order (the sidebar sorts by text,
 					// which put D10 before D4); tests/design-proposals-order.test.ts holds it.
-					['All decisions', 'D27 Quick answer feedback', 'D30 Topic state fold', 'D31 Topic questions in Signals'],
+					[
+						'All decisions',
+						'D27 Quick answer feedback',
+						'D30 Topic state fold',
+						'D31 Topic questions in Signals',
+						'D32 Remote tab bar',
+					],
 					'Views',
 					['Sidebar', 'Terminal workspace', 'Run context editor'],
 					'Compositions',
