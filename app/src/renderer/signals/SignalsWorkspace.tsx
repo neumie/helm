@@ -7,6 +7,8 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
+import { mountTopics } from '../topics/Topics'
+import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
 import { type AnswerFeedback, type SignalsFlow, mountSignals } from './Signals'
 import type { DockService } from './services'
 import {
@@ -70,12 +72,19 @@ export interface SignalsWorkspaceProps {
 	autoAnswer?: number
 	/** Story only: the dock takes this many ms to type an answer in (the sending state shows meanwhile). */
 	answerDelay?: number
+	/**
+	 * The column with its Signals | Topics switch (production): Topics on the fixture topics, shown
+	 * first when `start` is `topics`, with `open` (a slug) open on load.
+	 */
+	topics?: TopicsFixtureOptions & { start?: 'signals' | 'topics'; open?: string }
 }
 
 declare global {
 	interface Window {
 		/** Browser tests only: the effects the story's column asked for. */
 		__signalsFixture?: SignalsFixture
+		/** Browser tests only: what the Topics column asked for. */
+		__topicsFixture?: TopicsFixture
 	}
 }
 
@@ -183,6 +192,7 @@ export function SignalsWorkspace({
 	answerFeedback,
 	autoAnswer,
 	answerDelay,
+	topics,
 }: SignalsWorkspaceProps) {
 	const fixture = useMemo(() => fixtureFor(flow === 'slack-reply' ? 'slack' : scenario), [scenario, flow])
 	const options = useMemo<TerminalWorkspaceFixtureOptions>(
@@ -216,9 +226,25 @@ export function SignalsWorkspace({
 					}
 		const initialFlow: SignalsFlow =
 			flow === 'filtered' || flow === 'done' ? { type: flow } : flow ? { type: flow, id: FLOW_THREAD[flow] } : null
+		const topicsFixture = topics ? createTopicsFixture(topics) : null
+		if (topicsFixture) window.__topicsFixture = topicsFixture
+		const switchColumn = topicsFixture ? { onSwitchColumn: (view: 'signals' | 'topics') => column.setMode(view) } : {}
 		const column = mountLeftColumn({
 			left,
-			mode: memoryLeftColumnMode('signals'),
+			mode: memoryLeftColumnMode(topics?.start ?? 'signals'),
+			...(topicsFixture
+				? {
+						mountTopics: (host: HTMLElement) =>
+							mountTopics(host, {
+								service: topicsFixture.service,
+								onOpenSettings: () => column.setMode('settings'),
+								onSwitchColumn: view => column.setMode(view),
+								onLeave: () => focusActiveTerminal(root),
+								mod: 'cmd',
+								...(topics?.open ? { initialOpen: topics.open } : {}),
+							}),
+					}
+				: {}),
 			mountSettings: host => {
 				// A stand-in for the Settings stack: its top page heading and a Back to Signals.
 				const page = document.createElement('div')
@@ -241,6 +267,7 @@ export function SignalsWorkspace({
 					service: fixture.service,
 					dock,
 					onOpenSettings: () => column.setMode('settings'),
+					...switchColumn,
 					onLeave: () => focusActiveTerminal(root),
 					mod: 'cmd',
 					initialFlow,
@@ -254,7 +281,9 @@ export function SignalsWorkspace({
 			column,
 			focusTerminal: () => focusActiveTerminal(root),
 		})
-		const focusFrame = requestAnimationFrame(() => column.focusSignals())
+		const focusFrame = requestAnimationFrame(() => {
+			if (column.mode() === 'signals') column.focusSignals()
+		})
 		const promptTimer =
 			terminalPrompt === undefined
 				? undefined
@@ -271,8 +300,9 @@ export function SignalsWorkspace({
 			column.dispose()
 			content?.style.removeProperty('--left-width')
 			if (window.__signalsFixture === fixture) window.__signalsFixture = undefined
+			if (topicsFixture && window.__topicsFixture === topicsFixture) window.__topicsFixture = undefined
 		}
-	}, [options, fixture, flow, terminalPrompt, width, detail, answerFeedback, autoAnswer, answerDelay])
+	}, [options, fixture, flow, terminalPrompt, width, detail, answerFeedback, autoAnswer, answerDelay, topics])
 
 	return (
 		<div ref={wrapRef} style={{ display: 'contents' }}>

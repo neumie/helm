@@ -948,3 +948,166 @@ export interface SignalAnswered {
 	activityAt: string
 	promptAt: string
 }
+
+// --- Topics (copied from src/topics/contract.ts; parity checked in tests/contracts/maintenance.ts) ---
+
+export type TopicStatus = 'active' | 'paused' | 'done'
+export type TopicTurn = 'jakub' | 'agent' | 'others' | 'idle'
+export type TopicQuestionFor = 'jakub' | 'others'
+export type TopicQuestionState = 'open' | 'answered' | 'dropped'
+export type TopicLinkKind = 'branch' | 'pr' | 'task' | 'meeting' | 'doc' | 'url'
+export type TopicEventKind =
+	| 'created'
+	| 'note'
+	| 'state'
+	| 'next'
+	| 'question'
+	| 'answer'
+	| 'decision'
+	| 'link'
+	| 'meeting'
+	| 'agent'
+	| 'worktree'
+	| 'pr'
+	| 'task'
+
+export interface Topic {
+	id: number
+	slug: string
+	title: string
+	area: string
+	status: TopicStatus
+	/** What is going on, a short prose paragraph ('' when not written yet). */
+	state: string
+	next: string
+	/** Set by hand (`helm topic set --turn`); null = derived (deriveTurn). */
+	turnOverride: TopicTurn | null
+	/** Who outside the topic is on the move when nobody here is (e.g. "JVS"); '' when nobody. */
+	waitingOn: string
+	createdAt: string
+	updatedAt: string
+}
+
+export interface TopicQuestion {
+	id: number
+	topicId: number
+	text: string
+	for: TopicQuestionFor
+	/** Where it came from ("P6", "spec Q1"); '' when not said. */
+	source: string
+	state: TopicQuestionState
+	answer: string | null
+	/** The Signals ask that carries a question for Jakub (closed together); null otherwise. */
+	signalId: number | null
+	askedBy: string
+	askedAt: string
+	resolvedAt: string | null
+	resolvedBy: string | null
+}
+
+export interface TopicDecision {
+	id: number
+	topicId: number
+	text: string
+	by: string
+	/** When it was decided (may be earlier than recorded). */
+	at: string
+	/** Where it was decided ("call 4. 12."); '' when not said. */
+	source: string
+	createdAt: string
+}
+
+export interface TopicLink {
+	id: number
+	topicId: number
+	kind: TopicLinkKind
+	ref: string
+	label: string
+	createdAt: string
+}
+
+export interface TopicEvent {
+	id: number
+	topicId: number
+	at: string
+	kind: TopicEventKind
+	text: string
+	/** Who or what: an agent's name, Jakub, Okena, GitHub, ClientCare. */
+	source: string
+}
+
+/** An Okena worktree whose branch matches one of the topic's `branch` links. */
+export interface TopicWorktree {
+	name: string
+	branch: string
+	/** The parent project's name (the repository), '' when unknown. */
+	repo: string
+	/** The Okena status board column it sits in ("Human", "Agent"), null when none or unknown. */
+	column: string | null
+	/** What that column means for the topic (Human → jakub …), null when it means nothing. */
+	columnTurn: TopicTurn | null
+	/** An agent in one of its terminals is working right now (Okena lifecycle). */
+	working: boolean
+}
+
+export interface TopicPullRequest {
+	url: string
+	repo: string
+	number: number
+	title: string
+	state: 'open' | 'merged' | 'closed' | null
+	draft: boolean
+}
+
+export interface TopicTask {
+	id: string
+	title: string
+	status: string
+	url: string | null
+}
+
+/** What Helm sees right now around a topic (TopicsObserver); never stored. */
+export interface TopicLive {
+	worktrees: TopicWorktree[]
+	pullRequests: TopicPullRequest[]
+	tasks: TopicTask[]
+	/** Open Signals asks filed with `--topic <slug>` (not the ones that carry its own questions). */
+	asks: number
+	/** When the observation was made; null before the first one (or when the observer is off). */
+	observedAt: string | null
+	/** A source that could not be read this time (shown, never guessed around). */
+	unavailable: string[]
+}
+
+export interface TopicCounts {
+	questionsForJakub: number
+	questionsForOthers: number
+	decisions: number
+	links: number
+}
+
+export interface TopicTurnView {
+	turn: TopicTurn
+	/** "You: 3 questions, 2 worktrees" */
+	text: string
+	/** True when `turnOverride` decided it. */
+	manual: boolean
+}
+
+export interface TopicSummary extends Topic {
+	counts: TopicCounts
+	live: TopicLive
+	turn: TopicTurnView
+}
+
+export interface TopicDetail extends TopicSummary {
+	questions: TopicQuestion[]
+	decisions: TopicDecision[]
+	links: TopicLink[]
+	events: TopicEvent[]
+}
+
+export interface TopicsSnapshot {
+	topics: TopicSummary[]
+	observedAt: string | null
+}

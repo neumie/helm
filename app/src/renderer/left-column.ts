@@ -1,11 +1,11 @@
-// The left column holds Signals (§3.25). The Signals header's Settings button swaps it to the
+// The left column holds Signals (§3.25) or Topics (§3.27), switched in their headers. Their Settings button swaps it to the
 // Settings stack (the sidebar app rooted at Settings: profiles, scheduled runs, appearance…); Back
 // from its root returns to Signals. There is no task list. Both surfaces stay mounted in their own
 // child hosts; the hidden one is `hidden` + `inert`. Presentation only: no session, placement or
 // process authority, and switching never resizes the column (so no terminal refit).
 // sidebar-layout.ts owns the column's width/visibility.
 
-export type LeftColumnMode = 'signals' | 'settings'
+export type LeftColumnMode = 'signals' | 'topics' | 'settings'
 
 /** The retired "Left column" Appearance preference (Signals or Tasks); removed on startup. */
 export const LEGACY_LEFT_COLUMN_STORAGE = 'helm.leftColumn'
@@ -54,6 +54,8 @@ export interface MountedLeftColumn {
 	/** The Signals surface takes the keys (its open flow, else its list). */
 	focusSignals(): void
 	signalsHost: HTMLElement
+	/** Absent when no Topics surface was mounted (fixtures). */
+	topicsHost: HTMLElement | null
 	settingsHost: HTMLElement
 	dispose(): void
 }
@@ -68,10 +70,12 @@ export function mountLeftColumn({
 	left,
 	mountSignals,
 	mountSettings,
+	mountTopics,
 	mode: source = memoryLeftColumnMode('signals'),
 }: {
 	left: HTMLElement
 	mountSignals(host: HTMLElement): { focus(): void; dispose(): void }
+	mountTopics?(host: HTMLElement): { focus(): void; dispose(): void }
 	mountSettings(host: HTMLElement): { dispose(): void } | undefined
 	mode?: LeftColumnModeSource
 }): MountedLeftColumn {
@@ -84,44 +88,60 @@ export function mountLeftColumn({
 		return node
 	}
 	const signalsHost = host('left-signals')
+	const topicsHost = mountTopics ? host('left-topics') : null
 	const settingsHost = host('left-settings')
 	const signals = mountSignals(signalsHost)
+	const topics = topicsHost && mountTopics ? mountTopics(topicsHost) : null
 	const settings = mountSettings(settingsHost)
+	const hosts: Record<LeftColumnMode, HTMLElement | null> = {
+		signals: signalsHost,
+		topics: topicsHost,
+		settings: settingsHost,
+	}
 	let shown: LeftColumnMode | null = null
 	const apply = (): void => {
-		const mode = source.get()
+		const requested = source.get()
+		// Without a Topics surface, Topics falls back to Signals.
+		const mode: LeftColumnMode = hosts[requested] ? requested : 'signals'
 		if (mode === shown) return
 		shown = mode
-		const hiding = mode === 'signals' ? settingsHost : signalsHost
-		const showing = mode === 'signals' ? signalsHost : settingsHost
+		const showing = hosts[mode] as HTMLElement
+		const hiding = Object.values(hosts).filter((node): node is HTMLElement => node !== null && node !== showing)
 		// Focus leaves the subtree being hidden first (Chromium accessibility safety); only then.
-		const hadFocus = hiding.contains(ownerDocument.activeElement)
+		const hadFocus = hiding.some(node => node.contains(ownerDocument.activeElement))
 		showing.hidden = false
 		showing.inert = false
 		if (hadFocus) {
 			if (mode === 'signals') signals.focus()
+			else if (mode === 'topics') topics?.focus()
 			else focusSettings(settingsHost)
-			if (hiding.contains(ownerDocument.activeElement)) (ownerDocument.activeElement as HTMLElement | null)?.blur()
+			if (hiding.some(node => node.contains(ownerDocument.activeElement)))
+				(ownerDocument.activeElement as HTMLElement | null)?.blur()
 		}
-		hiding.hidden = true
-		hiding.inert = true
+		for (const node of hiding) {
+			node.hidden = true
+			node.inert = true
+		}
 		left.dataset.leftColumn = mode
 	}
 	const unsubscribe = source.subscribe(apply)
 	apply()
 	return {
-		mode: source.get,
+		mode: () => (hosts[source.get()] ? source.get() : 'signals'),
 		setMode: mode => source.set(mode),
 		subscribe: source.subscribe,
 		focusSignals() {
 			signals.focus()
 		},
 		signalsHost,
+		topicsHost,
 		settingsHost,
 		dispose() {
 			unsubscribe()
 			signals.dispose()
+			topics?.dispose()
 			settings?.dispose()
+			topicsHost?.remove()
 			signalsHost.remove()
 			settingsHost.remove()
 			delete left.dataset.leftColumn

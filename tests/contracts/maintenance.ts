@@ -10,6 +10,7 @@ import type {
 } from '../../src/items/contract.js'
 import type { PlanningResult } from '../../src/plan/application.js'
 import type * as Signals from '../../src/signals/contract.js'
+import type * as Topics from '../../src/topics/contract.js'
 
 type Assert<T extends true> = T
 type Compatible<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
@@ -41,3 +42,8 @@ export type SignalMuteResultDesktop = Assert<Compatible<Signals.SignalMuteResult
 export type SignalReplyDesktop = Assert<Compatible<Signals.SignalReply, Desktop.SignalReply>>
 export type SignalAnsweredDesktop = Assert<Compatible<Signals.SignalAnswered, Desktop.SignalAnswered>>
 export type SignalReplyClaimDesktop = Assert<Compatible<Signals.SignalReplyClaim, Desktop.SignalReplyClaim>>
+
+export type TopicDetailDesktop = Assert<Compatible<Topics.TopicDetail, Desktop.TopicDetail>>
+export type TopicsSnapshotDesktop = Assert<Compatible<Topics.TopicsSnapshot, Desktop.TopicsSnapshot>>
+export type TopicQuestionDesktop = Assert<Compatible<Topics.TopicQuestion, Desktop.TopicQuestion>>
+export type TopicDecisionDesktop = Assert<Compatible<Topics.TopicDecision, Desktop.TopicDecision>>

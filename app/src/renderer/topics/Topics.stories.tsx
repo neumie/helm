@@ -1,0 +1,39 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+import { SignalsWorkspace } from '../signals/SignalsWorkspace'
+
+/**
+ * Topics (§3.27, Jakub's pick D29 B 2026-12-09): the left column's header switches Signals | Topics.
+ * Topics lists one filled tile per topic, grouped by area: title, whose move it is (You in the warning
+ * tone), the next step, then questions for you (?), worktrees (⎇, ● when an agent works), open pull
+ * requests (◇) and tasks (□). A tile opens the topic page over the terminals: state and next step on
+ * top, history with filters on the left, questions for you (Answer), questions waiting on others,
+ * what is live and decisions on the right. Esc or Back closes it. The production column on the
+ * fixture topics (2026-12-09 from Jakub's vault, Okena and ClientCare).
+ */
+const meta: Meta<typeof SignalsWorkspace> = {
+	title: 'Views/Topics',
+	component: SignalsWorkspace,
+	parameters: { layout: 'fullscreen' },
+	args: { scenario: 'asks', topics: { start: 'topics' } },
+}
+
+export default meta
+type Story = StoryObj<typeof SignalsWorkspace>
+
+/** The tiles, grouped by area; Údržba and Časová osa wait on you. */
+export const Tiles: Story = {}
+
+/** Údržba open over the terminals. Answer a question for you: it goes to Helm as yours. */
+export const Topic: Story = { args: { topics: { start: 'topics', open: 'udrzba' } } }
+
+/** Answering takes a second (the sending state). */
+export const Answering: Story = { args: { topics: { start: 'topics', open: 'udrzba', answerDelay: 1_500 } } }
+
+/** Signals with its Signals | Topics switch in the header. */
+export const SignalsWithSwitch: Story = { args: { topics: { start: 'signals' } } }
+
+/** No topics yet. */
+export const Empty: Story = { args: { topics: { start: 'topics', scenario: 'empty' } } }
+
+/** The daemon unreachable. */
+export const Unreachable: Story = { args: { topics: { start: 'topics', scenario: 'error' } } }

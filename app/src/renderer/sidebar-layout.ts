@@ -11,6 +11,8 @@ export interface SidebarLayoutColumn {
 	subscribe(listener: () => void): () => void
 	/** Signals is on screen: column shown, in Signals mode, and the window visible. */
 	setSignalsVisible?(visible: boolean): void
+	/** Topics is on screen, the same way. */
+	setTopicsVisible?(visible: boolean): void
 }
 
 /**
@@ -54,6 +56,7 @@ export function mountSidebarLayout({
 	let hidden = read('helm.sidebarHidden') === 'true'
 	let publishedHidden: boolean | null = null
 	let publishedSignals: boolean | null = null
+	let publishedTopics: boolean | null = null
 	let disposed = false
 	let stopDrag: (() => void) | null = null
 	const clamp = (width: number): number => Math.min(Math.max(width, 300), 420, Math.floor(ownerWindow.innerWidth * 0.6))
@@ -70,10 +73,17 @@ export function mountSidebarLayout({
 	const previousProperties = properties.map(name => [name, host.style.getPropertyValue(name)] as const)
 	const mode = (): LeftColumnMode | 'tasks' => column?.mode() ?? 'tasks'
 	const publishSignals = (): void => {
-		const visible = !disposed && !hidden && mode() === 'signals' && ownerDocument.visibilityState !== 'hidden'
-		if (publishedSignals === visible) return
-		publishedSignals = visible
-		column?.setSignalsVisible?.(visible)
+		const shown = !disposed && !hidden && ownerDocument.visibilityState !== 'hidden'
+		const visible = shown && mode() === 'signals'
+		if (publishedSignals !== visible) {
+			publishedSignals = visible
+			column?.setSignalsVisible?.(visible)
+		}
+		const topics = shown && mode() === 'topics'
+		if (publishedTopics !== topics) {
+			publishedTopics = topics
+			column?.setTopicsVisible?.(topics)
+		}
 	}
 	const apply = (): void => {
 		const width = `${clamp(preferredWidth)}px`
@@ -99,7 +109,14 @@ export function mountSidebarLayout({
 		}
 		publishSignals()
 		const current = mode()
-		const name = current === 'tasks' ? 'task sidebar' : current === 'settings' ? 'Settings' : 'Signals'
+		const name =
+			current === 'tasks'
+				? 'task sidebar'
+				: current === 'settings'
+					? 'Settings'
+					: current === 'topics'
+						? 'Topics'
+						: 'Signals'
 		const label = hidden ? `Show ${name}` : `Hide ${name}`
 		toggle.setAttribute('aria-label', label)
 		toggle.title = label

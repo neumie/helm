@@ -1,0 +1,165 @@
+// Topics column, Electron main side (app/src/topics-main.ts): the daemon is read only while a window
+// shows the column, pushes only on change, a foreign window or stale profile token is refused, an
+// answer is checked before it reaches the daemon, a side-by-side Helm refuses it, and only GitHub pull
+// request links open. The daemon is a fake.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import topicsMainModule from '../app/src/topics-main.ts'
+
+type TopicsMainModule = typeof import('../app/src/topics-main.ts')
+type TopicsBridgeState = import('../app/src/shared.ts').TopicsBridgeState
+type TopicsRequest = import('../app/src/topics-main.ts').TopicsRequest
+const { TopicsMain, topicOpenableUrl, TOPICS_POLL_MS } = topicsMainModule as TopicsMainModule
+
+const TOKEN = 'work:1'
+const WINDOW = { id: 1 }
+
+function harness(options: { readOnly?: boolean; fail?: boolean } = {}) {
+	const calls: { method: string; path: string; body?: unknown }[] = []
+	const published: TopicsBridgeState[] = []
+	const opened: string[] = []
+	const timers: { callback: () => void; ms: number; cleared: boolean }[] = []
+	let topics = [{ slug: 'udrzba', title: 'Údržba' }]
+	const request: TopicsRequest = async <T>(method: 'GET' | 'POST', path: string, body?: unknown) => {
+		calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+		if (options.fail) return { error: 'connect ECONNREFUSED' }
+		if (path === '/topics') return { data: { topics, observedAt: null } as T }
+		if (path.endsWith('/answer')) return { data: { id: 3, state: 'answered' } as T }
+		return { data: { slug: 'udrzba' } as T }
+	}
+	const main = new TopicsMain({
+		request,
+		acceptsIpc: (sender, token) => sender === WINDOW && token === TOKEN,
+		publish: state => published.push(state),
+		openExternal: async url => {
+			opened.push(url)
+		},
+		readOnly: options.readOnly ?? false,
+		readOnlyError: 'Read-only Helm',
+		now: () => 1_000,
+		timers: {
+			setTimeout: (callback, ms) => {
+				const timer = { callback, ms, cleared: false }
+				timers.push(timer)
+				return timer
+			},
+			clearTimeout: handle => {
+				;(handle as { cleared: boolean }).cleared = true
+			},
+		},
+	})
+	return {
+		main,
+		calls,
+		published,
+		opened,
+		timers,
+		setTopics: (next: typeof topics) => {
+			topics = next
+		},
+	}
+}
+
+test('reads only while a window shows the column, and publishes only changes', async () => {
+	const { main, calls, published, timers, setTopics } = harness()
+	assert.equal(main.isPolling(), false)
+	assert.equal(calls.length, 0)
+	main.setVisible(WINDOW, true)
+	await new Promise(done => setImmediate(done))
+	assert.deepEqual(
+		calls.map(call => call.path),
+		['/topics'],
+	)
+	assert.equal(published.length, 1)
+	assert.equal(published[0]?.snapshot?.topics.length, 1)
+	const next = timers.find(timer => !timer.cleared)
+	assert.equal(next?.ms, TOPICS_POLL_MS)
+	next?.callback()
+	await main.refresh()
+	assert.equal(published.length, 1, 'same snapshot, no push')
+	setTopics([{ slug: 'udrzba', title: 'Údržba & Servis' }])
+	await main.refresh()
+	assert.equal(published.length, 2)
+	main.setVisible(WINDOW, false)
+	assert.equal(main.isPolling(), false)
+	assert.equal(timers.at(-1)?.cleared, true, 'the pending read is cancelled')
+	const before = calls.length
+	await main.refresh()
+	assert.equal(calls.length, before + 1, 'a direct refresh still reads once')
+})
+
+test('an unreachable daemon keeps the last snapshot and says so', async () => {
+	const { main, published } = harness({ fail: true })
+	main.setVisible(WINDOW, true)
+	await new Promise(done => setImmediate(done))
+	assert.equal(published.at(-1)?.snapshot, null)
+	assert.equal(published.at(-1)?.error, 'Helm daemon is not reachable')
+})
+
+test('answers are checked first; a read-only Helm refuses them', async () => {
+	const { main, calls } = harness()
+	assert.equal((await main.answer('../x', 1, 'a')).status, 400)
+	assert.equal((await main.answer('udrzba', 0, 'a')).status, 400)
+	assert.equal((await main.answer('udrzba', 1.5, 'a')).status, 400)
+	assert.equal((await main.answer('udrzba', 1, '   ')).status, 400)
+	assert.equal((await main.answer('udrzba', 1, 'x'.repeat(4001))).status, 400)
+	assert.equal(calls.length, 0)
+	const ok = await main.answer('udrzba', 3, 'Nová barva')
+	assert.deepEqual(ok.data, { id: 3, state: 'answered' })
+	assert.deepEqual(calls[0], {
+		method: 'POST',
+		path: '/topics/udrzba/questions/3/answer',
+		body: { text: 'Nová barva' },
+	})
+	const readOnly = harness({ readOnly: true })
+	const refused = await readOnly.main.answer('udrzba', 3, 'Nová barva')
+	assert.equal(refused.status, 403)
+	assert.equal(refused.error, 'Read-only Helm')
+	assert.equal(readOnly.calls.length, 0)
+})
+
+test('detail checks the slug; only GitHub pull request links open', async () => {
+	const { main, calls, opened } = harness()
+	assert.equal((await main.detail('Not A Slug')).status, 400)
+	assert.equal(calls.length, 0)
+	await main.detail('udrzba')
+	assert.equal(calls[0]?.path, '/topics/udrzba')
+	assert.equal(
+		topicOpenableUrl('https://github.com/contember/crane-rental/pull/1051'),
+		'https://github.com/contember/crane-rental/pull/1051',
+	)
+	for (const bad of [
+		'http://github.com/a/b/pull/1',
+		'https://github.com.evil.example/a/b/pull/1',
+		'https://github.com/a/b/issues/1',
+		'javascript:alert(1)',
+		'https://github.com/a/b/pull/1?x=1',
+		42,
+	])
+		assert.equal(topicOpenableUrl(bad), null, String(bad))
+	assert.equal((await main.open('https://evil.example')).status, 400)
+	assert.deepEqual((await main.open('https://github.com/a/b/pull/7')).data, true)
+	assert.deepEqual(opened, ['https://github.com/a/b/pull/7'])
+})
+
+test('IPC refuses a foreign window or a stale profile token', async () => {
+	const { main } = harness()
+	const handlers = new Map<string, (event: { sender: unknown }, ...args: unknown[]) => unknown>()
+	const listeners = new Map<string, (event: { sender: unknown }, ...args: unknown[]) => void>()
+	main.registerIpc({
+		on: (channel, listener) => listeners.set(channel, listener),
+		handle: (channel, listener) => handlers.set(channel, listener),
+	})
+	const answer = handlers.get('topics:answer')
+	assert.ok(answer)
+	const foreign = (await answer({ sender: { id: 2 } }, 'udrzba', 3, 'x', TOKEN)) as { status?: number }
+	assert.equal(foreign.status, 409)
+	const stale = (await answer({ sender: WINDOW }, 'udrzba', 3, 'x', 'work:0')) as { status?: number }
+	assert.equal(stale.status, 409)
+	listeners.get('topics:set-visible')?.({ sender: { id: 2 } }, true, TOKEN)
+	assert.equal(main.isPolling(), false)
+	listeners.get('topics:set-visible')?.({ sender: WINDOW }, true, TOKEN)
+	assert.equal(main.isPolling(), true)
+	main.stop()
+	assert.equal(main.isPolling(), false)
+})
