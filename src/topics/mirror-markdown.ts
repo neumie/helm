@@ -19,9 +19,9 @@ const FENCE = /^( *)(`{3,}|~{3,})(.*)$/
 const CONTAINER_FENCE = /^((?: {0,3}>[ \t]?| *(?:[-+*]|\d{1,9}[.)])[ \t]+)+)(`{3,}|~{3,})(.*)$/
 /**
  * Any line that could open a fence once its containers are read (quotes, list markers, any mix of
- * spaces and tabs): the last pass drops its info string wherever the scanner placed the line, even
- * inside what it took for code, so a parser that reads tabs or containers differently never gets a
- * ```dataviewjs (or any plugin) block.
+ * spaces and tabs). The scanner already dropped the info string of every fence it opened; a line
+ * still carrying one is one the scanner read as code or text. The last pass makes it inert, so a
+ * parser that reads tabs or containers differently never gets a ```dataviewjs (or any plugin) block.
  */
 const ANY_FENCE = /^([ \t>]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+[ \t>]*)*)(`{3,}|~{3,})(.*)$/
 
@@ -44,15 +44,19 @@ function expandLeadingTabs(line: string): string {
 	return expanded + line.slice(lead.length)
 }
 
-/** The last pass (see ANY_FENCE): a fence-shaped line keeps its marker, never its info string. */
-function dropInfoString(line: string): string {
+/**
+ * The last pass (see ANY_FENCE): a fence-shaped line with an info string gets a zero-width space
+ * before its marker. Dropping the info string instead would turn a line inside code into a closing
+ * fence and let the text after it out of the code; with the space it neither opens nor closes.
+ */
+function inertInfoString(line: string): string {
 	const fence = ANY_FENCE.exec(line)
 	if (!fence) return line
 	const run = fence[2] as string
 	const info = fence[3] as string
 	// A backtick run followed by text holding a backtick is an inline code span, not a fence.
 	if (info.trim() === '' || (run[0] === '`' && info.includes('`'))) return line
-	return `${fence[1]}${run}`
+	return `${fence[1]}\u200B${run}${info}`
 }
 const SAFE_DESTINATION = /^(?:https?:\/\/|mailto:)/i
 const ZERO_WIDTH_SPACE = '​'
@@ -255,5 +259,5 @@ export function vaultMarkdown(text: string, { inline = false }: { inline?: boole
 		out.push(defused.text)
 	})
 	if (fence) out.push(`${' '.repeat((fence as Fence).indent)}${(fence as Fence).marker}`)
-	return out.map(dropInfoString).join('\n')
+	return out.map(inertInfoString).join('\n')
 }

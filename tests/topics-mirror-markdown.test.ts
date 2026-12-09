@@ -87,9 +87,11 @@ test('code keeps its text, not its plugin', () => {
 	// Tabs before or inside containers read as columns: the info string goes all the same.
 	assert.equal(vaultMarkdown('- a\n\t```dataviewjs\n\tx\n\t```'), '- a\n    ```\n    x\n    ```')
 	assert.equal(vaultMarkdown('-\t```dataviewjs'), '-   ```')
-	assert.equal(vaultMarkdown('>\t```dataviewjs\n> x'), '>   ```\n> x')
-	// Whatever the scanner took for code, a fence-shaped line never keeps an info string.
-	assert.equal(vaultMarkdown('```\n  ```dataviewjs\n```'), '```\n  ```\n```')
+	assert.equal(vaultMarkdown('>\t```dataviewjs\n> x'), '>   \u200B```dataviewjs\n> x')
+	// Whatever the scanner took for code, a fence-shaped line with an info string is inert: it can
+	// neither open a plugin block nor close the code around it (the text after it stays code).
+	assert.equal(vaultMarkdown('```\n  ```dataviewjs\n<b>x</b>\n```'), '```\n  \u200B```dataviewjs\n<b>x</b>\n```')
+	assert.equal(vaultMarkdown('~~~\n> ```js\n~~~'), '~~~\n> \u200B```js\n~~~')
 	// An unclosed fence is closed, so it cannot swallow the rest of the note.
 	assert.equal(vaultMarkdown('```\nopen'), '```\nopen\n```')
 	assert.equal(vaultMarkdown('  ```\n  code'), '  ```\n  code\n  ```')
