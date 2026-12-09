@@ -81,6 +81,10 @@ Helm draws every UI icon from one set, Heroicons v2.2.0 24px outline (docs/desig
 - Terminal groups — **Folder** (`folder`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/folder.svg>
 - Background terminals — **Arrow Down on Square Stack** (`backgroundStack`; `app/src/renderer/index.html` keeps a static first-paint copy, held equal by `tests/design-icons.test.ts`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/arrow-down-on-square-stack.svg>
 - Task sidebar toggle — **View Columns** (`sidebarToggle`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/view-columns.svg>
+- Helm Remote tab bar (Proposals D32) — **Command Line** (`remoteSessions`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/command-line.svg>
+- Helm Remote tab bar (Proposals D32) — **Inbox** (`remoteSignals`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/inbox.svg>
+- Helm Remote tab bar (Proposals D32) — **Rectangle Stack** (`remoteTopics`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/rectangle-stack.svg>
+- Helm Remote tab bar (Proposals D32) — **Chart Bar** (`remoteUsage`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/chart-bar.svg>
 
 Copies outside the module, same set and stroke:
 

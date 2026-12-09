@@ -103,4 +103,20 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D32',
+		name: 'Spodní navigace v Helm Remote',
+		intro:
+			'Sekce Remote (Sessions, Signals, Topics, Usage) jsou dnes jen v šuplíku pod ikonou vlevo nahoře. Spodní lišta je dá pod palec, s odznaky: Signals = co čeká na tebe, Topics = témata, kde jsi na tahu. V otevřené konverzaci lišta zmizí.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D32 Remote tab bar',
+				decision: 'D32',
+				topic: 'Telefon: Helm Remote, 414 px',
+				question: 'Jakou podobu má mít spodní navigace?',
+				height: 900,
+			},
+		],
+	},
 ]
