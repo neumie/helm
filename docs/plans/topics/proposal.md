@@ -1,6 +1,6 @@
 # Témata (Topics) v Helmu — návrh
 
-Stav: návrh, fáze 1 (jen design, nic v produkci). Větev `feat/topics`. Designové rozhodnutí D29 (`docs/plans/design-system/spec.md` § Open decisions), varianty ve Storybooku pod **Proposals / D29 Topics**.
+Stav: návrh, fáze 1 (jen design, nic v produkci). **Jakub 2026-12-09 vybral variantu B (desktop i telefon).** Větev `feat/topics`. Designové rozhodnutí D29 (`docs/plans/design-system/spec.md` § Open decisions), varianty ve Storybooku pod **Proposals / D29 Topics**.
 
 ## Co řešíme
 
@@ -119,7 +119,7 @@ Všechny tři používají slovník Signals (§3.25: řádky 12/18, prose 13/20,
 **C · stavový brief.** Záložka Topics řadí témata podle tahu (Your move / Agents working / Waiting on others). Detail je jeden čtecí sloupec (680 px) přes terminály, shora dolů jako stavová zpráva: stav, další krok, čí tah, číslované otázky, živé, rozhodnuto, historie, dokumenty. Na telefonu stejný dokument, jen užší.
 *Pro:* nejlépe se čte, stejné na desktopu i telefonu, řazení podle tahu odpovídá na „co mám dělat“. *Proti:* nové místo (záložka); historie je až dole.
 
-**Doporučení: A pro seznam + detail ve stylu C.** Témata patří tam, kam se Jakub dívá stejně (Signals), a seznam už ukazuje čí je tah; detail jako čtecí brief (C) je přehlednější než panel A, když je otázek a rozhodnutí hodně. Pokud Jakub chce oddělit „co chce svět ode mě“ (Signals) od „jak stojí moje práce“ (Témata), tak čistě C.
+**Vybráno (Jakub 2026-12-09): B · vlastní záložka s dlaždicemi, desktop i telefon.** (Původní doporučení bylo A pro seznam + detail ve stylu C.)
 
 ## Implementační plán (po výběru varianty)
 
@@ -130,15 +130,15 @@ Odhady jsou čisté hodiny práce agenta + review, bez čekání na odpovědi.
 3. **Živé vazby** (8–12 h) — čtečky: Okena state + status board, GitHub PR (sdílet fragmenty se Signals), ClientCare úkoly podle ID (nová volitelná schopnost `TaskProvider.getTaskSummaries`), Wispr Flow meetingy (přes existující cestu, jinak ručně odkázané), Signals podle `--topic`. Výpočet „kdo je na tahu“. Navržené vazby.
 4. **Události a migrace 49** (4–6 h) — tabulka `topic_events` (globální), zápis pozorovaných změn, sloučená časová osa.
 5. **API + CLI** (5–7 h) — `GET /api/topics`, `GET /api/topics/:slug`, `POST …/log|decide|ask|answer|next|links`; `helm topic ls/show/log/decide/ask/next`; `helm signal add --topic`. Zápisy jen přes daemon, zámek na soubor, local-control token pro Jakubovy akce (jako reply v Signals).
-6. **Desktop UI** (8–12 h) — vybraná varianta v produkci (`app/src/renderer/signals/` nebo nový `topics/`), stories, browser testy, §3 záznam v design-system.md, §9 řádek pro D29.
-7. **Remote / telefon** (6–8 h) — `/v1/topics` read projekce přes Remote host (úzký token jako Signals), stránka v `RemoteSignals` nebo nový cíl, Answer/decide z telefonu přes stejnou cestu jako odpověď na ask.
+6. **Desktop UI, varianta B** (10–14 h) — přepínač Signals | Topics v hlavičce levého sloupce (`left-column.ts` dostane třetí režim, tlačítko Settings v hlavičce Signals zůstává), nový `app/src/renderer/topics/`: dlaždice seskupené podle oblasti (výplň `--fill-subtle`, bez rámečku), detail jako stránka přes terminály (historie s filtrem vlevo, otázky / živé / rozhodnutí vpravo), klávesy j/k/↵/Esc jako Signals; stories, browser testy, §3 záznam v design-system.md, §9 řádek pro D29 (dlaždice jako výjimka z řádků bez výplně).
+7. **Remote / telefon, varianta B** (6–8 h) — `/v1/topics` read projekce přes Remote host (úzký token jako Signals), nový cíl Topics v menu Remote (`RemoteDestination` + `'topics'`), dlaždice a detail s přepínačem Overview / History; Answer/decide z telefonu přes stejnou cestu jako odpověď na ask.
 8. **Napojení dispatchera** (2–3 h) — vault konvence (šablona tématu v `_templates/`), instrukce dispatcheru a agentům používat `helm topic …` a `--topic`; převod Údržby na první téma.
 
-**Celkem zhruba 40–58 h.** Rozumné MVP (1, 2, 3 bez meetingů, 5 jen čtení, 6) ~ 25–30 h; zápisy, historie, telefon a meetingy jako druhá vlna.
+**Celkem zhruba 42–60 h.** Rozumné MVP (1, 2, 3 bez meetingů, 5 jen čtení, 6) ~ 25–30 h; zápisy, historie, telefon a meetingy jako druhá vlna.
 
 ## Otázky pro Jakuba
 
-1. **Varianta UI:** A, B, C, nebo doporučená kombinace A (seznam v Signals) + C (detail jako brief)? Telefon stejně?
+1. ~~Varianta UI~~ — rozhodnuto: B na desktopu i telefonu.
 2. **Zdroj pravdy:** souhlasíš s poznámkou ve vaultu + frontmatter, nebo chceš témata jen v Helmu (vlastní DB, vault jen odkazem)?
 3. **Kde témata ve vaultu leží:** jedna poznámka na téma vedle existujících (`projects/jvs/udrzba.md`), nebo samostatná složka (`topics/`)? Může Helm do těch poznámek zapisovat (frontmatter + `## Log`), nebo jen číst a zápisy nechat na agentech přes vault?
 4. **Otázky:** mají otevřené otázky žít ve frontmatteru tématu, nebo stačí Signals asky označené `--topic` (méně duplikace, ale otázky pro JVS v Signals nejsou)?
