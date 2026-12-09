@@ -407,8 +407,18 @@ const LATEST_MIGRATION = Math.max(...MIGRATIONS.map(migration => migration.versi
  * A test that deletes `schema_version` rows makes the runner apply those migrations again. Migration 46
  * adds `items.github_issue`, so drop it first or the re-run fails with a duplicate column.
  */
+/** Undo the later additive migrations (46, 50) a rerun would add again. */
 function undoItemsGithubIssue(raw: Database.Database): void {
 	raw.exec('ALTER TABLE items DROP COLUMN github_issue')
+	raw.exec(`DROP TABLE IF EXISTS live_events;
+DROP INDEX IF EXISTS idx_topic_questions_delivery;
+ALTER TABLE topic_questions DROP COLUMN terminal;
+ALTER TABLE topic_questions DROP COLUMN terminal_session;
+ALTER TABLE topic_questions DROP COLUMN delivery_state;
+ALTER TABLE topic_questions DROP COLUMN delivery_detail;
+ALTER TABLE topic_questions DROP COLUMN delivery_attempts;
+ALTER TABLE topic_questions DROP COLUMN delivery_next_at;
+ALTER TABLE topic_questions DROP COLUMN delivery_at;`)
 }
 
 test('migration 38 merges per-profile v37 rows into one global inbox without losing ids or cursors', () => {

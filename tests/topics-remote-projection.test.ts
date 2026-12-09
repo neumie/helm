@@ -66,6 +66,8 @@ function question(patch: Partial<TopicQuestion> = {}): TopicQuestion {
 		askedAt: minutes(30),
 		resolvedAt: null,
 		resolvedBy: null,
+		terminal: null,
+		delivery: null,
 		...patch,
 	}
 }

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import Database from 'better-sqlite3'
+import { LiveEventStore } from '../events/store.js'
 import { OkenaTerminalStore } from '../items/okena-terminals.js'
 import { ItemStore } from '../items/store.js'
 import { KnowledgeStore } from '../knowledge/store.js'
@@ -234,6 +235,8 @@ export class DB {
 	readonly signals: SignalStore
 	/** Global Topics (long-running work: state, questions, decisions, links, history). */
 	readonly topics: TopicStore
+	/** Global live event feed (`GET /api/events`); Signals and Topics append to it in their writes. */
+	readonly events: LiveEventStore
 	/** Profile-bound Item → Okena terminal ownership, by terminal id (never by terminal name). */
 	readonly okenaTerminals: OkenaTerminalStore
 
@@ -258,8 +261,9 @@ export class DB {
 		this.items = new ItemStore(this.db, () => this.profileId)
 		this.knowledge = new KnowledgeStore(this.db, () => this.profileId)
 		this.schedules = new ScheduleStore(this.db, () => this.profileId)
-		this.signals = new SignalStore(this.db)
-		this.topics = new TopicStore(this.db)
+		this.events = new LiveEventStore(this.db)
+		this.signals = new SignalStore(this.db, this.events)
+		this.topics = new TopicStore(this.db, this.events)
 		this.okenaTerminals = new OkenaTerminalStore(this.db, () => this.profileId)
 	}
 

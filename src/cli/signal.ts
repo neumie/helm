@@ -959,7 +959,7 @@ function okenaBinary(env: NodeJS.ProcessEnv): string {
 const execFileAsync = promisify(execFile)
 
 /** `okena term ls --json` output, or null on any failure (no Okena, timeout). */
-async function okenaTerminalListFromCli(env: NodeJS.ProcessEnv): Promise<string | null> {
+export async function okenaTerminalListFromCli(env: NodeJS.ProcessEnv): Promise<string | null> {
 	try {
 		const { stdout } = await execFileAsync(okenaBinary(env), ['term', 'ls', '--json'], {
 			timeout: OKENA_LOOKUP_TIMEOUT_MS,
@@ -1060,7 +1060,10 @@ export async function buildAskBody(parsed: ParsedArgs, deps: SignalCliDeps): Pro
 		const found = stdout === null ? null : okenaTerminalLookup(stdout, terminal)
 		if (found === null)
 			throw new UsageError('--terminal: could not list Okena terminals (okena term ls --json); is Okena running?')
-		if (!found.listed) throw new UsageError(`--terminal: Okena has no open terminal ${terminal}`)
+		if (!found.listed)
+			throw new UsageError(
+				`--terminal: Okena has no open terminal ${terminal}: it was closed, or its worktree removed. Pass a terminal that is open now (okena term ls), or leave --terminal out`,
+			)
 		if (from === undefined && found.label) from = found.label
 	} else {
 		const terminalEnv = env.OKENA_TERMINAL_ID?.trim()

@@ -1403,4 +1403,33 @@ ALTER TABLE signal_threads ADD COLUMN topic TEXT;
 CREATE INDEX IF NOT EXISTS idx_signal_threads_topic ON signal_threads(topic);
 `,
 	},
+	{
+		// Live events (docs/live-events.md): one ordered, persisted feed of Topics and Signals changes
+		// agents wait for (`GET /api/events`, `helm events wait`); ids are the resume cursor (`since`).
+		// A Topic question may be bound to an Okena terminal: Helm types the answer there
+		// (delivery_*: pending → sending → delivered/queued/failed/unconfirmed). Additive.
+		version: 50,
+		sql: `
+CREATE TABLE IF NOT EXISTS live_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  topic TEXT,
+  question_id INTEGER,
+  signal_id INTEGER,
+  author TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  terminal TEXT,
+  detail TEXT NOT NULL DEFAULT '{}'
+);
+ALTER TABLE topic_questions ADD COLUMN terminal TEXT;
+ALTER TABLE topic_questions ADD COLUMN terminal_session TEXT;
+ALTER TABLE topic_questions ADD COLUMN delivery_state TEXT CHECK (delivery_state IS NULL OR delivery_state IN ('pending','sending','delivered','queued','failed','unconfirmed'));
+ALTER TABLE topic_questions ADD COLUMN delivery_detail TEXT;
+ALTER TABLE topic_questions ADD COLUMN delivery_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE topic_questions ADD COLUMN delivery_next_at TEXT;
+ALTER TABLE topic_questions ADD COLUMN delivery_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_topic_questions_delivery ON topic_questions(delivery_state);
+`,
+	},
 ]

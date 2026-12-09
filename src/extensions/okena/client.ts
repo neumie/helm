@@ -164,6 +164,27 @@ export class OkenaClient {
 	}
 
 	/**
+	 * Every Okena profile id, the one requests go to now first (then `last_used`, the default and the
+	 * rest). Empty when Okena keeps no profile registry. Several profile daemons can run at once.
+	 */
+	profileIds(): string[] {
+		const profilesPath = join(this.baseDir, 'profiles.json')
+		if (!existsSync(profilesPath)) return []
+		try {
+			const profiles = this.config.readJson<ProfilesConfig>(profilesPath)
+			const ids = [
+				this.profileId,
+				profiles.last_used,
+				profiles.default_profile,
+				...(profiles.profiles ?? []).map(p => p.id),
+			]
+			return [...new Set(ids.filter((value): value is string => typeof value === 'string' && value !== ''))]
+		} catch {
+			return this.profileId ? [this.profileId] : []
+		}
+	}
+
+	/**
 	 * The Okena profile id requests currently go to: the pinned one, else
 	 * profiles.json `last_used` → `default_profile`. Null when unresolvable.
 	 */

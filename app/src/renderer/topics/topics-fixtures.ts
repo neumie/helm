@@ -296,6 +296,8 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		askedAt: iso(question.ago),
 		resolvedAt: null,
 		resolvedBy: null,
+		terminal: null,
+		delivery: null,
 	}))
 	const decisions: TopicDecision[] = seed.decisions.map((decision, at) => ({
 		id: topicId * 100 + at + 1,

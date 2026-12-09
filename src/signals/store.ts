@@ -6,6 +6,8 @@
 import { randomUUID } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { boundText, oneLine } from '../agent-dock/text.js'
+import { LIVE_EVENT_JAKUB, authorKey } from '../events/contract.js'
+import type { LiveEventStore } from '../events/store.js'
 import { SIGNALS_UNCONFIRMED_MS } from '../remote/signals-protocol.js'
 import {
 	SIGNAL_AGENT_KINDS,
@@ -667,7 +669,10 @@ function headValues(observation: SignalObservation): Record<(typeof HEAD_COLUMNS
 
 export class SignalStore {
 	/** Signals are global: one inbox for Jakub across every Helm profile (never tenant scoped). */
-	constructor(private readonly db: Database.Database) {}
+	constructor(
+		private readonly db: Database.Database,
+		private readonly live?: LiveEventStore,
+	) {}
 
 	transaction<T>(fn: () => T): T {
 		return this.db.transaction(fn)()
@@ -1781,6 +1786,63 @@ export class SignalStore {
 		this.db
 			.prepare('INSERT INTO signal_events (thread_id, type, detail, at) VALUES (?, ?, ?, ?)')
 			.run(threadId, type, JSON.stringify(bounded), at)
+		if (this.live) this.liveEvent(threadId, type, detail, at)
+	}
+
+	/**
+	 * The live event (`GET /api/events`) a change log entry is, if any: a thread that needs Jakub
+	 * (new, or new again), his reply to an ask, an agent ask closing. Same transaction as the change.
+	 */
+	private liveEvent(threadId: number, type: SignalEventType, detail: EventDetail, at: string): void {
+		const live = this.live
+		if (!live) return
+		const needsJakub =
+			((type === 'created' || type === 'activity') && (detail.state ?? 'new') === 'new') ||
+			(type === 'state' && detail.to === 'new')
+		const closedAsk = type === 'state' && detail.to === 'done'
+		if (!needsJakub && !closedAsk && type !== 'reply') return
+		const row = this.db.prepare('SELECT * FROM signal_threads WHERE id = ?').get(threadId) as ThreadRow | undefined
+		// A Topic question's bridged ask: its topic.question/answer/drop events already say it once.
+		if (!row || row.thread_key.startsWith('agent:topic:')) return
+		const base = { at, signal: row.id, topic: row.topic ?? null, terminal: row.ask_terminal ?? null }
+		if (type === 'reply') {
+			live.append({
+				...base,
+				kind: 'signal.reply',
+				author: LIVE_EVENT_JAKUB,
+				text: row.reply ?? '',
+				detail: { via: row.reply_via ?? null, title: row.title, from: row.actor },
+			})
+		} else if (needsJakub) {
+			if (row.owner !== 'jakub' || row.state !== 'new') return
+			live.append({
+				...base,
+				kind: 'signal.new',
+				// Never a sender's display text as the author: only Helm's own routes write as Jakub.
+				author: signalAuthor(row),
+				text: row.title,
+				detail: {
+					source: row.source,
+					kind: row.kind,
+					ref: row.ref,
+					from: row.actor,
+					again: type !== 'created',
+				},
+			})
+		} else if (row.source === 'agent') {
+			live.append({
+				...base,
+				kind: 'signal.done',
+				author: row.closed_by === 'jakub' ? LIVE_EVENT_JAKUB : 'agent',
+				text: row.title,
+				detail: {
+					kind: row.kind,
+					reason: row.closed_reason ?? null,
+					replied: row.reply !== null,
+					from: row.actor,
+				},
+			})
+		}
 	}
 
 	private pruneEvents(): void {
@@ -1790,4 +1852,14 @@ export class SignalStore {
 		if (!floor) return
 		this.db.prepare('DELETE FROM signal_events WHERE seq <= ?').run(floor.seq)
 	}
+}
+
+/**
+ * The live-event author of a new thread: an agent ask's own name (`--from`, so `--not-by` skips an agent's own
+ * asks), otherwise the source (`mail`, `slack`, `github`). The sender's text stays in `detail.from`.
+ */
+function signalAuthor(row: { source: string; actor: string | null }): string {
+	if (row.source !== 'agent') return row.source
+	const name = row.actor ?? ''
+	return name === '' || authorKey(name).split(' ').includes(authorKey(LIVE_EVENT_JAKUB)) ? 'agent' : name
 }

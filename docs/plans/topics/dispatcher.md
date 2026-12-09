@@ -18,6 +18,19 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 - Otázka, která přestala platit: `helm topic drop <slug> <qid> --reason "…"`.
 - Ask v Signals, který k tématu patří, ale není jeho otázkou: `helm signal add … --topic <slug>`.
 
+## Čekání na odpověď (živé události)
+
+Helm posílá změny v tématech a Signals hned, jak nastanou (`GET /api/events`, podrobně `docs/live-events.md`). Nečekej pollováním `helm topic show`. Spusť jako příkaz na pozadí:
+
+```
+helm events wait --kinds topic.answer,topic.drop,topic.decision,topic.note,topic.next,signal.reply,signal.new \
+  --not-by dispatcher --cursor-file ~/.helm/dispatcher-events.cursor
+```
+
+Příkaz skončí v okamžiku první odpovídající události (Jakub odpověděl, někdo jiný zapsal rozhodnutí, přišla odpověď na ask, nový Signal pro Jakuba), vypíše ji a `since: N`. Zpracuj ji a spusť stejný příkaz znovu: kurzor v souboru zajistí, že se mezitím nic neztratí. Výpadek spojení nebo restart daemonu příkaz sám přečká.
+
+Agent ve worktree, který čeká na odpověď na svou otázku, ji může dostat rovnou do terminálu: `helm topic ask <slug> "…" --deliver` (nebo `--terminal <id>` pro jiný otevřený terminál). Helm odpověď napíše do jeho Okena terminálu přes stejné API jako Reply v docku; výsledek je vidět v `helm topic show` a jako událost `topic.delivery`. Kdo čeká přes `helm events wait`, `--deliver` nepoužívá (dostal by odpověď dvakrát).
+
 ## Pravidla
 
 - Piš vždy s `--by dispatcher` (nebo jménem agenta, ASCII). Jménem Jakuba nepíše nikdo: jeho zápisy přicházejí jen z Helmu s řídicím tokenem.

@@ -82,6 +82,15 @@ test('migration 30 preserves populated v29 runs with null adoption state', () =>
 			DROP TABLE IF EXISTS signal_threads;
 			DROP TABLE IF EXISTS signal_events;
 			DROP TABLE IF EXISTS signal_sources;
+			DROP TABLE IF EXISTS live_events;
+			DROP INDEX IF EXISTS idx_topic_questions_delivery;
+			ALTER TABLE topic_questions DROP COLUMN terminal;
+			ALTER TABLE topic_questions DROP COLUMN terminal_session;
+			ALTER TABLE topic_questions DROP COLUMN delivery_state;
+			ALTER TABLE topic_questions DROP COLUMN delivery_detail;
+			ALTER TABLE topic_questions DROP COLUMN delivery_attempts;
+			ALTER TABLE topic_questions DROP COLUMN delivery_next_at;
+			ALTER TABLE topic_questions DROP COLUMN delivery_at;
 		`)
 		v29.prepare('DELETE FROM schema_version WHERE version >= 30').run()
 		v29.close()

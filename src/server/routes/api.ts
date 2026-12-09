@@ -76,6 +76,7 @@ import { log } from '../../util/logger.js'
 import { sameFilesystemPath } from '../../util/path-identity.js'
 import { defaultDaemonControl, scheduleDaemonRestart } from '../restart.js'
 import type { DaemonControl } from '../restart.js'
+import { type EventRouteDependencies, eventRoutes } from './events.js'
 import { type SignalRouteDependencies, signalRoutes } from './signals.js'
 import { type TopicRouteDependencies, topicRoutes } from './topics.js'
 
@@ -114,6 +115,8 @@ export interface ProfileContext {
 	signals?: SignalRouteDependencies
 	/** Topics observer (live worktrees/PRs/tasks) and the vault mirror; the store is always `db.topics`. */
 	topics?: TopicRouteDependencies
+	/** Live event feed (`GET /api/events`); the routes serve it without these (tests shorten the heartbeat). */
+	events?: EventRouteDependencies
 }
 
 const ingestSchema = z
@@ -2311,6 +2314,9 @@ export function apiRoutes({
 
 	// Topics: long-running work (state, questions, decisions, links, history). Global like Signals.
 	api.route('/topics', topicRoutes(db, { ...profileContext?.topics, controlAuthorized: localControlAuthorized }))
+
+	// Live events: Topics and Signals changes as Server-Sent Events (docs/live-events.md).
+	api.route('/events', eventRoutes(db, profileContext?.events))
 
 	api.post('/poll/watch', async c => {
 		const body = await c.req.json().catch(() => null)
