@@ -27,7 +27,8 @@ test('renders stable facts with the marker; Helm overwrites only its own files',
 			events: db.topics.events(topic.id, 40),
 		})
 		assert.ok(text.startsWith(`---\n${TOPIC_MIRROR_MARKER}\nslug: udrzba\ntitle: "Údržba & Servis"\n`))
-		assert.match(text, /^Spec hotová\.\n- - -\nImplementace ne\.$/m)
+		assert.match(text, /^Spec hotová\.\n\\---\nImplementace ne\.$/m)
+		assert.match(text, /^# Údržba &amp; Servis$/m)
 		assert.match(text, /\*\*Waiting on:\*\* JVS/)
 		assert.match(text, /- \[ \] #1 for others \(spec Q1\): Název 4\. stavu\?/)
 		assert.match(text, /- 2026-12-04 Notifikace pryč z MVP \(call\)/)
@@ -48,6 +49,25 @@ test('renders stable facts with the marker; Helm overwrites only its own files',
 		symlinkSync(join(dir, 'mine.md'), join(dir, 'link.md'))
 		assert.equal(await writeTopicMirror(dir, 'link', 'x'), 'foreign')
 		assert.ok(lstatSync(join(dir, 'link.md')).isSymbolicLink())
+
+		// Agent text never becomes markup in the vault.
+		db.topics.update(
+			'udrzba',
+			{ state: '```dataviewjs\nalert(1)\n```\n<img src=x onerror=alert(1)>\n%% hidden %% [[Secret]] ![[x]]' },
+			T0,
+		)
+		const hostile = renderTopicMirror({
+			topic: db.topics.require('udrzba'),
+			questions: [],
+			decisions: [],
+			links: [],
+			events: [],
+		})
+		assert.doesNotMatch(hostile, /^```/m)
+		assert.doesNotMatch(hostile, /<img/)
+		assert.match(hostile, /\\`\\`\\`dataviewjs/)
+		assert.match(hostile, /&lt;img src\\=x onerror\\=alert\(1\)&gt;/)
+		assert.match(hostile, /\\%\\% hidden \\%\\% \\\[\\\[Secret\\\]\\\] \\!\\\[\\\[x\\\]\\\]/)
 
 		// Empty or relative folder = no mirror.
 		await new TopicsMirror(db, () => '').sync()

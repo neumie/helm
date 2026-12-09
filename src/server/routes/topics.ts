@@ -64,6 +64,28 @@ function numericId(raw: string): number | null {
 	return Number.isSafeInteger(id) ? id : null
 }
 
+/**
+ * A writer's name as it will read: compatibility forms folded, invisible characters dropped, and only
+ * Latin letters, digits and a few separators kept (so letters of other scripts that look Latin, such
+ * as Cyrillic а, cannot spell a name they do not have).
+ */
+export function agentName(by: string): string {
+	return by
+		.normalize('NFKC')
+		.replace(/[^\p{Script=Latin}\p{M}\p{N} ._()#/+:@-]/gu, ' ')
+		.replace(/\s+/g, ' ')
+		.trim()
+}
+
+/** The letters and digits of a name, accents and case dropped (comparison only). */
+function nameSkeleton(name: string): string {
+	return name
+		.normalize('NFD')
+		.replace(/\p{M}/gu, '')
+		.replace(/[^a-z0-9]/gi, '')
+		.toLowerCase()
+}
+
 export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	const routes = new Hono()
 	const body = bodyLimit({ maxSize: MAX_TOPIC_BODY_BYTES })
@@ -77,12 +99,11 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	const writer = (c: Context, by: string | undefined) => {
 		if (isJakub(c)) return 'Jakub'
 		if (by === undefined) return by
-		// Invisible format characters (zero-width, bidi) and compatibility forms cannot dress a name
-		// up as Jakub: compare the name as it would read.
-		const visible = by.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu, '')
-		if (/^jakub$/i.test(visible.replace(/\s+/g, '')))
+		const name = agentName(by)
+		if (name === '') return undefined
+		if (nameSkeleton(name) === 'jakub')
 			throw new TopicInvalidError('Only Helm writes as Jakub; give your own name with --by')
-		return visible
+		return name
 	}
 
 	const parseBody = async <T>(c: Context, schema: z.ZodType<T>): Promise<{ data: T } | { error: Response }> => {

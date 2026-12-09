@@ -246,11 +246,15 @@ test('live source feeds the summary; a link change asks it to refresh', async ()
 test('only Helm writes as Jakub; topic: ask keys are reserved for Topics', async () => {
 	await withApp(async ({ cli, app }) => {
 		await cli(['add', 'udrzba', '--title', 'Údržba'])
-		for (const by of [' jakub ', 'Ja\u200bkub', '\u202eJakub', 'Ｊａｋｕｂ']) {
+		for (const by of [' jakub ', 'Ja\u200bkub', '\u202eJakub', 'Ｊａｋｕｂ', 'Jákub', 'J.akub', 'Ja\u034fkub']) {
 			const r = await cli(['decide', 'udrzba', 'Varianta b', '--by', by])
 			assert.equal(r.code, 1, by)
 			assert.match(r.err, /Only Helm writes as Jakub/)
 		}
+		// Letters of other scripts are dropped, so a Cyrillic а cannot spell Jakub.
+		const cyrillic = await cli(['decide', 'udrzba', 'Varianta c', '--by', 'J\u0430kub', '--json'])
+		assert.equal(cyrillic.code, 0, cyrillic.err)
+		assert.equal((JSON.parse(cyrillic.out) as { by: string }).by, 'J kub')
 		const res = await app.request('/api/signals/asks', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },

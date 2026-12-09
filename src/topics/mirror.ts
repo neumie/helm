@@ -32,22 +32,50 @@ function day(iso: string): string {
 	return iso.slice(0, 10)
 }
 
-/** One Markdown line: no line breaks, no HTML comment/frontmatter breakers. */
-function line(text: string): string {
-	return text.replace(/\s*\n\s*/g, ' ').trim()
+/**
+ * Untrusted text as inert Markdown for Obsidian: HTML, code spans/fences (a dataviewjs block runs
+ * code), links and embeds, comments (%%), math, highlights and tags are escaped, so a topic's text
+ * reads as written and never becomes markup.
+ */
+function inline(text: string): string {
+	return text
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/[\\`*_[\]#|~=$%{}!^]/g, '\\$&')
 }
 
+/** One Markdown line: no line breaks, escaped. */
+function line(text: string): string {
+	return inline(text.replace(/\s*\n\s*/g, ' ').trim())
+}
+
+/** Paragraphs of escaped lines; a line never starts a list, heading, quote, rule or code block. */
 function block(text: string): string {
-	return text.replace(/^---$/gm, '- - -').trim()
+	return text
+		.split('\n')
+		.map(row => inline(row.trim()).replace(/^([-+]+|\d+[.)])(?=\s|$|[-+])/, '\\$1'))
+		.join('\n')
+		.replace(/\n{3,}/g, '\n\n')
+		.trim()
+}
+
+/** An http(s) ref as an autolink: nothing in it can close the brackets. */
+function autolink(url: string): string {
+	return `<${url.replace(/[<>\s"]/g, char => encodeURIComponent(char))}>`
+}
+
+/** A non-URL ref in a code span long enough that the ref cannot close it. */
+function code(ref: string): string {
+	const longest = Math.max(0, ...(ref.match(/`+/g) ?? []).map(run => run.length))
+	const fence = '`'.repeat(longest + 1)
+	return `${fence} ${ref.replace(/\s+/g, ' ')} ${fence}`
 }
 
 function linkLine(link: TopicLink): string {
 	const label = link.label ? ` (${line(link.label)})` : ''
-	if (link.kind === 'pr' || link.kind === 'url' || link.kind === 'doc') {
-		const safe = /^https?:\/\//.test(link.ref) ? `<${link.ref}>` : `\`${link.ref}\``
-		return `- ${link.kind}: ${safe}${label}`
-	}
-	return `- ${link.kind}: \`${link.ref.replace(/`/g, "'")}\`${label}`
+	const ref = /^https?:\/\//.test(link.ref) ? autolink(link.ref) : code(link.ref)
+	return `- ${link.kind}: ${ref}${label}`
 }
 
 /** Pure: the file Helm writes for one topic. */
