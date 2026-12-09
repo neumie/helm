@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
+import type { TopicStateFold } from '../topics/TopicText'
 import { mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
 import { type AnswerFeedback, type SignalsFlow, mountSignals } from './Signals'
@@ -76,7 +77,12 @@ export interface SignalsWorkspaceProps {
 	 * The column with its Signals | Topics switch (production): Topics on the fixture topics, shown
 	 * first when `start` is `topics`, with `open` (a slug) open on load.
 	 */
-	topics?: TopicsFixtureOptions & { start?: 'signals' | 'topics'; open?: string }
+	topics?: TopicsFixtureOptions & {
+		start?: 'signals' | 'topics'
+		open?: string
+		/** Proposals D30 only: how a long state folds. */
+		stateFold?: TopicStateFold
+	}
 }
 
 declare global {
@@ -242,6 +248,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
+								...(topics?.stateFold ? { stateFold: topics.stateFold } : {}),
 							}),
 					}
 				: {}),

@@ -10,6 +10,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import type { DB } from '../db/client.js'
 import { log } from '../util/logger.js'
 import type { Topic, TopicDecision, TopicEvent, TopicLink, TopicQuestion } from './contract.js'
+import { vaultMarkdown } from './mirror-markdown.js'
 
 export const TOPIC_MIRROR_MARKER = 'generated: helm-topics'
 const MIRROR_EVENTS = 40
@@ -35,8 +36,9 @@ function day(iso: string): string {
 
 /**
  * Untrusted text as inert Markdown for Obsidian: HTML, code spans/fences (a dataviewjs block runs
- * code), links and embeds, comments (%%), math, highlights and tags are escaped, so a topic's text
- * reads as written and never becomes markup.
+ * code), links and embeds, comments (%%), math, highlights and tags are escaped, so a field that is
+ * a name (title, area, source, link label) reads as written and never becomes markup. The topic's
+ * own text (state, Next, questions, answers, decisions, history) stays Markdown: `vaultMarkdown`.
  */
 function inline(text: string): string {
 	return text
@@ -51,14 +53,20 @@ function line(text: string): string {
 	return inline(text.replace(/\s*\n\s*/g, ' ').trim())
 }
 
-/** Paragraphs of escaped lines; a line never starts a list, heading, quote, rule or code block. */
+/** The topic's state as the Markdown its writer wrote, defused (mirror-markdown.ts). */
 function block(text: string): string {
-	return text
+	return vaultMarkdown(text.replace(/\n{3,}/g, '\n\n').trim())
+}
+
+/**
+ * Topic Markdown as the rest of a list item: its first line on the item's line, the next lines
+ * indented under it so lists, quotes and code inside stay in the item.
+ */
+function item(text: string): string {
+	return vaultMarkdown(text.replace(/\n{2,}/g, '\n\n').trim(), { inline: true })
 		.split('\n')
-		.map(row => inline(row.trim()).replace(/^([-+]+|\d+[.)])(?=\s|$|[-+])/, '\\$1'))
+		.map((row, index) => (index === 0 || row === '' ? row : `  ${row}`))
 		.join('\n')
-		.replace(/\n{3,}/g, '\n\n')
-		.trim()
 }
 
 /** An http(s) ref as an autolink: nothing in it can close the brackets. */
@@ -94,13 +102,13 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		'',
 	]
 	if (topic.state) out.push(block(topic.state), '')
-	if (topic.next) out.push(`**Next:** ${line(topic.next)}`, '')
+	if (topic.next) out.push(`**Next:** ${item(topic.next)}`, '')
 	if (topic.waitingOn) out.push(`**Waiting on:** ${line(topic.waitingOn)}`, '')
 	if (open.length) {
 		out.push('## Open questions', '')
 		for (const question of open) {
 			const source = question.source ? ` (${line(question.source)})` : ''
-			out.push(`- [ ] #${question.id} for ${question.for}${source}: ${line(question.text)}`)
+			out.push(`- [ ] #${question.id} for ${question.for}${source}: ${item(question.text)}`)
 		}
 		out.push('')
 	}
@@ -108,15 +116,15 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## Decisions', '')
 		for (const decision of input.decisions) {
 			const source = decision.source ? ` (${line(decision.source)})` : ''
-			out.push(`- ${day(decision.at)} ${line(decision.text)}${source}`)
+			out.push(`- ${day(decision.at)}${source}: ${item(decision.text)}`)
 		}
 		out.push('')
 	}
 	if (resolved.length) {
 		out.push('## Answered questions', '')
 		for (const question of resolved) {
-			const outcome = question.state === 'answered' ? `→ ${line(question.answer ?? '')}` : '(dropped)'
-			out.push(`- [x] #${question.id} ${line(question.text)} ${outcome}`)
+			const outcome = question.state === 'answered' ? `→ ${item(question.answer ?? '')}` : '(dropped)'
+			out.push(`- [x] #${question.id} ${item(question.text)}`, `  ${outcome}`)
 		}
 		out.push('')
 	}
@@ -129,7 +137,7 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## History', '')
 		for (const event of input.events) {
 			const source = event.source ? ` · ${line(event.source)}` : ''
-			out.push(`- ${day(event.at)} ${event.kind}: ${line(event.text)}${source}`)
+			out.push(`- ${day(event.at)} ${event.kind}${source}: ${item(event.text)}`)
 		}
 		out.push('')
 	}

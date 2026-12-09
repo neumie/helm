@@ -2399,13 +2399,116 @@ body.remote-page {
 	background: var(--fill-raised);
 	color: var(--text-0);
 }
-.remote-topic-state {
+/* Topic text as Markdown (topics/topic-markdown.ts, the desktop's component): blocks inherit the size
+ * of where they sit; 12px between paragraphs, lists, code and quotes, 4px between list items. */
+.remote-topic-md {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.remote-topic-md-plain {
+	white-space: pre-wrap;
+}
+.remote-topic-md :where(p, h3, h4, h5, h6, ul, ol, pre, blockquote, hr, table) {
 	margin: 0;
+	font-size: inherit;
+	line-height: inherit;
+}
+.remote-topic-md > * + *,
+.remote-topic-md :is(li, blockquote) > * + * {
+	margin-top: 12px;
+}
+.remote-topic-md > * + :is(h3, h4, h5, h6) {
+	margin-top: 16px;
+}
+.remote-topic-md :is(strong, h3, h4, h5, h6) {
+	color: var(--text-0);
+	font-weight: 600;
+}
+.remote-topic-md :is(ul, ol) {
+	padding-left: 24px;
+}
+.remote-topic-md p + :is(ul, ol) {
+	margin-top: 4px;
+}
+.remote-topic-md li + li {
+	margin-top: 4px;
+}
+.remote-topic-md li::marker {
+	color: var(--text-2);
+}
+.remote-topic-md code {
+	padding: 2px 4px;
+	border-radius: var(--radius-sm);
+	background: var(--fill-subtle);
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+	letter-spacing: normal;
+}
+.remote-topic-md pre {
+	padding: 8px 12px;
+	border-radius: var(--radius-md);
+	background: var(--fill-subtle);
+	overflow-x: auto;
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+	letter-spacing: normal;
+}
+.remote-topic-md pre code {
+	padding: 0;
+	background: none;
+	font-size: inherit;
+}
+.remote-topic-md blockquote {
+	padding-left: 12px;
+	box-shadow: inset 2px 0 var(--hairline-strong);
+	color: var(--text-1);
+}
+.remote-topic-md hr {
+	height: 1px;
+	border: 0;
+	background: var(--hairline);
+}
+.remote-topic-md a {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+.remote-topic-md-table {
+	max-width: 100%;
+	overflow-x: auto;
+}
+.remote-topic-md table {
+	border-collapse: collapse;
+}
+.remote-topic-md :is(th, td) {
+	padding: 4px 12px 4px 0;
+	text-align: left;
+	vertical-align: top;
+	box-shadow: inset 0 -1px var(--hairline);
+}
+.remote-topic-md th {
+	color: var(--text-0);
+	font-weight: 600;
+}
+/* The state (TopicState): a readable measure, folded like the desktop (D30). */
+.remote-topic-md-state {
+	max-width: 66ch;
 	color: var(--text-0);
 	font-size: calc(16px * var(--ui-scale, 1));
 	line-height: 1.5;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
+}
+.remote-topic-md-state[data-fold="lines"][data-folded="true"] .remote-topic-md-state-body {
+	max-height: 12em;
+	overflow: hidden;
+}
+.remote-topic-md-state[data-fold="lines"][data-folded="true"][data-overflows="true"] .remote-topic-md-state-body {
+	mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
+}
+.remote-topic-md-state[data-fold="first"][data-folded="true"] .remote-topic-md > :not(:first-child) {
+	display: none;
+}
+.remote-topic-md-state .remote-topic-md-state-toggle {
+	margin: 4px 0 0 -8px;
 }
 .remote-topic-facts {
 	margin: 0;
@@ -2420,6 +2523,7 @@ body.remote-page {
 }
 .remote-topic-facts dd {
 	margin: 0;
+	min-width: 0;
 	color: var(--text-1);
 	overflow-wrap: anywhere;
 }
@@ -2441,16 +2545,17 @@ body.remote-page {
 .remote-topic-events {
 	gap: 8px;
 }
-.remote-topic-questions p,
-.remote-topic-decisions p {
+.remote-topic-questions > li > p,
+.remote-topic-decisions > li > p {
 	margin: 0;
 }
 .remote-topic-question,
-.remote-topic-decisions p:first-child {
+.remote-topic-decision {
+	display: grid;
+	grid-template-columns: 20px minmax(0, 1fr);
 	color: var(--text-0);
 	font-size: calc(16px * var(--ui-scale, 1));
 	line-height: 1.45;
-	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 .remote-topic-question-glyph,
@@ -2488,6 +2593,8 @@ body.remote-page {
 .remote-topic-event-text {
 	min-width: 0;
 	overflow-wrap: anywhere;
+}
+.remote-topic-live-text {
 	white-space: pre-wrap;
 }
 .remote-topic-live a {

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { SignalsWorkspace } from '../signals/SignalsWorkspace'
+import { withPresetTheme } from '../storybook/preset-theme'
 
 /**
  * Topics (§3.31, Jakub's pick D29 B 2026-12-09): the left column's header switches Signals | Topics.
@@ -37,3 +38,19 @@ export const Empty: Story = { args: { topics: { start: 'topics', scenario: 'empt
 
 /** The daemon unreachable. */
 export const Unreachable: Story = { args: { topics: { start: 'topics', scenario: 'error' } } }
+
+/**
+ * A long state as Markdown (§3.31 Text): `helm topic show topics-vznik` verbatim, paragraphs and a
+ * list instead of one block, 66ch measure, folded to eight lines with Show all. Helm is dark only
+ * (§2.8); the second contrast check is High contrast.
+ */
+export const LongState: Story = { args: { topics: { start: 'topics', open: 'topics-vznik' } } }
+
+/** The same under the High contrast preset. */
+export const LongStateHighContrast: Story = {
+	args: { topics: { start: 'topics', open: 'topics-vznik' } },
+	decorators: [withPresetTheme('high-contrast')],
+}
+
+/** Markdown in history and decisions: a note with code, a list and a link; a bold decision. */
+export const MarkdownHistory: Story = { args: { topics: { start: 'topics', open: 'helm-temata' } } }

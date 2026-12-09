@@ -25,6 +25,10 @@ export interface SafeMarkdownProfile {
 	imageNoteClassName: string | null
 	/** GFM tables: a `table` in a `div` of this class, or null for their Markdown source in a `pre`. */
 	tableClassName: string | null
+	/** `mailto:` links to one plain address (no query) as links too; default http(s) only. */
+	mailto?: boolean
+	/** A single line break inside a paragraph renders as a break (GitHub comments); default a space. */
+	breaks?: boolean
 }
 
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -39,10 +43,17 @@ function decode(value: string): string {
 	})
 }
 
-function safeHref(href: string): string | undefined {
+/** One plain e-mail address: what a `mailto:` link may carry (no query, no second recipient). */
+const MAIL_ADDRESS = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
+
+function safeHref(href: string, mailto: boolean): string | undefined {
 	try {
 		const url = new URL(decode(href))
 		if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href
+		if (mailto && url.protocol === 'mailto:' && url.search === '' && url.hash === '') {
+			const address = decodeURIComponent(url.pathname)
+			if (MAIL_ADDRESS.test(address)) return `mailto:${address}`
+		}
 	} catch {
 		/* Relative paths and unsupported schemes remain text. */
 	}
@@ -129,7 +140,7 @@ export function renderSafeMarkdown(text: string, profile: SafeMarkdownProfile): 
 					break
 				case 'link': {
 					const { links } = profile
-					const href = links === 'text' ? undefined : safeHref(token.href)
+					const href = links === 'text' ? undefined : safeHref(token.href, profile.mailto === true)
 					if (!href || links === 'text') node = children
 					else if (links === 'anchor')
 						node = createElement('a', { href, target: '_blank', rel: 'noopener noreferrer' }, children)
@@ -212,7 +223,11 @@ export function renderSafeMarkdown(text: string, profile: SafeMarkdownProfile): 
 		// Oversized table-shaped input degrades to ordinary Markdown paragraphs.
 		const lines = bounded.split('\n')
 		const gfm = lines.length <= 256 && lines.every(line => (line.match(/\|/g)?.length ?? 0) <= 24)
-		return createElement('div', { className: profile.className }, render(new Lexer({ gfm }).lex(bounded)))
+		return createElement(
+			'div',
+			{ className: profile.className },
+			render(new Lexer({ gfm, breaks: profile.breaks === true }).lex(bounded)),
+		)
 	} catch {
 		return createElement('div', { className: profile.plainClassName }, text.slice(0, MARKDOWN_TEXT_MAX))
 	}

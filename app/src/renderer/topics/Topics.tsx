@@ -9,6 +9,7 @@ import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
+import { TopicState, type TopicStateFold, TopicStateFoldContext, TopicText } from './TopicText'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -25,6 +26,7 @@ import {
 	topicsByArea,
 } from './model'
 import type { TopicsService } from './services'
+import { type TopicLinks, topicPlainText } from './topic-markdown'
 
 const AGE_TICK_MS = 30_000
 
@@ -38,7 +40,12 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** D30 Proposals only: how a long state folds (production uses the default). */
+	stateFold?: TopicStateFold
 }
+
+/** The class of every Markdown field on the topic page (topics.css). */
+const MD = 'topics-md'
 
 function useNow(now: () => number): number {
 	const [value, setValue] = useState(now)
@@ -79,7 +86,7 @@ function Tile({
 					<TurnMark turn={topic.turn.turn} /> {TURN_WORD[topic.turn.turn]}
 				</span>
 			</span>
-			{topic.next ? <span className="topics-tile-next">{topic.next}</span> : null}
+			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
 				{counts.questions > 0 ? (
 					<span data-attention="true" title="Questions for you">
@@ -189,10 +196,12 @@ function QuestionList({
 	now,
 	mod,
 	onAnswer,
+	links,
 }: {
 	questions: readonly TopicQuestion[]
 	now: number
 	mod: 'cmd' | 'ctrl'
+	links: TopicLinks
 	onAnswer?(question: TopicQuestion, text: string): Promise<string | null>
 }) {
 	if (questions.length === 0) return <p className="topics-empty">None.</p>
@@ -203,7 +212,9 @@ function QuestionList({
 					<span className="topics-question-mark" aria-hidden="true">
 						?
 					</span>
-					<span className="topics-question-text">{question.text}</span>
+					<div className="topics-question-text">
+						<TopicText text={question.text} className={MD} links={links} />
+					</div>
 					<span className="topics-question-meta">
 						{[question.source, question.askedBy, age(question.askedAt, now)].filter(Boolean).join(' · ')}
 						{onAnswer ? (
@@ -283,7 +294,7 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 	)
 }
 
-function Timeline({ events, now }: { events: readonly TopicEvent[]; now: number }) {
+function Timeline({ events, now, links }: { events: readonly TopicEvent[]; now: number; links: TopicLinks }) {
 	if (events.length === 0) return <p className="topics-empty">Nothing yet.</p>
 	return (
 		<div className="topics-timeline">
@@ -297,7 +308,9 @@ function Timeline({ events, now }: { events: readonly TopicEvent[]; now: number 
 								<span className="topics-event-glyph" title={EVENT_WORD[event.kind]} aria-hidden="true">
 									{EVENT_GLYPH[event.kind]}
 								</span>
-								<span className="topics-event-text">{event.text}</span>
+								<div className="topics-event-text">
+									<TopicText text={event.text} className={MD} links={links} />
+								</div>
 								<span className="topics-event-source">
 									{EVENT_WORD[event.kind]} · {event.source}
 								</span>
@@ -357,9 +370,14 @@ function TopicPage({
 		await load()
 		return null
 	}
-	const open = (url: string) => {
-		void service.open(url)
-	}
+	const open = useCallback(
+		(url: string) => {
+			void service.open(url)
+		},
+		[service],
+	)
+	// Links in topic text go to main like the pull request links (TopicsMain.open checks them again).
+	const links = useMemo<TopicLinks>(() => ({ open }), [open])
 	const events = shown ? filterEvents(shown.events, filter) : []
 	return (
 		<section
@@ -385,12 +403,12 @@ function TopicPage({
 						<TurnMark turn={view.turn.turn} /> {view.turn.text}
 					</span>
 				</div>
-				{view.state ? <p className="topics-state">{view.state}</p> : null}
+				{view.state ? <TopicState text={view.state} className={MD} links={links} /> : null}
 				{view.next ? (
-					<p className="topics-next">
+					<div className="topics-next">
 						<span className="topics-next-label">Next</span>
-						<span>{view.next}</span>
-					</p>
+						<TopicText text={view.next} className={MD} links={links} />
+					</div>
 				) : null}
 				{view.waitingOn ? (
 					<p className="topics-next">
@@ -421,13 +439,19 @@ function TopicPage({
 								</button>
 							))}
 						</div>
-						<Timeline events={events} now={now} />
+						<Timeline events={events} now={now} links={links} />
 					</div>
 					<div className="topics-page-side">
 						<Heading count={openQuestions(shown, 'jakub').length}>For you</Heading>
-						<QuestionList questions={openQuestions(shown, 'jakub')} now={now} mod={mod} onAnswer={answer} />
+						<QuestionList
+							questions={openQuestions(shown, 'jakub')}
+							now={now}
+							mod={mod}
+							onAnswer={answer}
+							links={links}
+						/>
 						<Heading count={openQuestions(shown, 'others').length}>Waiting on others</Heading>
-						<QuestionList questions={openQuestions(shown, 'others')} now={now} mod={mod} />
+						<QuestionList questions={openQuestions(shown, 'others')} now={now} mod={mod} links={links} />
 						<Heading>Live</Heading>
 						<LiveList detail={shown} onOpen={open} />
 						<Heading count={shown.decisions.length}>Decisions</Heading>
@@ -440,7 +464,9 @@ function TopicPage({
 										<span className="topics-decision-mark" aria-hidden="true">
 											✓
 										</span>
-										<span className="topics-decision-text">{decision.text}</span>
+										<div className="topics-decision-text">
+											<TopicText text={decision.text} className={MD} links={links} />
+										</div>
 										<span className="topics-decision-meta">
 											{[dayLabel(decision.at, now), decision.by, decision.source].filter(Boolean).join(' · ')}
 										</span>
@@ -465,6 +491,7 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
+	stateFold = 'lines',
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
@@ -533,7 +560,16 @@ export function TopicsColumn({
 				))}
 			</div>
 			{openSummary ? (
-				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+				<TopicStateFoldContext value={stateFold}>
+					<TopicPage
+						key={openSummary.slug}
+						summary={openSummary}
+						service={service}
+						now={now}
+						mod={mod}
+						onClose={close}
+					/>
+				</TopicStateFoldContext>
 			) : null}
 		</section>
 	)

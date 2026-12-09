@@ -1,13 +1,16 @@
 // The Topics destination of Helm Remote (docs/remote/topics-v1.md; D29 phone B): one filled tile per
 // topic grouped by area, a tile opens the topic as a pushed page with Back and an Overview / History
 // switch; from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
-// (§9 ruling 126). All topic text is untrusted plain text, never Markdown; the only `href`s are the
-// GitHub pull request URLs the host validated. Answering goes through the one
-// `RemoteTopicsController` admission.
+// (§9 ruling 126). Topic text is untrusted Markdown, rendered by the desktop's one component
+// (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
+// credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
+// next step's words only. Answering goes through the one `RemoteTopicsController` admission.
 import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
+import { TopicState, TopicText } from '../topics/TopicText.js'
+import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
 	type RemoteTopicsController,
@@ -35,6 +38,9 @@ export const TOPIC_HISTORY_KEY = '__helmRemoteTopic'
 
 /** Called by the workspace when it leaves Topics: true when the page's own entry is on top. */
 export type TopicsHistoryLeave = MutableRefObject<(() => boolean) | null>
+
+/** The class of every Markdown field on the topic page (remote.css). */
+const MD = 'remote-topic-md'
 
 const entryOnTop = (token: string | null): boolean => token !== null && history.state?.[TOPIC_HISTORY_KEY] === token
 
@@ -94,7 +100,7 @@ function Tile({
 						<TurnGlyph turn={topic.turn} /> {TOPIC_TURN_WORD[topic.turn]}
 					</span>
 				</span>
-				{topic.next && <span className="remote-topic-tile-next">{topic.next}</span>}
+				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
 					{counts.map(part => (
 						<span key={part.key} data-attention={part.attention || undefined}>
@@ -283,13 +289,15 @@ function Overview({
 	const live = topic.worktrees.length + topic.pullRequests.length + topic.tasks.length
 	return (
 		<>
-			{topic.state && <p className="remote-topic-state">{topic.state}</p>}
+			{topic.state && <TopicState text={topic.state} className={MD} links="anchor" compactToggle={false} />}
 			{(topic.next || topic.waitingOn) && (
 				<dl className="remote-topic-facts">
 					{topic.next && (
 						<>
 							<dt>Next</dt>
-							<dd>{topic.next}</dd>
+							<dd>
+								<TopicText text={topic.next} className={MD} links="anchor" />
+							</dd>
 						</>
 					)}
 					{topic.waitingOn && (
@@ -306,12 +314,12 @@ function Overview({
 					<ul className="remote-topic-questions">
 						{forYou.map(question => (
 							<li key={question.id} data-question={question.id}>
-								<p className="remote-topic-question">
+								<div className="remote-topic-question">
 									<span className="remote-topic-question-glyph" aria-hidden="true">
 										?
 									</span>
-									{question.text}
-								</p>
+									<TopicText text={question.text} className={MD} links="anchor" />
+								</div>
 								<p className="remote-topic-dim">
 									{question.askedBy} · {topicAge(question.askedAt, now)}
 									{question.source ? ` · ${question.source}` : ''}
@@ -328,12 +336,12 @@ function Overview({
 					<ul className="remote-topic-questions">
 						{forOthers.map(question => (
 							<li key={question.id}>
-								<p className="remote-topic-question">
+								<div className="remote-topic-question">
 									<span className="remote-topic-dim" aria-hidden="true">
-										○{' '}
+										○
 									</span>
-									{question.text}
-								</p>
+									<TopicText text={question.text} className={MD} links="anchor" />
+								</div>
 								<p className="remote-topic-dim">
 									{question.source || question.askedBy} · {topicAge(question.askedAt, now)}
 								</p>
@@ -404,12 +412,12 @@ function Overview({
 					<ul className="remote-topic-decisions">
 						{topic.decisions.map((decision, index) => (
 							<li key={`${decision.at}:${index}`}>
-								<p>
+								<div className="remote-topic-decision">
 									<span className="remote-topic-decision-glyph" aria-hidden="true">
 										✓
 									</span>
-									{decision.text}
-								</p>
+									<TopicText text={decision.text} className={MD} links="anchor" />
+								</div>
 								<p className="remote-topic-dim">
 									{topicDay(decision.at, now)} · {decision.by}
 									{decision.source ? ` · ${decision.source}` : ''}
@@ -452,14 +460,13 @@ function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
 								<span className="remote-topic-event-glyph" aria-hidden="true">
 									{TOPIC_EVENT_GLYPH[event.kind]}
 								</span>
-								<span className="remote-topic-event-text">
-									{event.text}
+								<div className="remote-topic-event-text">
+									<TopicText text={event.text} className={MD} links="anchor" />
 									<span className="remote-topic-dim">
-										{' '}
 										{TOPIC_EVENT_WORD[event.kind]}
 										{event.source ? ` · ${event.source}` : ''}
 									</span>
-								</span>
+								</div>
 							</li>
 						))}
 					</ul>

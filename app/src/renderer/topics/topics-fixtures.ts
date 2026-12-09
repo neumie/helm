@@ -38,6 +38,28 @@ interface Seed {
 	events: { kind: TopicEventKind; text: string; source: string; ago: number }[]
 }
 
+/** `helm topic show topics-vznik` on 2026-12-09: Markdown-ish lines an agent wrote with --state-file. */
+export const TOPICS_VZNIK_STATE = `Návrh dispečera (9. 12.):
+
+CO JE TÉMA: práce na víc dní, s rozhodnutími nebo otázkami na Jakuba, často víc agentů/PR/úkolů, nebo se čeká na někoho dalšího. NENÍ téma: jednorázová oprava, datová oprava, Sentry alert, jeden PR, drobný ClientCare úkol → Signals ask / ClientCare.
+
+JAK VZNIKÁ: automaticky NEzakládat, automaticky NAVRHOVAT. Helm/dispečer vytvoří návrh tématu (koncept) a Jakub ho jedním klepnutím potvrdí nebo zahodí. Automaticky jen PŘIPOJOVAT nové věci k existujícím tématům (větev podle globu, ClientCare úkol, mailové vlákno, schůzka).
+
+ZDROJE:
+- ClientCare úkoly – návrh, když složitost vysoká / odhad ≥ 8 h / Tally deliverable / víc navazujících úkolů (Údržba). E-mail z ClientCare sám téma nezakládá: připojí se k tématu s tím úkolem, jinak Signal.
+- Mail (vlákna s klienty, např. Tomáš/Abra) – návrh, když vlákno čeká na odpověď druhé strany déle než den nebo obsahuje rozhodnutí.
+- Schůzky (Wispr Flow, kalendář) – rozhodnutí a úkoly ze schůzky do log/decide existujícího tématu; nová iniciativa ze schůzky → návrh.
+- Okena worktrees / větve – nová větev se připojí k tématu podle globu; druhý worktree ke stejné věci → návrh tématu.
+- GitHub PR/issue – jen odkazy do témat, ne nová témata.
+- Slack (#project-jvs-ops, DM) – alerty ne; opakující se incident nebo diskuse s rozhodnutím → návrh.
+- Vault (projects/* huby a feature poznámky) – každé aktivní téma má odkaz do vaultu; nová feature poznámka → návrh.
+- Tally deliverables – dohodnuté hodiny = téma (sledovat čerpání).
+- Osobní (YC cofounder, bydlení, nákupy) – témata v oblasti Osobní, zakládá jen dispečer na pokyn.
+
+KDO ZAKLÁDÁ: Jakub a dispečer. Agenti jen zapisují do existujících témat (log, ask --deliver).
+
+KONEC: status done, když jsou PR mergnuté, nejsou otevřené otázky a Jakub nic nečeká (audit to hlídá); lokální větve smazat, ať Helm neukazuje mrtvé worktrees.`
+
 const SEEDS: readonly Seed[] = [
 	{
 		slug: 'udrzba',
@@ -227,7 +249,7 @@ const SEEDS: readonly Seed[] = [
 		updated: 12 * MIN,
 		questions: [],
 		decisions: [
-			{ text: 'Data v databázi Helmu, do vaultu jen generovaná kopie.', by: 'Jakub', ago: 6 * HOUR },
+			{ text: 'Data v **databázi Helmu**, do vaultu jen generovaná kopie.', by: 'Jakub', ago: 6 * HOUR },
 			{ text: 'Desktop B: vlastní záložka s dlaždicemi.', by: 'Jakub', ago: 8 * HOUR },
 		],
 		links: [{ kind: 'branch', ref: 'feat/topics' }],
@@ -243,7 +265,15 @@ const SEEDS: readonly Seed[] = [
 				},
 			],
 		},
-		events: [{ kind: 'agent', text: 'Zrcadlo do vaultu hotové.', source: 'Helm Témata', ago: 12 * MIN }],
+		events: [
+			{ kind: 'agent', text: 'Zrcadlo do vaultu hotové.', source: 'Helm Témata', ago: 12 * MIN },
+			{
+				kind: 'note',
+				text: 'Hotovo v `feat/topics`:\n- úložiště a `helm topic`\n- sledování worktrees\n- zrcadlo do vaultu (**jen generovaná kopie**)\n\nZbývá telefon, viz https://github.com/neumie/helm/pull/61.',
+				source: 'Helm Témata',
+				ago: 40 * MIN,
+			},
+		],
 	},
 	{
 		slug: 'balicky-jvs',
@@ -277,6 +307,67 @@ const SEEDS: readonly Seed[] = [
 			],
 		},
 		events: [{ kind: 'pr', text: 'PR #1049 otevřeno, povinné CI zelené.', source: 'GitHub', ago: 6 * DAY }],
+	},
+	{
+		// Verbatim from `helm topic show topics-vznik` (9. 12. 15:14): the long state that read as one
+		// block before the Markdown renderer (design §3.31, D30).
+		slug: 'topics-vznik',
+		title: 'Jak vznikají témata (Topics)',
+		area: 'Helm',
+		state: TOPICS_VZNIK_STATE,
+		next: 'Jakub rozhodne 4 otázky; pak agent v Helmu postaví návrhy témat',
+		turn: 'jakub',
+		turnText: 'You: 4 questions',
+		updated: 25 * MIN,
+		questions: [
+			{
+				text: 'Zakládat automaticky, nebo jen navrhovat k potvrzení? (doporučuji navrhovat, potvrdit jedním klepnutím)',
+				for: 'jakub',
+				source: '',
+				ago: 25 * MIN,
+				askedBy: 'dispecer',
+			},
+			{
+				text: 'ClientCare: kdy úkol = téma? (doporučuji složitost vysoká / odhad ≥ 8 h / Tally deliverable / víc navazujících úkolů)',
+				for: 'jakub',
+				source: '',
+				ago: 25 * MIN,
+				askedBy: 'dispecer',
+			},
+			{
+				text: 'Smí témata zakládat i agenti? (doporučuji ne – agenti jen zapisují do existujících)',
+				for: 'jakub',
+				source: '',
+				ago: 25 * MIN,
+				askedBy: 'dispecer',
+			},
+			{
+				text: 'Osobní věci (cofounder, bydlení, nákupy) taky jako témata v Helmu? (doporučuji ano, oblast Osobní)',
+				for: 'jakub',
+				source: '',
+				ago: 25 * MIN,
+				askedBy: 'dispecer',
+			},
+		],
+		decisions: [],
+		links: [{ kind: 'doc', ref: 'projects/helm/helm.md' }],
+		live: {},
+		events: [
+			{ kind: 'link', text: 'Document: projects/helm/helm.md', source: 'dispecer', ago: 25 * MIN },
+			{
+				kind: 'next',
+				text: 'Next: Jakub rozhodne 4 otázky; pak agent v Helmu postaví návrhy témat',
+				source: 'dispecer',
+				ago: 25 * MIN,
+			},
+			{
+				kind: 'state',
+				text: 'State: Návrh dispečera (9. 12.): CO JE TÉMA: práce na víc dní, s rozhodnutími nebo otázkami na Jakuba, často víc agentů/PR/úkolů, nebo se čeká na někoho dalšíh…',
+				source: 'dispecer',
+				ago: 25 * MIN,
+			},
+			{ kind: 'created', text: 'Topic created: Jak vznikají témata (Topics)', source: 'dispecer', ago: 25 * MIN },
+		],
 	},
 ]
 

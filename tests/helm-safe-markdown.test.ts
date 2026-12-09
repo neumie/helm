@@ -6,13 +6,16 @@ import test from 'node:test'
 import fixturesModule from '../app/src/renderer/agent-dock/agent-dock-fixtures.ts'
 import turnModule from '../app/src/renderer/agent-dock/turn-markdown.ts'
 import safeModule from '../app/src/renderer/safe-markdown.ts'
+import topicModule from '../app/src/renderer/topics/topic-markdown.ts'
 
 type SafeModule = typeof import('../app/src/renderer/safe-markdown.ts')
+type TopicModule = typeof import('../app/src/renderer/topics/topic-markdown.ts')
 type TurnModule = typeof import('../app/src/renderer/agent-dock/turn-markdown.ts')
 type FixturesModule = typeof import('../app/src/renderer/agent-dock/agent-dock-fixtures.ts')
 const { MARKDOWN_TEXT_MAX, renderSafeMarkdown } = safeModule as unknown as SafeModule
 const { turnMessage } = turnModule as unknown as TurnModule
 const { TURN_MARKDOWN_TEXT } = fixturesModule as unknown as FixturesModule
+const { topicMarkdown, topicPlainText } = topicModule as unknown as TopicModule
 
 const ALLOWED = new Set([
 	'div',
@@ -197,4 +200,89 @@ test('bounds: the dock keeps plainAgentText’s 2 KiB cut and control/bidi strip
 	assert.equal(textOf(renderSafeMarkdown('a'.repeat(MARKDOWN_TEXT_MAX + 500), remoteProfile)).length, MARKDOWN_TEXT_MAX)
 	assert.equal(turnMessage('   \n '), null)
 	assert.equal(turnMessage(42), null)
+})
+
+// Topic text (design §3.31): the desktop topic page and Helm Remote render it through topicMarkdown.
+const TOPIC_STATE = [
+	'Návrh dispečera (9. 12.):',
+	'',
+	'**CO JE TÉMA:** práce na víc dní',
+	'jinak Signals ask.',
+	'',
+	'ZDROJE:',
+	'- ClientCare úkoly – návrh, když odhad ≥ 8 h',
+	'- Mail (Tomáš/Abra) – tomas@abra.cz',
+	'',
+	'| Zdroj | Kdy |',
+	'| --- | --- |',
+	'| Slack | incident |',
+	'',
+	'Viz https://github.com/neumie/helm/pull/59 a `helm topic set`.',
+].join('\n')
+
+test('topic text: paragraphs, line breaks, lists, bold, code, tables and links as explicit elements', () => {
+	const out = html(topicMarkdown(TOPIC_STATE, 'topics-md', 'anchor'))
+	assert.ok(out.startsWith('<div className="topics-md"><p>Návrh dispečera (9. 12.):</p>'))
+	// A single line break is a break (agents write lines, not paragraphs).
+	assert.match(out, /<p><strong>CO JE TÉMA:<\/strong> práce na víc dní<br><\/br>jinak Signals ask\.<\/p>/)
+	assert.match(out, /<ul><li>ClientCare úkoly – návrh, když odhad ≥ 8 h<\/li><li>Mail/)
+	assert.match(out, /<a href="mailto:tomas@abra\.cz" target="_blank" rel="noopener noreferrer">tomas@abra\.cz<\/a>/)
+	assert.match(out, /<div className="topics-md-table"><table><thead><tr><th>Zdroj<\/th><th>Kdy<\/th><\/tr><\/thead>/)
+	assert.match(
+		out,
+		/<a href="https:\/\/github\.com\/neumie\/helm\/pull\/59" target="_blank" rel="noopener noreferrer">/,
+	)
+	assert.match(out, /<code>helm topic set<\/code>/)
+	assert.equal(topicMarkdown('  \n ', 'topics-md', 'anchor'), null)
+})
+
+test('topic text: no HTML, no images, links only credential-free http(s) and plain mailto', () => {
+	const hostile = [
+		'<script>alert(1)</script> <img src=x onerror=alert(1)> <a href="javascript:alert(1)">x</a>',
+		'',
+		'[js](javascript:alert(1)) [data](data:text/html,x) [file](file:///etc/passwd) [obs](obsidian://open)',
+		'[cred](https://user:pw@evil.example) [mail](mailto:a@b.cz?subject=x&body=y) [two](mailto:a@b.cz,c@d.cz)',
+		'![tracker](https://tracker.example/p.png) <javascript:alert(1)> [ok](https://ok.example)',
+	].join('\n')
+	for (const links of ['anchor', { open: () => {} }] as const) {
+		const node = topicMarkdown(hostile, 'remote-topic-md', links)
+		const out = html(node)
+		assert.doesNotMatch(out, /<(script|img|a href="(?!https:\/\/ok\.example\/))/, 'only the https link is an anchor')
+		assert.equal(out.match(/<a /g)?.length, 1)
+		const text = textOf(node)
+		for (const literal of ['<script>alert(1)</script>', '<img src=x onerror=alert(1)>', 'tracker', 'js', 'mail'])
+			assert.ok(text.includes(literal), literal)
+	}
+	// Tiles show words only.
+	assert.equal(topicPlainText('**Next:** dát `go` na [P1](https://x.cz)'), 'Next: dát go na P1')
+	assert.equal(topicPlainText('<img src=x onerror=alert(1)> a'), '<img src=x onerror=alert(1)> a')
+})
+
+test('topic text on the desktop: activating a link hands it to main, the renderer never navigates', () => {
+	const opened: string[] = []
+	const node = topicMarkdown('see https://example.com/a and [mail](mailto:a@b.cz)', 'topics-md', {
+		open: href => opened.push(href),
+	})
+	const anchors: Element[] = []
+	const walk = (value: unknown): void => {
+		if (Array.isArray(value)) value.forEach(walk)
+		else if (value && typeof value === 'object' && 'props' in value) {
+			const element = value as Element
+			if (element.type === 'a') anchors.push(element)
+			walk(element.props.children)
+		}
+	}
+	walk(node)
+	assert.deepEqual(
+		anchors.map(anchor => anchor.props.href),
+		['https://example.com/a', 'mailto:a@b.cz'],
+	)
+	for (const anchor of anchors) {
+		assert.equal(anchor.props.target, undefined)
+		let prevented = 0
+		;(anchor.props.onClick as (event: { preventDefault(): void }) => void)({ preventDefault: () => prevented++ })
+		;(anchor.props.onAuxClick as (event: { preventDefault(): void }) => void)({ preventDefault: () => prevented++ })
+		assert.equal(prevented, 2)
+	}
+	assert.deepEqual(opened, ['https://example.com/a', 'mailto:a@b.cz'])
 })
