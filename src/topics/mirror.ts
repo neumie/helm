@@ -65,16 +65,10 @@ function autolink(url: string): string {
 	return `<${url.replace(/[<>\s"]/g, char => encodeURIComponent(char))}>`
 }
 
-/** A non-URL ref in a code span long enough that the ref cannot close it. */
-function code(ref: string): string {
-	const longest = Math.max(0, ...(ref.match(/`+/g) ?? []).map(run => run.length))
-	const fence = '`'.repeat(longest + 1)
-	return `${fence} ${ref.replace(/\s+/g, ' ')} ${fence}`
-}
-
 function linkLine(link: TopicLink): string {
 	const label = link.label ? ` (${line(link.label)})` : ''
-	const ref = /^https?:\/\//.test(link.ref) ? autolink(link.ref) : code(link.ref)
+	// Never a code span: Obsidian's Dataview runs `= …` and `$= …` spans as queries and JavaScript.
+	const ref = /^https?:\/\//.test(link.ref) ? autolink(link.ref) : line(link.ref)
 	return `- ${link.kind}: ${ref}${label}`
 }
 

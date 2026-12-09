@@ -255,6 +255,8 @@ test('only Helm writes as Jakub; topic: ask keys are reserved for Topics', async
 		const cyrillic = await cli(['decide', 'udrzba', 'Varianta c', '--by', 'J\u0430kub', '--json'])
 		assert.equal(cyrillic.code, 0, cyrillic.err)
 		assert.equal((JSON.parse(cyrillic.out) as { by: string }).by, 'J kub')
+		const latin = await cli(['decide', 'udrzba', 'Varianta d', '--by', 'Jaku\u0185', '--json'])
+		assert.equal((JSON.parse(latin.out) as { by: string }).by, 'Jaku')
 		const res = await app.request('/api/signals/asks', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },

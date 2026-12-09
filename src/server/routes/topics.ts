@@ -65,25 +65,23 @@ function numericId(raw: string): number | null {
 }
 
 /**
- * A writer's name as it will read: compatibility forms folded, invisible characters dropped, and only
- * Latin letters, digits and a few separators kept (so letters of other scripts that look Latin, such
- * as Cyrillic а, cannot spell a name they do not have).
+ * A writer's name as it will read: compatibility forms folded, accents dropped, and only ASCII letters,
+ * digits and a few separators kept, so the name shown and the name compared use one alphabet (no
+ * lookalike letter of another script or of extended Latin can spell a name it does not have).
  */
 export function agentName(by: string): string {
 	return by
 		.normalize('NFKC')
-		.replace(/[^\p{Script=Latin}\p{M}\p{N} ._()#/+:@-]/gu, ' ')
+		.normalize('NFD')
+		.replace(/\p{M}/gu, '')
+		.replace(/[^A-Za-z0-9 ._()#/+:@-]/g, ' ')
 		.replace(/\s+/g, ' ')
 		.trim()
 }
 
 /** The letters and digits of a name, accents and case dropped (comparison only). */
 function nameSkeleton(name: string): string {
-	return name
-		.normalize('NFD')
-		.replace(/\p{M}/gu, '')
-		.replace(/[^a-z0-9]/gi, '')
-		.toLowerCase()
+	return name.replace(/[^a-z0-9]/gi, '').toLowerCase()
 }
 
 export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {

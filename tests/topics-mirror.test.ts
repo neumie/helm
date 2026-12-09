@@ -69,6 +69,17 @@ test('renders stable facts with the marker; Helm overwrites only its own files',
 		assert.match(hostile, /&lt;img src\\=x onerror\\=alert\(1\)&gt;/)
 		assert.match(hostile, /\\%\\% hidden \\%\\% \\\[\\\[Secret\\\]\\\] \\!\\\[\\\[x\\\]\\\]/)
 
+		db.topics.link('udrzba', { kind: 'doc', ref: '$=dv.el("b", 1)' }, T0)
+		const links = renderTopicMirror({
+			topic: db.topics.require('udrzba'),
+			questions: [],
+			decisions: [],
+			links: db.topics.links(topic.id),
+			events: [],
+		})
+		assert.match(links, /^- doc: \\\$\\=dv\.el\("b", 1\)$/m)
+		assert.doesNotMatch(links.split('## Links')[1] ?? '', /`/)
+
 		// Empty or relative folder = no mirror.
 		await new TopicsMirror(db, () => '').sync()
 		await new TopicsMirror(db, () => 'relative/dir').sync()
