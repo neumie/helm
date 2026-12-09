@@ -10,17 +10,18 @@ for (const variant of ['bar', 'capsule', 'text']) {
 		await page.setViewportSize(PHONE)
 		await page.goto(story(variant))
 		const bar = page.getByRole('navigation', { name: 'Remote sections' })
-		await expect(bar.getByRole('button')).toHaveText([/^Sessions/, /^Signals/, /^Topics/, /^Usage/])
-		await expect(bar.getByRole('button', { name: /^Signals, \d+ signals? needs? you/ })).toHaveAttribute(
+		await expect(bar.getByRole('button')).toHaveText([/^Topics/, /^Signals/, /^Sessions/, /^Usage/])
+		// Topics is first and where Remote opens (Jakub 2026-12-09); Signals carries its own badge.
+		await expect(bar.getByRole('button', { name: /^Topics, \d+ topics? (is|are) your move/ })).toHaveAttribute(
 			'aria-current',
 			'page',
 		)
-		await expect(bar.getByRole('button', { name: /^Topics, \d+ topics? (is|are) your move/ })).toBeVisible()
+		await expect(bar.getByRole('button', { name: /^Signals, \d+ signals? needs? you/ })).toBeVisible()
 		for (const tab of await bar.getByRole('button').all()) {
 			const box = await tab.boundingBox()
 			expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
 		}
-		await page.screenshot({ path: test.info().outputPath(`${variant}-signals.png`) })
+		await page.screenshot({ path: test.info().outputPath(`${variant}-topics.png`) })
 		await bar.getByRole('button', { name: /^Topics/ }).click()
 		await expect(page.getByRole('region', { name: 'Topics' }).getByRole('heading', { name: 'Topics' })).toBeVisible()
 		await bar.getByRole('button', { name: 'Sessions' }).click()

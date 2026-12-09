@@ -244,7 +244,9 @@ function Workspace({
 	selectedRef.current = selected
 	const [query, setQuery] = useState('')
 	const [scope, setScope] = useState('all')
-	const [tab, setTab] = useState<RemoteDestination>(initialDestination ?? 'sessions')
+	// Remote opens on Topics when the host offers it (Jakub 2026-12-09), else on the live conversations;
+	// an explicit destination still wins. A host that turns out to lack Topics falls back to Sessions below.
+	const [tab, setTab] = useState<RemoteDestination>(initialDestination ?? (transport.topics ? 'topics' : 'sessions'))
 	const tabRef = useRef(tab)
 	tabRef.current = tab
 	const [navigationOpen, setNavigationOpen] = useState(false)

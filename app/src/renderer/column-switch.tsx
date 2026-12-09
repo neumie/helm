@@ -4,8 +4,9 @@
 export type ColumnView = 'signals' | 'topics'
 
 const VIEWS: readonly { view: ColumnView; label: string }[] = [
-	{ view: 'signals', label: 'Signals' },
+	// Jakub 2026-12-09: Topics first (the view every launch starts in), Signals second.
 	{ view: 'topics', label: 'Topics' },
+	{ view: 'signals', label: 'Signals' },
 ]
 
 export function ColumnSwitch({ active, onSwitch }: { active: ColumnView; onSwitch(view: ColumnView): void }) {

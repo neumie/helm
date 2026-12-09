@@ -60,7 +60,7 @@ const meta: Meta<typeof Phone> = {
 	component: Phone,
 	parameters: { layout: 'fullscreen' },
 	globals: { viewport: { value: 'mobile2', isRotated: false } },
-	args: { destination: 'signals' },
+	args: { destination: 'topics' },
 	argTypes: { destination: { control: 'inline-radio', options: ['sessions', 'signals', 'topics', 'usage'] } },
 }
 export default meta

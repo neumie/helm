@@ -69,9 +69,10 @@ export function RemoteNavigationMenu({
 	const signalsCount = useContext(RemoteSignalsCount)
 	const count = signalsCount.count
 	const destinations: readonly RemoteDestination[] = [
-		'sessions',
-		...(signals ? (['signals'] as const) : []),
+		// Jakub 2026-12-09: Topics first (the screen Remote opens on), Signals second.
 		...(topics ? (['topics'] as const) : []),
+		...(signals ? (['signals'] as const) : []),
+		'sessions',
 		'usage',
 	]
 	const menu = useRef<HTMLDialogElement>(null)

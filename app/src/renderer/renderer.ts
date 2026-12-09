@@ -31,15 +31,16 @@ const leftPane = el<HTMLElement>('left')
 // ---------- left column: Signals, with Settings one click away (§3.25) ----------
 // There is no task list. The Signals header's Settings button swaps the column to the sidebar
 // app rooted at Settings (profiles, scheduled runs, appearance…); Back from its root returns.
-// Every launch starts in Signals: the mode is not stored.
+// Every launch starts in Topics (Signals without its bridge, below): the mode is not stored.
 
 clearLegacyLeftColumnPreference(window.localStorage)
 const signalsApi = window.helm.signals
 // An older preload without the Topics bridge keeps the column Signals-only (no switch).
 const topicsApi = window.helm.topics as typeof window.helm.topics | undefined
-const columnMode = memoryLeftColumnMode('signals')
+// Every launch starts in Topics (Jakub 2026-12-09); a preload without its bridge stays in Signals.
+const columnMode = memoryLeftColumnMode(topicsApi ? 'topics' : 'signals')
 // Back from the Settings root returns to the view that opened it.
-let settingsOpener: 'signals' | 'topics' = 'signals'
+let settingsOpener: 'signals' | 'topics' = topicsApi ? 'topics' : 'signals'
 const openSettings = (from: 'signals' | 'topics') => {
 	settingsOpener = from
 	columnMode.set('settings')
