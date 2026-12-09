@@ -1,9 +1,10 @@
 // The Topics column's main-process side: reads `/api/topics` only while some window shows the
 // column (every 5 s, single flight, pushes only on change), reads one topic on demand, saves
 // Jakub's answer to a topic question (the daemon request carries the local control token, so it is
-// recorded as Jakub's and closes the question's Signals ask) and opens a topic's GitHub pull request
-// links. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses the answer.
+// recorded as Jakub's and closes the question's Signals ask) and opens a topic's links in the
+// browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses the answer.
 
+import { parseExternalHttpUrl } from './external-url'
 import { TOPICS_IPC, type TopicsBridgeState } from './shared'
 import type { HelmResult, TopicDetail, TopicQuestion, TopicsSnapshot } from './shared-helm'
 
@@ -11,7 +12,8 @@ export const TOPICS_POLL_MS = 5_000
 export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
 const ANSWER_MAX = 4_000
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
-const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}\/pull\/\d{1,9}\/?$/
+/** `mailto:` with one plain address and nothing else (no query: no prefilled subject, body or copies). */
+const MAILTO = /^mailto:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
 
 export type TopicsRequest = <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<HelmResult<T>>
 
@@ -38,9 +40,14 @@ export interface TopicsIpc {
 	handle(channel: string, listener: (event: { sender: unknown }, ...args: unknown[]) => unknown): unknown
 }
 
-/** A GitHub pull request URL a topic may open, else null. */
+/**
+ * A link a topic may open in the browser, else null: a bounded credential-free http(s) URL (its pull
+ * requests and links in its Markdown text, like any terminal link Helm hands to the browser) or a
+ * `mailto:` to one plain address. Never file, javascript, data or custom schemes.
+ */
 export function topicOpenableUrl(value: unknown): string | null {
-	return typeof value === 'string' && GITHUB_PR.test(value) ? value : null
+	if (typeof value === 'string' && MAILTO.test(value)) return value
+	return parseExternalHttpUrl(value)
 }
 
 function isSnapshot(value: unknown): value is TopicsSnapshot {
@@ -136,7 +143,7 @@ export class TopicsMain {
 
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
-		if (!safe) return { error: 'Only GitHub pull request links open from Topics.', status: 400 }
+		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
 		try {
 			await this.options.openExternal(safe)
 			return { data: true }

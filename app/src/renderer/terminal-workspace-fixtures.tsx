@@ -576,7 +576,7 @@ export function createTerminalWorkspaceFixture(
  * xterm gets the matching theme through the workspace's appearance seam; nothing persists.
  * `restore` puts back whatever inline tokens were there before.
  */
-function applyPresetTheme(id: keyof typeof THEME_PRESETS): {
+export function applyPresetTheme(id: keyof typeof THEME_PRESETS): {
 	appearance: typeof productionAppearance
 	restore(): void
 } {

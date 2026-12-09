@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useEffect, useState } from 'react'
+import { withPresetTheme } from '../storybook/preset-theme.js'
 import type { RemoteDestination } from './RemoteNavigationMenu.js'
 import { RemoteWorkspace } from './RemoteWorkspace.js'
 import { createRemoteFixture } from './remote-fixtures.js'
@@ -70,3 +71,22 @@ export const Unknown: Story = { args: { unknown: true, topic: 'udrzba' } }
 export const Empty: Story = { args: { empty: true } }
 /** An older host without Topics: no Topics item in the drawer. */
 export const Unsupported: Story = { args: { unsupported: true, destination: 'sessions' } }
+
+/** A long Markdown state on a phone (§3.31 Text): folded to eight lines with Show all. */
+export const LongState: Story = {
+	args: { topic: 'topics-vznik' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}
+/** The same under the High contrast preset. */
+export const LongStateHighContrast: Story = {
+	args: { topic: 'topics-vznik' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+	decorators: [withPresetTheme('high-contrast')],
+}
+/** Wide: tiles beside the topic. */
+export const LongStateWide: Story = { args: { topic: 'topics-vznik' } }
+/** Markdown in history (Overview / History switch) and decisions. */
+export const MarkdownHistory: Story = {
+	args: { topic: 'helm-temata' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}

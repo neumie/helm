@@ -63,4 +63,28 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D30',
+		name: 'Dlouhý stav tématu',
+		intro:
+			'Stav, otázky, rozhodnutí a historie témat jsou teď Markdown (odstavce, seznamy, tučné, kód, odkazy). Dlouhý stav („Jak vznikají témata“) zabere celou obrazovku – jak ho sbalit?',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D30 Topic state fold/Desktop',
+				decision: 'D30',
+				topic: 'Desktop: stránka tématu nad terminály',
+				question: 'Jak má stránka tématu ukázat dlouhý stav?',
+				height: 760,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D30 Topic state fold/Phone',
+				decision: 'D30',
+				topic: 'Telefon: Helm Remote',
+				question: 'A na telefonu? (obvykle stejně jako desktop)',
+				height: 760,
+			},
+		],
+	},
 ]

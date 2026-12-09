@@ -118,28 +118,38 @@ test('answers are checked first; a read-only Helm refuses them', async () => {
 	assert.equal(readOnly.calls.length, 0)
 })
 
-test('detail checks the slug; only GitHub pull request links open', async () => {
+test('detail checks the slug; only web and mail links open', async () => {
 	const { main, calls, opened } = harness()
 	assert.equal((await main.detail('Not A Slug')).status, 400)
 	assert.equal(calls.length, 0)
 	await main.detail('udrzba')
 	assert.equal(calls[0]?.path, '/topics/udrzba')
-	assert.equal(
-		topicOpenableUrl('https://github.com/contember/crane-rental/pull/1051'),
-		'https://github.com/contember/crane-rental/pull/1051',
-	)
+	for (const [good, expected] of [
+		['https://github.com/contember/crane-rental/pull/1051', 'https://github.com/contember/crane-rental/pull/1051'],
+		['http://example.com/a?b=1#c', 'http://example.com/a?b=1#c'],
+		['https://docs.example.cz', 'https://docs.example.cz/'],
+		['mailto:tomas@abra.cz', 'mailto:tomas@abra.cz'],
+	])
+		assert.equal(topicOpenableUrl(good), expected, good)
 	for (const bad of [
-		'http://github.com/a/b/pull/1',
-		'https://github.com.evil.example/a/b/pull/1',
-		'https://github.com/a/b/issues/1',
 		'javascript:alert(1)',
-		'https://github.com/a/b/pull/1?x=1',
+		'JavaScript:alert(1)',
+		'file:///etc/passwd',
+		'data:text/html,<script>alert(1)</script>',
+		'obsidian://open?vault=x',
+		'https://user:pass@example.com',
+		'https://exa\nmple.com',
+		'mailto:a@b.cz?body=hi',
+		'mailto:a@b.cz,c@d.cz',
+		'mailto:',
+		`https://example.com/${'a'.repeat(2100)}`,
 		42,
 	])
 		assert.equal(topicOpenableUrl(bad), null, String(bad))
-	assert.equal((await main.open('https://evil.example')).status, 400)
+	assert.equal((await main.open('ftp://evil.example')).status, 400)
 	assert.deepEqual((await main.open('https://github.com/a/b/pull/7')).data, true)
-	assert.deepEqual(opened, ['https://github.com/a/b/pull/7'])
+	assert.deepEqual((await main.open('mailto:tomas@abra.cz')).data, true)
+	assert.deepEqual(opened, ['https://github.com/a/b/pull/7', 'mailto:tomas@abra.cz'])
 })
 
 test('IPC refuses a foreign window or a stale profile token', async () => {
