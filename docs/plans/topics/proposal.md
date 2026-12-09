@@ -91,7 +91,7 @@ Odhady jsou čisté hodiny práce agenta + review.
 4. **Kopie do vaultu** (2–3 h) — `topics.mirrorDir`, atomický zápis, jen soubory s hlavičkou Helmu.
 5. **Desktop UI, varianta B** (10–14 h) — přepínač Signals | Topics v hlavičce levého sloupce (tlačítko Settings v hlavičce Signals zůstává), `app/src/renderer/topics/`: dlaždice podle oblasti, detail jako stránka přes terminály (historie s filtrem vlevo, otázky / živé / rozhodnutí vpravo), Answer a Decide; stories, browser testy, design-system §3 a §9 řádek pro D29.
 6. **Telefon, varianta B** (6–8 h) — `/v1/topics` přes Remote host (úzký token jako Signals), cíl Topics v menu Remote, dlaždice a detail s Overview / History, odpověď z telefonu.
-7. **Dispatcher a Údržba** (2–3 h) — instrukce pro dispatchera, import Údržby z poznámek ve vaultu.
+7. **Dispatcher a Údržba** (2–3 h) — instrukce pro dispatchera (`dispatcher.md`), import Údržby z poznámek ve vaultu (`udrzba-import.sh`, spustí dispatcher po nasazení).
 
 **Celkem zhruba 40–55 h.**
 
