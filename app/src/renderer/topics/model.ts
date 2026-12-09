@@ -1,6 +1,6 @@
 // Pure presentation helpers for the Topics column (D29 B): turn words and glyphs, history glyphs and
 // filters, ages and day labels, grouping by area. No IO; tests import it directly.
-import type { TopicDetail, TopicEvent, TopicEventKind, TopicSummary, TopicTurn } from '../../shared-helm'
+import type { TopicDetail, TopicEvent, TopicEventKind, TopicLink, TopicSummary, TopicTurn } from '../../shared-helm'
 
 export const TURN_WORD: Record<TopicTurn, string> = {
 	jakub: 'You',
@@ -132,4 +132,80 @@ export function tileCounts(topic: TopicSummary): {
 
 export function openQuestions(detail: TopicDetail, forWho: 'jakub' | 'others') {
 	return detail.questions.filter(question => question.state === 'open' && question.for === forWho)
+}
+
+/**
+ * One reference on the topic page: a question's `--link`, or a topic link that is material rather
+ * than live work (`url`, `meeting`, `doc`). `url` is the web address it opens (null for a vault path
+ * or a meeting title, shown as text); `detail` is the dim words after the label.
+ */
+export interface TopicReferenceItem {
+	key: string
+	glyph: string
+	label: string
+	detail: string
+	url: string | null
+}
+
+const WEB_URL = /^https?:\/\//i
+const URL_TEXT_MAX = 80
+
+/** A web address in words: host and path (the query only when there is no path), bounded. */
+export function urlText(url: string): string {
+	let text = url
+	try {
+		const parsed = new URL(url)
+		const path = parsed.pathname === '/' ? '' : parsed.pathname
+		text = `${parsed.host}${path || parsed.search}`
+	} catch {
+		/* Shown as written. */
+	}
+	return text.length > URL_TEXT_MAX ? `${text.slice(0, URL_TEXT_MAX - 1)}…` : text
+}
+
+function hostOf(url: string): string {
+	try {
+		return new URL(url).host
+	} catch {
+		return ''
+	}
+}
+
+/** A question's references (desktop and Remote alike): the label, or the address when it has none. */
+export function questionReferenceItems(
+	links: readonly { url: string; label: string }[] | undefined,
+): TopicReferenceItem[] {
+	return (links ?? []).map((link, index) => ({
+		key: `${index}:${link.url}`,
+		glyph: '↗',
+		label: link.label || urlText(link.url),
+		detail: link.label ? hostOf(link.url) : '',
+		url: link.url,
+	}))
+}
+
+/** The topic's references, in the order linked: web links, meetings, vault documents. Live work is not one. */
+export function topicReferenceItems(links: readonly TopicLink[]): TopicReferenceItem[] {
+	const items: TopicReferenceItem[] = []
+	for (const kind of ['url', 'meeting', 'doc'] as const)
+		for (const link of links) {
+			if (link.kind !== kind) continue
+			const web = kind !== 'doc' && WEB_URL.test(link.ref)
+			items.push({
+				key: `${link.id}`,
+				glyph: kind === 'meeting' ? '◷' : kind === 'doc' ? '≡' : '↗',
+				label: link.label || (web ? urlText(link.ref) : link.ref),
+				detail: web
+					? link.label
+						? hostOf(link.ref)
+						: ''
+					: link.label
+						? link.ref
+						: kind === 'doc'
+							? 'Document'
+							: 'Meeting',
+				url: web ? link.ref : null,
+			})
+		}
+	return items
 }

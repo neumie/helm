@@ -15,7 +15,7 @@ type FixturesModule = typeof import('../app/src/renderer/agent-dock/agent-dock-f
 const { MARKDOWN_TEXT_MAX, renderSafeMarkdown } = safeModule as unknown as SafeModule
 const { turnMessage } = turnModule as unknown as TurnModule
 const { TURN_MARKDOWN_TEXT } = fixturesModule as unknown as FixturesModule
-const { topicMarkdown, topicPlainText } = topicModule as unknown as TopicModule
+const { topicMarkdown, topicPlainText, topicReferenceHref, topicReferenceLink } = topicModule as unknown as TopicModule
 
 const ALLOWED = new Set([
 	'div',
@@ -285,4 +285,66 @@ test('topic text on the desktop: activating a link hands it to main, the rendere
 		assert.equal(prevented, 2)
 	}
 	assert.deepEqual(opened, ['https://example.com/a', 'mailto:a@b.cz'])
+})
+
+// D33: a Storybook link pasted bare into a question is a link without any Markdown, trailing period left out.
+test('topic text: a bare Storybook URL in a question is a link on both surfaces', () => {
+	const url = 'https://neubook.tail850d85.ts.net:6131/?path=/story/proposals-d33-topic-references-desktop--section'
+	const text = `Kde mají být podklady? Varianty: ${url}.`
+	const remote = html(topicMarkdown(text, 'remote-topic-md', 'anchor'))
+	assert.ok(remote.includes(`<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>.`), remote)
+	const opened: string[] = []
+	const desktop = topicMarkdown(text, 'topics-md', { open: href => opened.push(href) })
+	const anchors: Element[] = []
+	const walk = (value: unknown): void => {
+		if (Array.isArray(value)) value.forEach(walk)
+		else if (value && typeof value === 'object' && 'props' in value) {
+			const element = value as Element
+			if (element.type === 'a') anchors.push(element)
+			walk(element.props.children)
+		}
+	}
+	walk(desktop)
+	assert.equal(anchors.length, 1)
+	;(anchors[0]?.props.onClick as (event: { preventDefault(): void }) => void)({ preventDefault: () => {} })
+	assert.deepEqual(opened, [url])
+})
+
+test('references: only credential-free absolute http(s) becomes a link, the rest stays text', () => {
+	assert.equal(
+		topicReferenceHref('https://storybook.example/?path=/story/a'),
+		'https://storybook.example/?path=/story/a',
+	)
+	for (const bad of [
+		'javascript:alert(1)',
+		'data:text/html,x',
+		'file:///etc/passwd',
+		'https://user:pw@evil.example/',
+		'/relative/path',
+		'projects/jvs/spec.md',
+		'mailto:a@b.cz',
+	])
+		assert.equal(topicReferenceHref(bad), null, bad)
+	const remote = html(
+		topicReferenceLink('https://example.com/a', 'anchor', 'Docs', { className: 'x', title: 'https://example.com/a' }),
+	)
+	assert.equal(
+		remote,
+		'<a className="x" title="https://example.com/a" href="https://example.com/a" target="_blank" rel="noopener noreferrer">Docs</a>',
+	)
+	assert.equal(
+		html(topicReferenceLink('javascript:alert(1)', 'anchor', 'Docs', { className: 'x' })),
+		'<span className="x">Docs</span>',
+	)
+	assert.equal(html(topicReferenceLink('https://example.com/a', 'text', 'Docs')), '<span>Docs</span>')
+	const opened: string[] = []
+	const desktop = topicReferenceLink('https://example.com/a', { open: href => opened.push(href) }, 'Docs') as Element
+	assert.equal(desktop.type, 'a')
+	assert.equal(desktop.props.target, undefined)
+	assert.equal(desktop.props.draggable, false)
+	let prevented = 0
+	;(desktop.props.onClick as (event: { preventDefault(): void }) => void)({ preventDefault: () => prevented++ })
+	;(desktop.props.onAuxClick as (event: { preventDefault(): void }) => void)({ preventDefault: () => prevented++ })
+	assert.equal(prevented, 2)
+	assert.deepEqual(opened, ['https://example.com/a'])
 })

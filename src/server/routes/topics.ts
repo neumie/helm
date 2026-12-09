@@ -30,7 +30,7 @@ import {
 	topicUpdateSchema,
 } from '../../topics/contract.js'
 import { projectRemoteTopicDetail, projectRemoteTopicList } from '../../topics/remote-projection.js'
-import { closeQuestionAsk, fileQuestionAsk } from '../../topics/signals-bridge.js'
+import { closeQuestionAsk, fileQuestionAsk, refreshQuestionAskLinks } from '../../topics/signals-bridge.js'
 import {
 	TopicConflictError,
 	TopicInvalidError,
@@ -274,9 +274,12 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			const at = now()
 			const question = store().ask(c.req.param('ref'), { ...parsed.data, by: writer(c, parsed.data.by) }, at)
 			const topic = store().require(question.topicId)
-			// A question for Jakub also shows in Signals (unless Jakub asked it himself in Helm).
-			if (question.for === 'jakub' && question.signalId === null && !isJakub(c))
-				fileQuestionAsk(db, topic, question, at)
+			// A question for Jakub also shows in Signals (unless Jakub asked it himself in Helm). Asked again
+			// with references, its existing ask gets the merged links and nothing else.
+			if (question.for === 'jakub' && !isJakub(c)) {
+				if (question.signalId === null) fileQuestionAsk(db, topic, question, at)
+				else if ((parsed.data.links?.length ?? 0) > 0) refreshQuestionAskLinks(db, topic, question, at)
+			}
 			changed(topic.slug)
 			return c.json({ data: store().question(question.id) }, 201)
 		} catch (err) {

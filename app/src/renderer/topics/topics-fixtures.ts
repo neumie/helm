@@ -31,7 +31,14 @@ interface Seed {
 	turn: TopicTurn
 	turnText: string
 	updated: number
-	questions: { text: string; for: 'jakub' | 'others'; source: string; ago: number; askedBy?: string }[]
+	questions: {
+		text: string
+		for: 'jakub' | 'others'
+		source: string
+		ago: number
+		askedBy?: string
+		links?: { url: string; label?: string }[]
+	}[]
 	decisions: { text: string; by: string; ago: number; source?: string }[]
 	links: { kind: TopicLink['kind']; ref: string; label?: string }[]
 	live: Partial<TopicLive>
@@ -78,6 +85,13 @@ const SEEDS: readonly Seed[] = [
 				source: 'P6',
 				ago: 13 * DAY,
 				askedBy: 'P6 agent',
+				links: [
+					{
+						url: 'https://storybook.crane-rental.example/?path=/story/proposals-p6-semafor--zluta',
+						label: 'Storybook: P6 semafor, varianty žluté',
+					},
+					{ url: 'https://github.com/contember/crane-rental/pull/1043', label: 'PR #1043 (náhled P6)' },
+				],
 			},
 			{
 				text: 'Výměna dílu při servisu: vyřeší hlášení záznam v deníku (b), nebo „Vyměněno – ověřit“ (c)?',
@@ -124,6 +138,11 @@ const SEEDS: readonly Seed[] = [
 			{ kind: 'task', ref: '0eaf690e' },
 			{ kind: 'meeting', ref: 'Maintenance Inventory and Component Status', label: 'Call s JVS 4. 12.' },
 			{ kind: 'doc', ref: 'projects/jvs/udrzba-spec-refined.md', label: 'Údržba & Servis – specifikace' },
+			{
+				kind: 'url',
+				ref: 'https://storybook.crane-rental.example/?path=/story/proposals-all-decisions--all-decisions',
+				label: 'Storybook: všechny návrhy P6',
+			},
 		],
 		live: {
 			worktrees: [
@@ -199,11 +218,25 @@ const SEEDS: readonly Seed[] = [
 		updated: 20 * HOUR,
 		questions: [
 			{
-				text: 'Kam s osou: V8 jen projekt, V4 přehled + šuplík, V6 vlastní záložka?',
+				text: 'Kam s osou: V8 jen projekt, V4 přehled + šuplík, V6 vlastní záložka? Galerie: https://storybook.crane-rental.example/?path=/story/proposals-timeline--gallery',
 				for: 'jakub',
 				source: 'gallery',
 				ago: 20 * HOUR,
 				askedBy: 'timeline agent',
+				links: [
+					{
+						url: 'https://storybook.crane-rental.example/?path=/story/proposals-timeline--v8',
+						label: 'V8 jen projekt',
+					},
+					{
+						url: 'https://storybook.crane-rental.example/?path=/story/proposals-timeline--v4',
+						label: 'V4 přehled + šuplík',
+					},
+					{
+						url: 'https://storybook.crane-rental.example/?path=/story/proposals-timeline--v6',
+						label: 'V6 vlastní záložka',
+					},
+				],
 			},
 		],
 		decisions: [{ text: 'W8: etapy jako podbarvení hlavní osy, název v úseku.', by: 'Jakub', ago: 2 * DAY }],
@@ -389,6 +422,7 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		resolvedBy: null,
 		terminal: null,
 		delivery: null,
+		links: (question.links ?? []).map(link => ({ url: link.url, label: link.label ?? '' })),
 	}))
 	const decisions: TopicDecision[] = seed.decisions.map((decision, at) => ({
 		id: topicId * 100 + at + 1,

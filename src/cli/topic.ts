@@ -43,7 +43,10 @@ Commands:
                            shows in Signals; his reply there answers it.
                            --deliver: Helm types the answer into this Okena
                            terminal ($OKENA_TERMINAL_ID); --terminal ID: into
-                           that one. Or wait with helm events wait
+                           that one. Or wait with helm events wait.
+                           --link URL [--link-label T] (repeatable, up to 8):
+                           what to look at first (a Storybook story, a spec),
+                           shown under the question and on its Signals ask
   answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask)
   drop SLUG QID            Drop a question no longer relevant (--reason)
   decide SLUG "TEXT"       Record a decision (--at 2026-12-04, --source
@@ -69,6 +72,8 @@ Examples:
   helm topic add udrzba --title "Údržba & Servis" --area JVS
   helm topic link udrzba branch "*udrzba*"
   helm topic ask udrzba "Žlutá v semaforu: nová barva, nebo jen pro semafor?" --source P6
+  helm topic ask udrzba "Která varianta semaforu?" \
+    --link "https://neubook.example.ts.net:6131/?path=/story/x" --link-label "Storybook: semafor"
   helm topic decide udrzba "Notifikace pryč z MVP" --at 2026-12-04 --source "call s JVS"
   helm topic log udrzba "Call s JVS: Maintenance Inventory" --meeting --at 2026-12-04T09:00
 `
@@ -108,6 +113,8 @@ const VALUE_OPTIONS = new Set([
 	'--terminal',
 ])
 const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--help', '-h'])
+/** Repeatable: `--link URL` opens a reference, `--link-label T` names the one before it. */
+const LINK_OPTIONS = new Set(['--link', '--link-label'])
 
 const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	ls: new Set(['--json', '--all']),
@@ -126,7 +133,7 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 		'--turn',
 	]),
 	next: new Set(['--json', '--by']),
-	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver']),
+	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver', '--link', '--link-label']),
 	answer: new Set(['--json', '--by']),
 	drop: new Set(['--json', '--by', '--reason']),
 	decide: new Set(['--json', '--by', '--at', '--source', '--question']),
@@ -139,19 +146,42 @@ interface ParsedArgs {
 	values: Map<string, string>
 	flags: Set<string>
 	positional: string[]
+	/** `--link URL [--link-label T]` pairs in the order given. */
+	links: { url: string; label?: string }[]
+	/** Options seen, for the per-command check (repeatable ones are not in `values`). */
+	seen: Set<string>
+}
+
+/** ` with 2 links`, or nothing. An older daemon sends no `links`: the caller passes 0. */
+function linkCount(n: number): string {
+	return n === 0 ? '' : ` with ${n === 1 ? '1 link' : `${n} links`}`
 }
 
 function parseArgs(args: string[]): ParsedArgs {
 	const values = new Map<string, string>()
 	const flags = new Set<string>()
 	const positional: string[] = []
+	const links: { url: string; label?: string }[] = []
+	const seen = new Set<string>()
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index] as string
 		if (arg === '--') {
 			positional.push(...args.slice(index + 1))
 			break
 		}
-		if (FLAG_OPTIONS.has(arg)) flags.add(arg)
+		if (arg.startsWith('--')) seen.add(arg)
+		if (LINK_OPTIONS.has(arg)) {
+			const value = args[++index]
+			if (value === undefined || (value.startsWith('--') && value !== '--'))
+				throw new UsageError(`Expected a value for ${arg}`)
+			if (arg === '--link') links.push({ url: value })
+			else {
+				const last = links.at(-1)
+				if (!last) throw new UsageError('--link-label names the --link before it')
+				if (last.label !== undefined) throw new UsageError('--link-label given twice for one --link')
+				last.label = value
+			}
+		} else if (FLAG_OPTIONS.has(arg)) flags.add(arg)
 		else if (VALUE_OPTIONS.has(arg)) {
 			const value = args[++index]
 			if (value === undefined || (value.startsWith('--') && value !== '--'))
@@ -161,7 +191,7 @@ function parseArgs(args: string[]): ParsedArgs {
 		} else if (arg.startsWith('--')) throw new UsageError(`Unknown topic option: ${arg}`)
 		else positional.push(arg)
 	}
-	return { values, flags, positional }
+	return { values, flags, positional, links, seen }
 }
 
 function oneOfOption<T extends string>(name: string, value: string | undefined, allowed: readonly T[]): T | undefined {
@@ -212,14 +242,19 @@ function lsLines(snapshot: TopicsSnapshot): string[] {
 	return lines
 }
 
-function questionLine(q: TopicQuestion): string {
+function questionLines(q: TopicQuestion): string[] {
 	const tail = q.state === 'open' ? '' : q.state === 'answered' ? ` → ${safe(q.answer, 160)}` : ' (dropped)'
 	const delivery = q.delivery
 		? ` · to terminal: ${q.delivery.state}${q.delivery.detail ? ` (${safe(q.delivery.detail, 120)})` : ''}`
 		: q.terminal && q.state === 'open'
 			? ' · answer goes to its terminal'
 			: ''
-	return `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}${delivery}`
+	const line = `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}${delivery}`
+	// Older daemons send no links.
+	const links = (q.links ?? []).map(
+		link => `      ↗ ${safe(link.url, 300)}${link.label ? ` (${safe(link.label, 80)})` : ''}`,
+	)
+	return [line, ...links]
 }
 
 function showLines(topic: TopicDetail): string[] {
@@ -233,7 +268,7 @@ function showLines(topic: TopicDetail): string[] {
 	if (topic.state) lines.push('', 'STATE', ...block(topic.state, '  '))
 	const open = topic.questions.filter(q => q.state === 'open')
 	const resolved = topic.questions.filter(q => q.state !== 'open')
-	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.map(questionLine))
+	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(questionLines))
 	if (topic.decisions.length)
 		lines.push(
 			'',
@@ -266,7 +301,7 @@ function showLines(topic: TopicDetail): string[] {
 			lines.push(`  task ${safe(task.id, 20)} ${safe(task.status, 30)} ${safe(task.title, 100)}`)
 		if (live.unavailable.length) lines.push(`  unavailable: ${live.unavailable.map(s => safe(s, 40)).join(', ')}`)
 	}
-	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).map(questionLine))
+	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).flatMap(questionLines))
 	if (topic.events.length)
 		lines.push(
 			'',
@@ -380,7 +415,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 		}
 		const allowed = COMMAND_OPTIONS[command]
 		if (!allowed) throw new UsageError(`Unknown topic command: ${command}`)
-		for (const name of [...parsed.values.keys(), ...parsed.flags])
+		for (const name of [...parsed.values.keys(), ...parsed.flags, ...[...parsed.seen].filter(n => LINK_OPTIONS.has(n))])
 			if (name !== '--url' && !allowed.has(name))
 				throw new UsageError(`${name} does not apply to helm topic ${command}`)
 		const base = daemonBaseUrl(parsed.values.get('--url'), deps.env ?? process.env)
@@ -456,12 +491,13 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						text: textArg(parsed, 2, 'question text'),
 						for: oneOfOption('--for', parsed.values.get('--for'), TOPIC_QUESTION_FOR) ?? 'jakub',
 						source: parsed.values.get('--source'),
+						links: parsed.links.length > 0 ? parsed.links : undefined,
 						...(await deliveryTerminal(parsed, deps)),
 						by: await byValue(parsed, deps),
 					}),
 				)
 				await print(question, [
-					`Question #${question.id} open in ${slug}${question.signalId ? ` (Signals #${question.signalId})` : ''}.`,
+					`Question #${question.id} open in ${slug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
 					question.terminal
 						? `The answer will be typed into Okena terminal ${question.terminal}.`
 						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${slug} --question ${question.id}`,

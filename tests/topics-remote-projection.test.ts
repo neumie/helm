@@ -68,6 +68,7 @@ function question(patch: Partial<TopicQuestion> = {}): TopicQuestion {
 		resolvedBy: null,
 		terminal: null,
 		delivery: null,
+		links: [],
 		...patch,
 	}
 }

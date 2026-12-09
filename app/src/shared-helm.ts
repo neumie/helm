@@ -1007,6 +1007,14 @@ export interface TopicQuestion {
 	terminal: string | null
 	/** How the answer reached that terminal; null when nothing is (or was) delivered. */
 	delivery: TopicQuestionDelivery | null
+	/** What to look at before answering (`helm topic ask --link`): credential-free http(s) only. */
+	links: TopicQuestionLink[]
+}
+
+/** One reference of a question: an http(s) URL and its one-line label ('' = show the URL). */
+export interface TopicQuestionLink {
+	url: string
+	label: string
 }
 
 export type TopicDeliveryState = 'pending' | 'sending' | 'delivered' | 'queued' | 'failed' | 'unconfirmed'
