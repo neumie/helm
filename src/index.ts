@@ -32,6 +32,7 @@ import { createCanUnmuteSlackUser, createIncludeSlackUser, createMuteSlackUser }
 import { SignalsWatcher } from './signals/watcher.js'
 import { createSolver } from './solver/registry.js'
 import { createSpawner } from './spawner/registry.js'
+import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { log } from './util/logger.js'
 
@@ -119,6 +120,7 @@ async function main() {
 	// Signals are global (not per profile) and poll whenever enabled; not gated by the task sidebar watch.
 	// Topics: live worktrees/PRs/tasks around each topic, read-only, in memory.
 	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
+	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
 	const signalsWatcher = new SignalsWatcher(config, db, {
 		github: createGithubSignalReader(config),
 		mail: createMailSignalReader(config),
@@ -183,6 +185,7 @@ async function main() {
 					: undefined,
 			},
 			topics: {
+				onChanged: () => topicsMirror.changed(),
 				live: {
 					live: topic => topicsObserver.liveFor(topic),
 					observedAt: () => topicsObserver.observedAt(),
@@ -221,6 +224,7 @@ async function main() {
 	knowledgeDelivery?.start()
 	signalsWatcher.start()
 	topicsObserver.start()
+	topicsMirror.start()
 
 	// Graceful shutdown. Enricher/Drainer/HTTP do not yet expose a complete
 	// admission-and-drain contract, so SQLite deliberately remains open until
@@ -241,6 +245,7 @@ async function main() {
 				knowledgeDelivery?.stop(),
 				signalsWatcher.stop(),
 				topicsObserver.stop(),
+				topicsMirror.stop(),
 			])
 			process.exit(0)
 		})()
