@@ -192,6 +192,13 @@ function Answer({
 		if (opened) field.current?.focus({ preventScroll: false })
 	}, [opened])
 	if (!state.canAnswer) return null
+	// Not confirmed is never retried by itself: once Jakub has checked the topic he may answer again.
+	const checkedAgain =
+		answer?.status === 'unknown' ? (
+			<Btn tone="quiet" sm onClick={() => controller.clearAnswer(topic.slug, questionId)}>
+				Answer again
+			</Btn>
+		) : null
 	function send() {
 		if (blocked || text.trim() === '') return
 		void controller.answer(topic.slug, questionId, text)
@@ -207,6 +214,7 @@ function Answer({
 						{answer.message}
 					</output>
 				)}
+				{checkedAgain}
 			</div>
 		)
 	return (
@@ -239,6 +247,7 @@ function Answer({
 						{answer.message}
 					</output>
 				)}
+				{checkedAgain}
 				<Btn
 					tone="quiet"
 					sm

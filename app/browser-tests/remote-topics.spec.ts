@@ -102,6 +102,11 @@ test('a stale answer says so; an unknown one is never retried', async ({ page })
 	await expect(first.getByRole('status')).toHaveText('Not confirmed. Check the topic before answering again.')
 	await expect(first.getByRole('button', { name: 'Send' })).toBeDisabled()
 	expect(await answers(page)).toHaveLength(1)
+	// Once Jakub has checked, he may answer again; nothing was sent by itself.
+	await first.getByRole('button', { name: 'Answer again' }).click()
+	await expect(first.getByRole('status')).toHaveCount(0)
+	await expect(first.getByRole('button', { name: 'Send' })).toBeEnabled()
+	expect(await answers(page)).toHaveLength(1)
 })
 
 test('read-only devices get no Answer; from 800px the tiles stay beside the topic', async ({ page }) => {

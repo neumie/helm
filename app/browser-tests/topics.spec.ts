@@ -93,6 +93,10 @@ test('Jakub answers a question; it leaves For you and lands in history', async (
 	await first.getByRole('button', { name: 'Answer' }).click()
 	const field = first.locator('textarea')
 	await expect(field).toBeFocused()
+	// Arrow keys move the caret in the answer; they never jump to the tiles.
+	await field.fill('první\ndruhý')
+	await page.keyboard.press('ArrowUp')
+	await expect(field).toBeFocused()
 	await field.fill('Nová barva jen pro semafor.')
 	await page.keyboard.press('Meta+Enter')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(2)

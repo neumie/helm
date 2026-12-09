@@ -103,14 +103,15 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	const isJakub = (c: Context) => deps?.controlAuthorized?.(c) === true
 	/**
 	 * Helm's UI writes as Jakub; anyone else as the `by` it gives, which may never claim to be Jakub
-	 * (an agent relaying his answer writes under its own name).
+	 * (no name containing "jakub", so not "Jakub Neumann" or "Jakub (phone)" either;
+	 * an agent relaying his answer writes under its own name).
 	 */
 	const writer = (c: Context, by: string | undefined) => {
 		if (isJakub(c)) return 'Jakub'
 		if (by === undefined) return by
 		const name = agentName(by)
 		if (name === '') return undefined
-		if (nameSkeleton(name) === 'jakub')
+		if (nameSkeleton(name).includes('jakub'))
 			throw new TopicInvalidError('Only Helm writes as Jakub; give your own name with --by')
 		return name
 	}

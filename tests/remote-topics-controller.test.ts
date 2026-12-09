@@ -130,7 +130,7 @@ test('an answer is admitted once, applies the returned page and refuses a second
 })
 
 test('an unknown answer is never retried; a stale one re-reads the page', async () => {
-	const { controller, fixture } = await ready()
+	const { transport, controller, fixture } = await ready()
 	controller.setOpen('udrzba')
 	await setImmediate()
 	const ids = controller
@@ -143,8 +143,16 @@ test('an unknown answer is never retried; a stale one re-reads the page', async 
 	const result = await controller.answer('udrzba', first, 'a')
 	assert.equal(result ? result.status : null, 'unknown')
 	assert.equal(controller.answer('udrzba', first, 'a'), false)
+	let reads = 0
+	const readTopic = transport.topic
+	assert.ok(readTopic)
+	transport.topic = (slug, signal) => {
+		reads++
+		return readTopic(slug, signal)
+	}
 	controller.clearAnswer('udrzba', first)
 	assert.equal(controller.getSnapshot().answers.size, 0, 'Clear forgets it; nothing is sent again by itself')
+	assert.equal(reads, 1, 'Answer again reads the topic again')
 	fixture.next.stale = true
 	const stale = await controller.answer('udrzba', second, 'b')
 	assert.equal(stale ? stale.status : null, 'failed')

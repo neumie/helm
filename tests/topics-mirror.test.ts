@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { DB } from '../src/db/client.js'
-import { TOPIC_MIRROR_MARKER, TopicsMirror, renderTopicMirror, writeTopicMirror } from '../src/topics/mirror.js'
+import {
+	TOPIC_MIRROR_MARKER,
+	TopicsMirror,
+	expandHome,
+	renderTopicMirror,
+	writeTopicMirror,
+} from '../src/topics/mirror.js'
 
 const T0 = new Date('2026-12-09T09:00:00.000Z')
 
@@ -87,4 +93,11 @@ test('renders stable facts with the marker; Helm overwrites only its own files',
 		db.close()
 		rmSync(root, { recursive: true, force: true })
 	}
+})
+
+test('a mirror folder typed as ~/… means the home folder', () => {
+	assert.equal(expandHome('~/vault/topics'), join(homedir(), 'vault', 'topics'))
+	assert.equal(expandHome('~'), homedir())
+	assert.equal(expandHome('/abs/topics'), '/abs/topics')
+	assert.equal(expandHome('~other/topics'), '~other/topics')
 })

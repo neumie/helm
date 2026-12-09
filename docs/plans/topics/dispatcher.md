@@ -30,6 +30,6 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 
 1. Merge do `main`, nasadit daemon (`helm start` nebo restart launchd jobu `com.helm.daemon`, až neběží žádné runy) a Helm app (`cd app && bun run build`, restart). Migrace 49 proběhne při startu daemonu.
 2. Remote host restartovat přes root `bun run start` (při startu ověří build a host z předchozího buildu nepoužije), pak obnovit stránku na telefonu. Starší host Topics nemá, telefon pak cíl Topics nenabídne.
-3. Jakub rozhodne, jestli zapnout kopii do vaultu (`topics.mirrorDir` v Settings → Integrations → Topics, např. `~/vault/topics`).
+3. Jakub rozhodne, jestli zapnout kopii do vaultu (`topics.mirrorDir` v Settings → Integrations → Topics, např. `~/vault/topics` nebo celou cestou).
 4. Import Údržby: nejdřív zkontroluj stav, další krok a otevřené otázky v `docs/plans/topics/udrzba-import.sh` proti dnešku (poznámky mohou být pozadu), pak spusť jednou `bash docs/plans/topics/udrzba-import.sh`. Když téma už existuje, skript nic nezapíše. Pět otázek pro Jakuba se objeví i v Signals.
 5. Další témata zakládej průběžně podle sekce Kdy (kandidáti: časová osa projektu, náhled servisů, Helm Témata).

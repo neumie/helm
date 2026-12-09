@@ -5,6 +5,7 @@
 // files every minute). Writes are atomic (temp file + rename) and skipped when nothing changed.
 
 import { lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { DB } from '../db/client.js'
 import { log } from '../util/logger.js'
@@ -159,6 +160,12 @@ export async function writeTopicMirror(dir: string, slug: string, content: strin
 	return 'written'
 }
 
+/** `~` and `~/…` mean the home folder (the form people type into Settings). */
+export function expandHome(dir: string): string {
+	if (dir === '~') return homedir()
+	return dir.startsWith('~/') ? join(homedir(), dir.slice(2)) : dir
+}
+
 export class TopicsMirror {
 	private timer: NodeJS.Timeout | null = null
 	private changeTimer: NodeJS.Timeout | null = null
@@ -218,7 +225,7 @@ export class TopicsMirror {
 	}
 
 	private async write(): Promise<void> {
-		const dir = this.dir().trim()
+		const dir = expandHome(this.dir().trim())
 		if (!dir) return
 		if (!isAbsolute(dir)) {
 			this.warnOnce(`relative:${dir}`, `Mirror folder must be an absolute path: ${dir}`)

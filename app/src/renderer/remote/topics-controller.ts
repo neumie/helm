@@ -335,11 +335,18 @@ export class RemoteTopicsController {
 		)
 	}
 
-	/** Forgets a refused answer so the field can be used again. */
+	/**
+	 * Forgets a refused or not-confirmed answer so the field can be used again (an explicit choice,
+	 * never automatic). After a not-confirmed one the topic is read again so it shows whether the
+	 * answer landed.
+	 */
 	clearAnswer(slug: string, questionId: number): void {
 		const key = topicAnswerKey(slug, questionId)
-		if (this.answers.get(key)?.status === 'sending') return
-		if (this.answers.delete(key)) this.publish()
+		const status = this.answers.get(key)?.status
+		if (status === undefined || status === 'sending') return
+		this.answers.delete(key)
+		this.publish()
+		if (status === 'unknown') this.readDetail(slug)
 	}
 
 	private readDetail(slug: string): void {

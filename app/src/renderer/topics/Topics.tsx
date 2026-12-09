@@ -489,6 +489,8 @@ export function TopicsColumn({
 			return
 		}
 		if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+		// Arrows step tiles only from the tile list: the topic page and its answer field keep theirs.
+		if (!listRef.current?.contains(event.target as Node)) return
 		const tiles = [...(listRef.current?.querySelectorAll<HTMLElement>('.topics-tile') ?? [])]
 		if (tiles.length === 0) return
 		event.preventDefault()
@@ -530,7 +532,9 @@ export function TopicsColumn({
 					</section>
 				))}
 			</div>
-			{openSummary ? <TopicPage summary={openSummary} service={service} now={now} mod={mod} onClose={close} /> : null}
+			{openSummary ? (
+				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+			) : null}
 		</section>
 	)
 }
