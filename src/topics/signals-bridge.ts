@@ -53,6 +53,9 @@ export function answerQuestionFromSignal(db: DB, thread: SignalThread, now: Date
 	if (thread.source !== 'agent' || thread.reply === null) return null
 	const question = db.topics.questionBySignal(thread.id)
 	if (!question || question.state !== 'open') return null
+	// Only the ask this bridge filed for that very question (its reserved `topic:` key) answers it.
+	const topic = db.topics.get(question.topicId)
+	if (!topic || thread.threadKey !== `agent:${topicQuestionAskKey(topic.slug, question.id)}`) return null
 	const answered = db.topics.answer(question.id, thread.reply, 'Jakub', now)
 	if (thread.state !== 'done') db.signals.done(thread.id, undefined, now, 'jakub')
 	return answered

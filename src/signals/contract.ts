@@ -429,7 +429,12 @@ export const signalAskSchema = z
 	.object({
 		/** `ask` (default) waits on Jakub; `answer` is an informational reply (no reply, no terminal). */
 		kind: z.enum(SIGNAL_AGENT_KINDS).optional(),
-		key: z.string().regex(SIGNAL_ASK_KEY, 'Key: letters, digits and . _ : / # @ + - (at most 200)').optional(),
+		key: z
+			.string()
+			.regex(SIGNAL_ASK_KEY, 'Key: letters, digits and . _ : / # @ + - (at most 200)')
+			// `topic:` keys carry Topic questions (src/topics/signals-bridge.ts): only the daemon files them.
+			.refine(key => !key.toLowerCase().startsWith('topic:'), 'Keys starting with topic: are reserved for Topics')
+			.optional(),
 		title: z
 			.string()
 			.trim()

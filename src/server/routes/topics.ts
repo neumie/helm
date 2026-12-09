@@ -70,8 +70,16 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	const now = deps?.now ?? (() => new Date())
 	const store = (): TopicStore => db.topics
 	const isJakub = (c: Context) => deps?.controlAuthorized?.(c) === true
-	/** Helm's UI writes as Jakub; anyone else as the `by` it gives. */
-	const writer = (c: Context, by: string | undefined) => (isJakub(c) ? 'Jakub' : by)
+	/**
+	 * Helm's UI writes as Jakub; anyone else as the `by` it gives, which may never claim to be Jakub
+	 * (an agent relaying his answer writes under its own name).
+	 */
+	const writer = (c: Context, by: string | undefined) => {
+		if (isJakub(c)) return 'Jakub'
+		if (by !== undefined && /^jakub$/i.test(by.trim()))
+			throw new TopicInvalidError('Only Helm writes as Jakub; give your own name with --by')
+		return by
+	}
 
 	const parseBody = async <T>(c: Context, schema: z.ZodType<T>): Promise<{ data: T } | { error: Response }> => {
 		try {
