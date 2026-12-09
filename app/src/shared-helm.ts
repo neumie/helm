@@ -1003,6 +1003,19 @@ export interface TopicQuestion {
 	askedAt: string
 	resolvedAt: string | null
 	resolvedBy: string | null
+	/** The Okena terminal of the agent waiting on it: Helm types the answer there. */
+	terminal: string | null
+	/** How the answer reached that terminal; null when nothing is (or was) delivered. */
+	delivery: TopicQuestionDelivery | null
+}
+
+export type TopicDeliveryState = 'pending' | 'sending' | 'delivered' | 'queued' | 'failed' | 'unconfirmed'
+
+export interface TopicQuestionDelivery {
+	state: TopicDeliveryState
+	detail: string | null
+	attempts: number
+	at: string | null
 }
 
 export interface TopicDecision {

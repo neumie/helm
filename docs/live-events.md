@@ -1,0 +1,101 @@
+# Live events
+
+Agents (the dispatcher above all) must react the moment Jakub answers, not on the next poll. The daemon
+keeps one ordered, persisted feed of what agents wait for in Topics and Signals and pushes it over
+Server-Sent Events; `helm events wait` blocks on that stream and exits on the first matching event, so a
+background command ends (and wakes the agent that started it) at once.
+
+## Events
+
+Table `live_events` (migration 50, global like Signals and Topics). Each event:
+
+| field | |
+| --- | --- |
+| `id` | monotonic, persisted: the resume cursor (`since`) |
+| `at` | ISO time |
+| `kind` | see below |
+| `topic` | topic slug (a `signal.*` event: the ask's `--topic`), or null |
+| `question` | Topic question id, or null |
+| `signal` | Signals thread id, or null |
+| `author` | `Jakub` (only Helm's UI with the control token, the phone), an agent's name, `agent`, a source (`mail`, `slack`, `github`: never a sender's display name, which stays in `detail.from`) |
+| `text` | what happened: the answer, the decision, the Signal's title (untrusted plain text) |
+| `terminal` | the Okena terminal the question/ask is bound to, or null |
+| `detail` | a few flat extra fields per kind |
+
+Kinds:
+
+- `topic.created`, `topic.question`, `topic.answer`, `topic.drop`, `topic.decision`, `topic.note` (`log`),
+  `topic.next`, `topic.state` (state/status/title/area/waiting-on/turn lines), `topic.link` (link/unlink),
+  `topic.delivery` (how an answer reached the asking agent's terminal).
+- `signal.new`: a thread that needs Jakub (state `new`, owner `jakub`): created, new activity, a snooze
+  ending. `signal.reply`: Jakub's reply to an agent ask (`terminal` = the ask's `--terminal`).
+  `signal.done`: an agent ask closed. A Topic question's bridged ask emits no `signal.*` events: its
+  `topic.question`/`topic.answer`/`topic.drop` already say it once.
+
+Stores append inside their own write transaction (`LiveEventStore.append`), so an event exists exactly when
+its change committed. Retention: the newest 10,000.
+
+## `GET /api/events` (SSE)
+
+Why SSE, not WebSocket: the feed is one way, plain HTTP through the same Hono app (no upgrade handler, no
+extra dependency), `Last-Event-ID` gives resume for free, and `curl -N` can read it.
+
+Query: `since` (event id; absent = from now), `kinds` (comma list; a family `topic` or `topic.*` matches all
+of it), `notBy` (comma list of writer names; accents/case ignored, a name matches itself and itself followed
+by more words: `dispatcher` matches `dispatcher (vault session)`), `topic`, `question`, `signal`, `terminal`.
+A `Last-Event-ID` header wins over a smaller `since`. A bad filter is a 400.
+
+Messages: `ready` first (`{since, latest, oldest}`), then `live` per matching event (SSE `id` = event id),
+`gap` when `since` is older than the oldest kept event or newer than the newest (a reset database: the stream
+starts from now), `ping` at least every 15 s without other output, also while only filtered-out events arrive,
+with `{cursor}` (the newest id the stream has read, so a waiting client moves past what it skipped). The stream wakes when a write commits (an in-process notifier per SQLite connection) and
+reads the new rows itself; nothing polls the table. Open like the other local reads (`GET /api/topics`).
+
+## `helm events`
+
+```
+helm events wait [--since ID] [--cursor-file F] [--kinds K,K] [--not-by NAME] [--topic SLUG]
+                 [--question N] [--signal N] [--terminal ID] [--timeout SEC] [--json]
+helm events tail [same filters] [--json]
+```
+
+`wait` prints the first matching event, then `since: N`, writes `N` to `--cursor-file` and exits 0
+(`--json`: one line `{"event": …, "since": N}`). `--timeout` exits 3 and saves the cursor past the
+events the filter skipped. A dropped connection or a daemon restart reconnects silently from the last
+event seen; no heartbeat for 45 s counts as dropped. An older daemon without the route fails with exit 1.
+
+The dispatcher's loop (run it as a background command; it ends the moment something happens):
+
+```
+helm events wait --kinds topic.answer,topic.drop,topic.decision,topic.note,topic.next,signal.reply,signal.new \
+  --not-by dispatcher --cursor-file ~/.helm/dispatcher-events.cursor
+```
+
+Then act on the event, and start the same command again: the cursor file makes sure nothing that happened
+in between is lost.
+
+## Answers typed into the asking agent's terminal
+
+`helm topic ask SLUG "…" --deliver` (this terminal, `$OKENA_TERMINAL_ID`) or `--terminal ID` (must be open in
+Okena now) binds the question to an Okena terminal; `--deliver` also records the asking Claude session
+(`$CLAUDE_CODE_SESSION_ID`), and the answer is typed only while that session still runs there, never into
+another agent that took the pane over (`failed`: "Another Claude session runs in that terminal now"). When someone other than the asker answers or drops it
+(Jakub in Helm, on the phone or in Signals, or another agent), TopicStore marks the question's delivery
+`pending` in the same write, and `TopicAnswerDelivery` (daemon) sends it through Okena's prompt API
+(`POST /v1/claude/terminals/{id}/prompt`, the path the agent dock's Reply and `okena claude prompt` use),
+trying every Okena profile (a terminal lives in one). The question and any non-Jakub answer are fenced in
+`<external>`, and so is a non-Jakub writer's name; Jakub's answer is his words, verbatim.
+
+Outcomes (`TopicQuestion.delivery`, plus a `topic.delivery` event and a history line): `delivered`,
+`queued` (Okena holds it until the agent's turn ends), `failed` (409 or another refusal such as a stale
+token or Okena starting, after the retries, about 33 minutes; 404 in every profile: the terminal is gone), `unconfirmed` (a transport error after the request may have
+landed, or Helm restarted while sending: never sent twice). Okena answers 409 "No Claude session detected"
+for a pane whose Claude Code it does not recognise (a native install without Okena's hooks): the answer
+then still lands in the topic, the event fires, and the delivery fails visibly.
+
+Opt-in on purpose: an agent that waits with `helm events wait` would otherwise get the answer twice.
+Signals asks keep their own binding (`helm signal add --terminal`, delivered by Helm desktop).
+
+`helm signal add --terminal ID` and `helm topic ask --terminal ID` refuse a terminal Okena does not list
+right now; that is usually a terminal whose worktree was removed meanwhile (seen 2026-12-08: the JVS
+worktree's `before_worktree_remove` hook ran three minutes before the dispatcher filed the ask).

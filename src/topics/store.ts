@@ -4,6 +4,8 @@
 // one-line fields lose controls and bidi marks, multi-line ones keep line breaks only.
 import type Database from 'better-sqlite3'
 import { boundText, oneLine } from '../agent-dock/text.js'
+import { type LiveEventKind, authorKey } from '../events/contract.js'
+import type { LiveEventInput, LiveEventStore } from '../events/store.js'
 import {
 	TOPIC_EVENT_KINDS,
 	TOPIC_LIMITS,
@@ -14,6 +16,7 @@ import {
 	type TopicCreate,
 	type TopicDecide,
 	type TopicDecision,
+	type TopicDeliveryState,
 	type TopicEvent,
 	type TopicEventKind,
 	type TopicLink,
@@ -87,6 +90,13 @@ interface QuestionRow {
 	asked_at: string
 	resolved_at: string | null
 	resolved_by: string | null
+	terminal: string | null
+	terminal_session: string | null
+	delivery_state: string | null
+	delivery_detail: string | null
+	delivery_attempts: number
+	delivery_next_at: string | null
+	delivery_at: string | null
 }
 
 interface DecisionRow {
@@ -194,6 +204,16 @@ function toQuestion(row: QuestionRow): TopicQuestion {
 		askedAt: row.asked_at,
 		resolvedAt: row.resolved_at,
 		resolvedBy: row.resolved_by,
+		terminal: row.terminal ?? null,
+		delivery:
+			row.delivery_state === null || row.delivery_state === undefined
+				? null
+				: {
+						state: row.delivery_state as TopicDeliveryState,
+						detail: row.delivery_detail ?? null,
+						attempts: row.delivery_attempts ?? 0,
+						at: row.delivery_at ?? null,
+					},
 	}
 }
 
@@ -245,9 +265,42 @@ export interface TopicObservation {
 	dedupeKey: string
 }
 
+/** An answer (or drop) waiting to be typed into the asking agent's terminal. */
+export interface TopicDeliveryJob {
+	questionId: number
+	topicSlug: string
+	topicTitle: string
+	question: string
+	state: 'answered' | 'dropped'
+	answer: string | null
+	resolvedBy: string
+	askedBy: string
+	terminal: string
+	/** The asking Claude session; the answer goes only to it (null: whoever runs in the terminal). */
+	session: string | null
+	attempts: number
+}
+
+/** The final outcome of one delivery, or a retry. */
+export type TopicDeliveryOutcome =
+	| { state: 'delivered' | 'queued' | 'failed' | 'unconfirmed'; detail: string | null }
+	| { state: 'retry'; detail: string | null; at: Date }
+
 export class TopicStore {
 	/** Topics are global: one list for Jakub across every Helm profile (never tenant scoped). */
-	constructor(private readonly db: Database.Database) {}
+	constructor(
+		private readonly db: Database.Database,
+		private readonly live?: LiveEventStore,
+	) {}
+
+	/** One live event about a topic (inside the caller's transaction). */
+	private emit(
+		kind: LiveEventKind,
+		topic: Pick<TopicRow, 'slug'>,
+		input: Omit<LiveEventInput, 'kind' | 'topic'>,
+	): void {
+		this.live?.append({ ...input, kind, topic: topic.slug })
+	}
 
 	transaction<T>(fn: () => T): T {
 		return this.db.transaction(fn)()
@@ -320,6 +373,7 @@ export class TopicStore {
 				)
 			const id = Number(info.lastInsertRowid)
 			this.insertEvent(id, 'created', `Topic created: ${title}`, by, at)
+			this.emit('topic.created', { slug: input.slug }, { at, author: by, text: title })
 			return toTopic(this.requireRow(id))
 		})
 	}
@@ -387,7 +441,11 @@ export class TopicStore {
 					 WHERE id = ?`,
 				)
 				.run(next.title, next.area, next.status, next.state, next.next, next.waiting_on, next.turn_override, at, row.id)
-			for (const [kind, text] of lines) this.insertEvent(row.id, kind, text, by, at)
+			for (const [kind, text] of lines) {
+				this.insertEvent(row.id, kind, text, by, at)
+				if (kind === 'next') this.emit('topic.next', next, { at, author: by, text: next.next, detail: { line: text } })
+				else this.emit('topic.state', next, { at, author: by, text })
+			}
 			return toTopic(this.requireRow(row.id))
 		})
 	}
@@ -409,13 +467,23 @@ export class TopicStore {
 				.prepare("SELECT * FROM topic_questions WHERE topic_id = ? AND state = 'open' AND for_whom = ? AND text = ?")
 				.get(topic.id, input.for, text) as QuestionRow | undefined
 			if (duplicate) return toQuestion(duplicate)
+			const terminal = input.terminal ? input.terminal.toLowerCase() : null
+			const session = terminal && input.session ? input.session : null
 			const info = this.db
 				.prepare(
-					`INSERT INTO topic_questions (topic_id, text, for_whom, source, asked_by, asked_at)
-					 VALUES (?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO topic_questions (topic_id, text, for_whom, source, asked_by, asked_at, terminal, terminal_session)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
-				.run(topic.id, text, input.for, clean(input.source, TOPIC_LIMITS.source), by, at)
+				.run(topic.id, text, input.for, clean(input.source, TOPIC_LIMITS.source), by, at, terminal, session)
 			const id = Number(info.lastInsertRowid)
+			this.emit('topic.question', topic, {
+				at,
+				author: by,
+				text,
+				question: id,
+				terminal,
+				detail: { for: input.for, source: clean(input.source, TOPIC_LIMITS.source) || null },
+			})
 			this.insertEvent(
 				topic.id,
 				'question',
@@ -463,6 +531,7 @@ export class TopicStore {
 				.run(answer, at, who, id)
 			this.insertEvent(row.topic_id, 'answer', `${gist(row.text)} → ${gist(answer)}`, who, at)
 			this.touch(row.topic_id, at)
+			this.resolved(row, 'topic.answer', answer, who, at)
 			return toQuestion(this.requireQuestion(id))
 		})
 	}
@@ -481,6 +550,7 @@ export class TopicStore {
 					`UPDATE topic_questions SET state = 'dropped', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
 				)
 				.run(why || null, at, who, id)
+			this.resolved(row, 'topic.drop', why, who, at)
 			this.insertEvent(
 				row.topic_id,
 				'question',
@@ -526,6 +596,13 @@ export class TopicStore {
 				.run(topic.id, text, by, decidedAt, clean(input.source, TOPIC_LIMITS.source), at)
 			this.insertEvent(topic.id, 'decision', gist(text), by, decidedAt)
 			this.touch(topic.id, at)
+			this.emit('topic.decision', topic, {
+				at,
+				author: by,
+				text,
+				question: input.question ?? null,
+				detail: { decidedAt, source: clean(input.source, TOPIC_LIMITS.source) || null },
+			})
 			return toDecision(
 				this.db.prepare('SELECT * FROM topic_decisions WHERE id = ?').get(Number(info.lastInsertRowid)) as DecisionRow,
 			)
@@ -575,6 +652,12 @@ export class TopicStore {
 				by,
 				at,
 			)
+			this.emit('topic.link', topic, {
+				at,
+				author: by,
+				text: `${linkWord(input.kind)}: ${label || value}`,
+				detail: { kind: input.kind, ref: value },
+			})
 			this.touch(topic.id, at)
 			return toLink(
 				this.db.prepare('SELECT * FROM topic_links WHERE id = ?').get(Number(info.lastInsertRowid)) as LinkRow,
@@ -591,13 +674,14 @@ export class TopicStore {
 				| undefined
 			if (!row) throw new TopicNotFoundError(`Link ${linkId} in ${topic.slug}`)
 			this.db.prepare('DELETE FROM topic_links WHERE id = ?').run(linkId)
-			this.insertEvent(
-				topic.id,
-				'link',
-				`Unlinked ${linkWord(row.kind as TopicLinkKind)}: ${row.label || row.ref}`,
-				byOf(by),
+			const line = `Unlinked ${linkWord(row.kind as TopicLinkKind)}: ${row.label || row.ref}`
+			this.insertEvent(topic.id, 'link', line, byOf(by), at)
+			this.emit('topic.link', topic, {
 				at,
-			)
+				author: byOf(by),
+				text: line,
+				detail: { kind: row.kind, ref: row.ref, removed: true },
+			})
 			this.touch(topic.id, at)
 		})
 	}
@@ -645,6 +729,12 @@ export class TopicStore {
 			const topic = this.requireRow(ref)
 			const id = this.insertEvent(topic.id, kind, text, byOf(input.by), whenOf(input.at, at))
 			this.touch(topic.id, at)
+			this.emit('topic.note', topic, {
+				at,
+				author: byOf(input.by),
+				text,
+				detail: { kind, loggedAt: whenOf(input.at, at) },
+			})
 			return toEvent(this.db.prepare('SELECT * FROM topic_events WHERE id = ?').get(id) as EventRow)
 		})
 	}
@@ -683,6 +773,129 @@ export class TopicStore {
 				.prepare('SELECT * FROM topic_events WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?')
 				.all(topicId, Math.max(1, Math.min(limit, TOPIC_LIMITS.events))) as EventRow[]
 		).map(toEvent)
+	}
+
+	/**
+	 * After a question was answered or dropped: the live event, and when it is bound to a terminal and
+	 * someone other than its asker resolved it, a pending delivery (TopicAnswerDelivery types it in).
+	 */
+	private resolved(row: QuestionRow, kind: 'topic.answer' | 'topic.drop', text: string, who: string, at: string): void {
+		const topic = this.requireRow(row.topic_id)
+		const deliver = row.terminal !== null && row.terminal !== undefined && authorKey(who) !== authorKey(row.asked_by)
+		if (deliver)
+			this.db
+				.prepare(
+					`UPDATE topic_questions SET delivery_state = 'pending', delivery_detail = NULL, delivery_attempts = 0,
+					   delivery_next_at = NULL, delivery_at = NULL
+					 WHERE id = ?`,
+				)
+				.run(row.id)
+		this.emit(kind, topic, {
+			at,
+			author: who,
+			text,
+			question: row.id,
+			terminal: row.terminal ?? null,
+			detail: { question: gist(row.text), askedBy: row.asked_by, for: row.for_whom, deliver },
+		})
+	}
+
+	// ---------- typing answers into the asking agent's terminal (TopicAnswerDelivery) ----------
+
+	/** Deliveries due now: pending, and not waiting for a later retry. Oldest first. */
+	dueDeliveries(now: Date, limit = 20): TopicDeliveryJob[] {
+		const rows = this.db
+			.prepare(
+				`SELECT q.*, t.slug AS topic_slug, t.title AS topic_title FROM topic_questions q JOIN topics t ON t.id = q.topic_id
+				 WHERE q.delivery_state = 'pending' AND q.terminal IS NOT NULL
+				   AND (q.delivery_next_at IS NULL OR q.delivery_next_at <= ?)
+				 ORDER BY q.resolved_at, q.id LIMIT ?`,
+			)
+			.all(now.toISOString(), limit) as (QuestionRow & { topic_slug: string; topic_title: string })[]
+		return rows.map(row => ({
+			questionId: row.id,
+			topicSlug: row.topic_slug,
+			topicTitle: row.topic_title,
+			question: row.text,
+			state: row.state === 'dropped' ? 'dropped' : 'answered',
+			answer: row.answer,
+			resolvedBy: row.resolved_by ?? '',
+			askedBy: row.asked_by,
+			terminal: row.terminal as string,
+			session: row.terminal_session ?? null,
+			attempts: row.delivery_attempts ?? 0,
+		}))
+	}
+
+	/** When the next waiting retry is due (null when none waits). */
+	nextDeliveryAt(): Date | null {
+		const row = this.db
+			.prepare(
+				"SELECT MIN(delivery_next_at) AS at FROM topic_questions WHERE delivery_state = 'pending' AND delivery_next_at IS NOT NULL",
+			)
+			.get() as { at: string | null }
+		return row.at ? new Date(row.at) : null
+	}
+
+	/** Take a pending delivery for sending; false when someone else took it or it is no longer pending. */
+	claimDelivery(questionId: number): boolean {
+		const info = this.db
+			.prepare("UPDATE topic_questions SET delivery_state = 'sending' WHERE id = ? AND delivery_state = 'pending'")
+			.run(questionId)
+		return info.changes > 0
+	}
+
+	/** Record how a delivery ended (or when to retry); a final outcome is a `topic.delivery` live event. */
+	finishDelivery(questionId: number, outcome: TopicDeliveryOutcome, now: Date): void {
+		const at = now.toISOString()
+		const detail = outcome.detail === null ? null : clean(outcome.detail, 300)
+		this.transaction(() => {
+			const row = this.requireQuestion(questionId)
+			if (row.delivery_state !== 'sending') return
+			if (outcome.state === 'retry') {
+				this.db
+					.prepare(
+						`UPDATE topic_questions SET delivery_state = 'pending', delivery_detail = ?,
+						   delivery_attempts = delivery_attempts + 1, delivery_next_at = ?
+						 WHERE id = ?`,
+					)
+					.run(detail, outcome.at.toISOString(), questionId)
+				return
+			}
+			this.db
+				.prepare(
+					`UPDATE topic_questions SET delivery_state = ?, delivery_detail = ?, delivery_attempts = delivery_attempts + 1,
+					   delivery_next_at = NULL, delivery_at = ?
+					 WHERE id = ?`,
+				)
+				.run(outcome.state, detail, at, questionId)
+			const topic = this.requireRow(row.topic_id)
+			const words = {
+				delivered: 'Answer typed into the asking agent’s terminal',
+				queued: 'Answer queued for the asking agent (typed when its turn ends)',
+				failed: 'Answer not delivered to the asking agent',
+				unconfirmed: 'Answer may not have reached the asking agent',
+			}[outcome.state]
+			this.insertEvent(row.topic_id, 'agent', `${words}${detail ? `: ${detail}` : ''} (#${row.id})`, 'Helm', at)
+			this.emit('topic.delivery', topic, {
+				at,
+				author: 'Helm',
+				text: detail ? `${words}: ${detail}` : words,
+				question: row.id,
+				terminal: row.terminal ?? null,
+				detail: { outcome: outcome.state, reason: detail, askedBy: row.asked_by },
+			})
+		})
+	}
+
+	/** After a restart: a delivery left `sending` may have been typed; never send it twice. */
+	recoverDeliveries(now: Date): number {
+		const rows = this.db.prepare("SELECT id FROM topic_questions WHERE delivery_state = 'sending'").all() as {
+			id: number
+		}[]
+		for (const { id } of rows)
+			this.finishDelivery(id, { state: 'unconfirmed', detail: 'Helm restarted while sending it' }, now)
+		return rows.length
 	}
 
 	private row(ref: string | number): TopicRow | null {

@@ -3,7 +3,7 @@
 // profile), stored in Helm's DB; the vault gets a generated copy (mirror.ts). docs/plans/topics/proposal.md.
 // Import-light: the CLI, the daemon and (type-only) the renderer share it.
 import { z } from 'zod'
-import { SIGNAL_TOPIC_SLUG, signalAskLinkUrl } from '../signals/contract.js'
+import { SIGNAL_TERMINAL_ID, SIGNAL_TOPIC_SLUG, signalAskLinkUrl } from '../signals/contract.js'
 
 export const TOPIC_STATUSES = ['active', 'paused', 'done'] as const
 export type TopicStatus = (typeof TOPIC_STATUSES)[number]
@@ -118,6 +118,25 @@ export interface TopicQuestion {
 	askedAt: string
 	resolvedAt: string | null
 	resolvedBy: string | null
+	/** The Okena terminal of the agent waiting on it (`helm topic ask --terminal`): the answer is typed there. */
+	terminal: string | null
+	/** How the answer reached that terminal; null when nothing is (or was) delivered. */
+	delivery: TopicQuestionDelivery | null
+}
+
+/**
+ * Typing an answer into the asking agent's terminal: `pending` (waiting, or retrying after Okena
+ * refused), `sending`, then `delivered` (typed in), `queued` (Okena holds it until the agent's turn
+ * ends), `failed` (never reached it: `detail` says why) or `unconfirmed` (may or may not have).
+ */
+export const TOPIC_DELIVERY_STATES = ['pending', 'sending', 'delivered', 'queued', 'failed', 'unconfirmed'] as const
+export type TopicDeliveryState = (typeof TOPIC_DELIVERY_STATES)[number]
+
+export interface TopicQuestionDelivery {
+	state: TopicDeliveryState
+	detail: string | null
+	attempts: number
+	at: string | null
 }
 
 export interface TopicDecision {
@@ -437,6 +456,16 @@ export const topicAskSchema = z
 		text: z.string().trim().min(1).max(TOPIC_LIMITS.question),
 		for: z.enum(TOPIC_QUESTION_FOR),
 		source: line(TOPIC_LIMITS.source).optional(),
+		/** The asking agent's Okena terminal (a UUID): Helm types the answer there. */
+		terminal: z.string().regex(SIGNAL_TERMINAL_ID, 'An Okena terminal id (a UUID)').optional(),
+		/**
+		 * The asking agent's Claude session (`--deliver`: `$CLAUDE_CODE_SESSION_ID`). The answer is typed only
+		 * while that session still runs in the terminal, never into another agent that took the pane over.
+		 */
+		session: z
+			.string()
+			.regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/, 'A Claude session id')
+			.optional(),
 		by,
 	})
 	.strict()

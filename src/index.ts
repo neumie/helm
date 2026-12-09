@@ -5,6 +5,8 @@ import { ResidentLeaseManager } from './auth/scoped-capability.js'
 import { unknownConfigPaths } from './config-document.js'
 import { loadConfig } from './config.js'
 import { DB, migrateProfileDatabasesToShared } from './db/client.js'
+import { TopicAnswerDelivery } from './events/terminal-delivery.js'
+import { OkenaClient } from './extensions/okena/client.js'
 import { DeployWatcher } from './github/deploy-watcher.js'
 import { GhIssueClient } from './github/issues.js'
 import { ItemEnricher } from './items/enricher.js'
@@ -121,6 +123,16 @@ async function main() {
 	// Topics: live worktrees/PRs/tasks around each topic, read-only, in memory.
 	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
 	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
+	// Answers to Topic questions bound to an Okena terminal are typed into it (docs/live-events.md).
+	const okena = new OkenaClient()
+	const topicAnswerDelivery = new TopicAnswerDelivery({
+		store: db.topics,
+		events: db.events,
+		clients: () => {
+			const ids = okena.profileIds()
+			return ids.length > 0 ? ids.map(id => okena.forProfile(id)) : [okena]
+		},
+	})
 	const signalsWatcher = new SignalsWatcher(config, db, {
 		github: createGithubSignalReader(config),
 		mail: createMailSignalReader(config),
@@ -233,6 +245,7 @@ async function main() {
 	signalsWatcher.start()
 	topicsObserver.start()
 	topicsMirror.start()
+	topicAnswerDelivery.start()
 
 	// Graceful shutdown. Enricher/Drainer/HTTP do not yet expose a complete
 	// admission-and-drain contract, so SQLite deliberately remains open until
@@ -254,6 +267,7 @@ async function main() {
 				signalsWatcher.stop(),
 				topicsObserver.stop(),
 				topicsMirror.stop(),
+				topicAnswerDelivery.stop(),
 			])
 			process.exit(0)
 		})()

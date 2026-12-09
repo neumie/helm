@@ -21,7 +21,7 @@ import {
 	type TopicsSnapshot,
 } from '../topics/contract.js'
 import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
-import { okenaTerminalNameFromCli } from './signal.js'
+import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
 export const TOPIC_HELP = `Usage: helm topic <command> [options]
 
@@ -40,7 +40,10 @@ Commands:
   next SLUG "TEXT"         Set the next step
   ask SLUG "QUESTION"      Open a question (--for jakub|others, default
                            jakub; --source "P6"). A question for Jakub also
-                           shows in Signals; his reply there answers it
+                           shows in Signals; his reply there answers it.
+                           --deliver: Helm types the answer into this Okena
+                           terminal ($OKENA_TERMINAL_ID); --terminal ID: into
+                           that one. Or wait with helm events wait
   answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask)
   drop SLUG QID            Drop a question no longer relevant (--reason)
   decide SLUG "TEXT"       Record a decision (--at 2026-12-04, --source
@@ -77,6 +80,8 @@ export interface TopicCliDeps {
 	fetch?: typeof fetch
 	/** The Okena name of terminal `id` (the default --by); defaults to `okena term ls --json`. */
 	okenaTerminalName?(terminalId: string): Promise<string | null>
+	/** `okena term ls --json` output (checks `--terminal`); null when Okena cannot be asked. */
+	okenaTerminalList?(): Promise<string | null>
 	readStdin?(): Promise<string>
 }
 
@@ -100,8 +105,9 @@ const VALUE_OPTIONS = new Set([
 	'--question',
 	'--label',
 	'--kind',
+	'--terminal',
 ])
-const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--help', '-h'])
+const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--help', '-h'])
 
 const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	ls: new Set(['--json', '--all']),
@@ -120,7 +126,7 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 		'--turn',
 	]),
 	next: new Set(['--json', '--by']),
-	ask: new Set(['--json', '--by', '--for', '--source']),
+	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver']),
 	answer: new Set(['--json', '--by']),
 	drop: new Set(['--json', '--by', '--reason']),
 	decide: new Set(['--json', '--by', '--at', '--source', '--question']),
@@ -208,7 +214,12 @@ function lsLines(snapshot: TopicsSnapshot): string[] {
 
 function questionLine(q: TopicQuestion): string {
 	const tail = q.state === 'open' ? '' : q.state === 'answered' ? ` → ${safe(q.answer, 160)}` : ' (dropped)'
-	return `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}`
+	const delivery = q.delivery
+		? ` · to terminal: ${q.delivery.state}${q.delivery.detail ? ` (${safe(q.delivery.detail, 120)})` : ''}`
+		: q.terminal && q.state === 'open'
+			? ' · answer goes to its terminal'
+			: ''
+	return `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}${delivery}`
 }
 
 function showLines(topic: TopicDetail): string[] {
@@ -320,6 +331,41 @@ async function byValue(parsed: ParsedArgs, deps: TopicCliDeps): Promise<string |
 	return name ? safe(name, 80) : undefined
 }
 
+/** `--terminal ID` (must be open in Okena now) or `--deliver` (this terminal): where the answer is typed. */
+async function deliveryTerminal(
+	parsed: ParsedArgs,
+	deps: TopicCliDeps,
+): Promise<{ terminal?: string; session?: string }> {
+	const env = deps.env ?? process.env
+	const given = parsed.values.get('--terminal')?.trim()
+	if (given !== undefined && parsed.flags.has('--deliver'))
+		throw new UsageError('Use --deliver (this terminal) or --terminal ID, not both')
+	if (parsed.flags.has('--deliver')) {
+		const own = env.OKENA_TERMINAL_ID?.trim()
+		if (!own || !SIGNAL_TERMINAL_ID.test(own))
+			throw new UsageError('--deliver needs an Okena terminal ($OKENA_TERMINAL_ID is not set); pass --terminal ID')
+		// This agent's own Claude session: the answer is typed only while it still runs there.
+		const session = env.CLAUDE_CODE_SESSION_ID?.trim()
+		return {
+			terminal: own.toLowerCase(),
+			...(session && /^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(session) ? { session } : {}),
+		}
+	}
+	if (given === undefined) return {}
+	if (!SIGNAL_TERMINAL_ID.test(given))
+		throw new UsageError(`--terminal must be an Okena terminal id (a UUID; got ${safe(given, 60)})`)
+	const terminal = given.toLowerCase()
+	const stdout = await (deps.okenaTerminalList ?? (() => okenaTerminalListFromCli(env)))().catch(() => null)
+	const found = stdout === null ? null : okenaTerminalLookup(stdout, terminal)
+	if (found === null)
+		throw new UsageError('--terminal: could not list Okena terminals (okena term ls --json); is Okena running?')
+	if (!found.listed)
+		throw new UsageError(
+			`--terminal: Okena has no open terminal ${terminal}: it was closed, or its worktree removed. Pass a terminal that is open now (okena term ls), or leave --terminal out`,
+		)
+	return { terminal }
+}
+
 function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
 }
@@ -410,11 +456,15 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						text: textArg(parsed, 2, 'question text'),
 						for: oneOfOption('--for', parsed.values.get('--for'), TOPIC_QUESTION_FOR) ?? 'jakub',
 						source: parsed.values.get('--source'),
+						...(await deliveryTerminal(parsed, deps)),
 						by: await byValue(parsed, deps),
 					}),
 				)
 				await print(question, [
 					`Question #${question.id} open in ${slug}${question.signalId ? ` (Signals #${question.signalId})` : ''}.`,
+					question.terminal
+						? `The answer will be typed into Okena terminal ${question.terminal}.`
+						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${slug} --question ${question.id}`,
 				])
 				return 0
 			}
