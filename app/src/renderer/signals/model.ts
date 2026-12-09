@@ -100,11 +100,30 @@ const byActivity = (a: SignalThread, b: SignalThread): number =>
 const MUTED_REASON = 'sender muted'
 
 /**
- * Which section a thread is listed in, or null: done more than a day ago, or closed by muting its
- * sender (Filtered mail lists that mail instead). An agent answer Jakub has not closed is listed in
- * Needs you, set apart only by its ↳ glyph (it never counts there: `needsYouCount`).
+ * Thread key prefix of a Topic question's ask (`TOPIC_QUESTION_ASK_PREFIX` in src/signals/contract.ts;
+ * tests/helm-signals-model.test.ts maps the real one). Jakub reads and answers those in Topics only
+ * (2026-12-09), so no Signals section lists them, open or done.
+ */
+const TOPIC_QUESTION_ASK_PREFIX = 'agent:topic:'
+
+/** A Topic question's bridged ask: never listed in Signals (see TOPIC_QUESTION_ASK_PREFIX). */
+export function isTopicQuestionAsk(thread: Pick<SignalThread, 'source' | 'threadKey'>): boolean {
+	return thread.source === 'agent' && thread.threadKey.startsWith(TOPIC_QUESTION_ASK_PREFIX)
+}
+
+/** Topic questions still waiting on Jakub, for the D31 "N questions in Topics" proposals. */
+export function topicQuestionCount(threads: readonly SignalThread[]): number {
+	return threads.filter(thread => isTopicQuestionAsk(thread) && thread.state !== 'done').length
+}
+
+/**
+ * Which section a thread is listed in, or null: done more than a day ago, closed by muting its
+ * sender (Filtered mail lists that mail instead), or a Topic question's ask (Topics lists it). An
+ * agent answer Jakub has not closed is listed in Needs you, set apart only by its ↳ glyph (it never
+ * counts there: `needsYouCount`).
  */
 export function signalSection(thread: SignalThread, now: number): SignalSection | null {
+	if (isTopicQuestionAsk(thread)) return null
 	if (thread.state === 'snoozed') return 'snoozed'
 	if (thread.state === 'done')
 		return now - time(thread.updatedAt) <= DAY && thread.closedReason !== MUTED_REASON ? 'done' : null

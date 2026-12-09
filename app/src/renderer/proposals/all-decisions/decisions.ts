@@ -87,4 +87,20 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D31',
+		name: 'Otázky z témat v Signals',
+		intro:
+			'Otázky z témat pro tebe (helm topic ask --for jakub) už v Signals nejsou: čtou se a odpovídá se na ně v Tématech. Má o nich Signals aspoň něco říct?',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D31 Topic questions in Signals',
+				decision: 'D31',
+				topic: 'Desktop: sloupec Signals',
+				question: 'Co má Signals ukázat o otázkách, které jsou v Tématech?',
+				height: 760,
+			},
+		],
+	},
 ]
