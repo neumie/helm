@@ -76,9 +76,13 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	 */
 	const writer = (c: Context, by: string | undefined) => {
 		if (isJakub(c)) return 'Jakub'
-		if (by !== undefined && /^jakub$/i.test(by.trim()))
+		if (by === undefined) return by
+		// Invisible format characters (zero-width, bidi) and compatibility forms cannot dress a name
+		// up as Jakub: compare the name as it would read.
+		const visible = by.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu, '')
+		if (/^jakub$/i.test(visible.replace(/\s+/g, '')))
 			throw new TopicInvalidError('Only Helm writes as Jakub; give your own name with --by')
-		return by
+		return visible
 	}
 
 	const parseBody = async <T>(c: Context, schema: z.ZodType<T>): Promise<{ data: T } | { error: Response }> => {

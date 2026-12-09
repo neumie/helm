@@ -304,14 +304,31 @@ export function columnTurn(column: string | null | undefined): TopicTurn | null 
 
 /** Match a branch glob (`*` = any run, `?` = one character; case-sensitive) against a branch. */
 export function branchMatches(glob: string, branch: string): boolean {
-	if (glob === '' || branch === '') return false
-	let pattern = '^'
-	for (const char of glob) {
-		if (char === '*') pattern += '.*'
-		else if (char === '?') pattern += '.'
-		else pattern += char.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+	if (glob === '' || branch === '' || glob.length > 255 || branch.length > 255) return false
+	// Greedy matcher that backtracks only to the last `*`: O(glob × branch), never exponential
+	// (a regex with several `.*` can backtrack exponentially on a long branch name).
+	const g = [...glob]
+	const b = [...branch]
+	let gi = 0
+	let bi = 0
+	let star = -1
+	let mark = 0
+	while (bi < b.length) {
+		if (gi < g.length && (g[gi] === '?' || (g[gi] !== '*' && g[gi] === b[bi]))) {
+			gi += 1
+			bi += 1
+		} else if (gi < g.length && g[gi] === '*') {
+			star = gi
+			mark = bi
+			gi += 1
+		} else if (star !== -1) {
+			gi = star + 1
+			mark += 1
+			bi = mark
+		} else return false
 	}
-	return new RegExp(`${pattern}$`).test(branch)
+	while (gi < g.length && g[gi] === '*') gi += 1
+	return gi === g.length
 }
 
 const GITHUB_PR = /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/pull\/(\d{1,9})\/?$/

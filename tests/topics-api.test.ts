@@ -246,9 +246,11 @@ test('live source feeds the summary; a link change asks it to refresh', async ()
 test('only Helm writes as Jakub; topic: ask keys are reserved for Topics', async () => {
 	await withApp(async ({ cli, app }) => {
 		await cli(['add', 'udrzba', '--title', 'Údržba'])
-		const r = await cli(['decide', 'udrzba', 'Varianta b', '--by', ' jakub '])
-		assert.equal(r.code, 1)
-		assert.match(r.err, /Only Helm writes as Jakub/)
+		for (const by of [' jakub ', 'Ja\u200bkub', '\u202eJakub', 'Ｊａｋｕｂ']) {
+			const r = await cli(['decide', 'udrzba', 'Varianta b', '--by', by])
+			assert.equal(r.code, 1, by)
+			assert.match(r.err, /Only Helm writes as Jakub/)
+		}
 		const res = await app.request('/api/signals/asks', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },

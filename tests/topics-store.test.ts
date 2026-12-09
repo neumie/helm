@@ -322,6 +322,10 @@ test('columnTurn and branchMatches', () => {
 	assert.equal(branchMatches('feat.topics', 'featXtopics'), false)
 	assert.equal(branchMatches('fix/?', 'fix/a'), true)
 	assert.equal(branchMatches('', 'x'), false)
+	assert.equal(branchMatches('a*b*c', 'abc'), true)
+	assert.equal(branchMatches('*a*a*a*a*a*a*b', 'a'.repeat(200)), false)
+	assert.equal(branchMatches('**', 'x'), true)
+	assert.equal(branchMatches('*-design', 'p6-design-design'), true)
 })
 
 test('cleanTopicLinkRef per kind', () => {
