@@ -3,7 +3,7 @@
 // profile), stored in Helm's DB; the vault gets a generated copy (mirror.ts). docs/plans/topics/proposal.md.
 // Import-light: the CLI, the daemon and (type-only) the renderer share it.
 import { z } from 'zod'
-import { signalAskLinkUrl } from '../signals/contract.js'
+import { SIGNAL_TOPIC_SLUG, signalAskLinkUrl } from '../signals/contract.js'
 
 export const TOPIC_STATUSES = ['active', 'paused', 'done'] as const
 export type TopicStatus = (typeof TOPIC_STATUSES)[number]
@@ -50,7 +50,7 @@ export const TOPIC_LOG_KINDS = ['note', 'meeting', 'agent'] as const
 export type TopicLogKind = (typeof TOPIC_LOG_KINDS)[number]
 
 /** A topic's slug: lowercase kebab-case, 1–48 characters. Also the mirror's file name. */
-export const TOPIC_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
+export const TOPIC_SLUG = SIGNAL_TOPIC_SLUG
 
 export const TOPIC_LIMITS = {
 	title: 120,

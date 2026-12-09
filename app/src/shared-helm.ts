@@ -821,6 +821,8 @@ export interface SignalThread {
 	links: string[]
 	/** Agent asks only ([] otherwise): quick answers the agent offered; absent from daemons before them. */
 	choices?: string[]
+	/** Agent asks and answers only: the Topic slug it belongs to; absent from older daemons. */
+	topic?: string | null
 	askTerminal: string | null
 	/** Agent asks only: Jakub's answer, kept on the thread whether or not it was delivered. */
 	reply: string | null

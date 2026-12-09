@@ -77,6 +77,7 @@ import { sameFilesystemPath } from '../../util/path-identity.js'
 import { defaultDaemonControl, scheduleDaemonRestart } from '../restart.js'
 import type { DaemonControl } from '../restart.js'
 import { type SignalRouteDependencies, signalRoutes } from './signals.js'
+import { type TopicRouteDependencies, topicRoutes } from './topics.js'
 
 // Generic task ingest (e.g. an email tied to a project): a self-contained task
 // with its content captured up front (no live provider to re-poll). Attachments
@@ -111,6 +112,8 @@ export interface ProfileContext {
 	knowledge?: KnowledgeIntegration
 	/** Signals poller (manual poll trigger + source health); the store is always `db.signals`. */
 	signals?: SignalRouteDependencies
+	/** Topics observer (live worktrees/PRs/tasks) and the vault mirror; the store is always `db.topics`. */
+	topics?: TopicRouteDependencies
 }
 
 const ingestSchema = z
@@ -2305,6 +2308,9 @@ export function apiRoutes({
 			},
 		),
 	)
+
+	// Topics: long-running work (state, questions, decisions, links, history). Global like Signals.
+	api.route('/topics', topicRoutes(db, { ...profileContext?.topics, controlAuthorized: localControlAuthorized }))
 
 	api.post('/poll/watch', async c => {
 		const body = await c.req.json().catch(() => null)

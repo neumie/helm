@@ -1,0 +1,67 @@
+// A question for Jakub lives in its Topic and also shows in Signals as an agent ask (key
+// `topic:<slug>:q<id>`), so it reaches him where he already looks. Answering in either closes both:
+// a reply to the ask answers the question and closes the ask; answering or dropping the question in
+// Topics closes the ask. Closing the ask without a reply leaves the question open in its Topic.
+import { oneLine } from '../agent-dock/text.js'
+import type { DB } from '../db/client.js'
+import { SIGNAL_LIMITS, type SignalThread } from '../signals/contract.js'
+import type { Topic, TopicQuestion } from './contract.js'
+
+/** The Signals ask key of a Topic question. */
+export function topicQuestionAskKey(slug: string, questionId: number): string {
+	return `topic:${slug}:q${questionId}`
+}
+
+/** Closed reason words used when Topics closed the ask (shown in Done today). */
+export const TOPIC_ASK_ANSWERED_NOTE = 'answered in Topics'
+export const TOPIC_ASK_DROPPED_NOTE = 'question dropped in Topics'
+
+/**
+ * File (or refresh) the Signals ask that carries a question for Jakub and remember it on the
+ * question. Best effort: when Signals refuses (too many open asks) the question stays in its Topic
+ * without an ask, and null is returned.
+ */
+export function fileQuestionAsk(db: DB, topic: Topic, question: TopicQuestion, now: Date): SignalThread | null {
+	if (question.for !== 'jakub' || question.state !== 'open') return null
+	const firstLine = question.text.split('\n', 1)[0] ?? question.text
+	const title = oneLine(firstLine, SIGNAL_LIMITS.askTitle)
+	const rest = question.text === firstLine && firstLine.length <= SIGNAL_LIMITS.askTitle ? '' : question.text
+	const context = [`Topic: ${topic.title}`, question.source ? `From: ${question.source}` : '']
+		.filter(Boolean)
+		.join(' · ')
+	const body = [rest, context].filter(Boolean).join('\n\n')
+	try {
+		const { thread } = db.signals.upsertAsk(
+			{
+				key: topicQuestionAskKey(topic.slug, question.id),
+				title,
+				body: body.slice(0, SIGNAL_LIMITS.askBody),
+				from: question.askedBy || 'agent',
+				topic: topic.slug,
+			},
+			now,
+		)
+		db.topics.setQuestionSignal(question.id, thread.id)
+		return thread
+	} catch {
+		return null
+	}
+}
+
+/** After Jakub replied to a Signals ask: answer its Topic question (if any) and close the ask. */
+export function answerQuestionFromSignal(db: DB, thread: SignalThread, now: Date): TopicQuestion | null {
+	if (thread.source !== 'agent' || thread.reply === null) return null
+	const question = db.topics.questionBySignal(thread.id)
+	if (!question || question.state !== 'open') return null
+	const answered = db.topics.answer(question.id, thread.reply, 'Jakub', now)
+	if (thread.state !== 'done') db.signals.done(thread.id, undefined, now, 'jakub')
+	return answered
+}
+
+/** After a Topic question was answered or dropped: close its Signals ask, if still open. */
+export function closeQuestionAsk(db: DB, question: TopicQuestion, now: Date, by: 'jakub' | 'agent'): void {
+	if (question.signalId === null) return
+	const thread = db.signals.get(question.signalId)
+	if (!thread || thread.state === 'done') return
+	db.signals.done(thread.id, question.state === 'dropped' ? TOPIC_ASK_DROPPED_NOTE : TOPIC_ASK_ANSWERED_NOTE, now, by)
+}

@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { Hono } from 'hono'
+import { runTopicCli } from '../src/cli/topic.js'
+import { DB } from '../src/db/client.js'
+import { signalRoutes } from '../src/server/routes/signals.js'
+import { type TopicRouteDependencies, topicRoutes } from '../src/server/routes/topics.js'
+import type { TopicDetail, TopicsSnapshot } from '../src/topics/contract.js'
+import { EMPTY_TOPIC_LIVE } from '../src/topics/contract.js'
+import { TOPIC_ASK_ANSWERED_NOTE, topicQuestionAskKey } from '../src/topics/signals-bridge.js'
+
+const T0 = new Date('2026-12-09T09:00:00.000Z')
+const JAKUB = 'x-test-jakub'
+
+async function withApp(
+	run: (ctx: {
+		db: DB
+		app: Hono
+		changed: string[]
+		cli: (args: string[]) => Promise<{ code: number; out: string; err: string }>
+	}) => Promise<void>,
+	deps: Partial<TopicRouteDependencies> = {},
+) {
+	const root = mkdtempSync(join(tmpdir(), 'helm-topics-api-'))
+	const db = new DB(join(root, 'helm.db'), 'alpha')
+	const changed: string[] = []
+	const controlAuthorized = (c: { req: { header(name: string): string | undefined } }) => c.req.header(JAKUB) === '1'
+	const app = new Hono()
+	app.route(
+		'/api/topics',
+		topicRoutes(db, { now: () => T0, onChanged: slug => changed.push(slug), controlAuthorized, ...deps }),
+	)
+	app.route(
+		'/api/signals',
+		signalRoutes(db, {
+			watcher: { requestPoll() {}, restartPoll() {}, health: (s: unknown) => s } as never,
+			controlAuthorized,
+			now: () => T0,
+		}),
+	)
+	const cli = async (args: string[]) => {
+		const out: string[] = []
+		const err: string[] = []
+		const code = await runTopicCli([...args, '--url', 'http://helm.test'], {
+			out: line => {
+				out.push(line)
+			},
+			err: line => {
+				err.push(line)
+			},
+			env: {},
+			fetch: ((input: string, init?: RequestInit) => app.request(input, init)) as typeof fetch,
+		})
+		return { code, out: out.join('\n'), err: err.join('\n') }
+	}
+	try {
+		await run({ db, app, changed, cli })
+	} finally {
+		db.close()
+		rmSync(root, { recursive: true, force: true })
+	}
+}
+
+async function json<T>(res: Response): Promise<T> {
+	const body = (await res.json()) as { data: T; error?: string }
+	return body.data
+}
+
+test('CLI and routes: add, set, ask, decide, link, log, ls, show', async () => {
+	await withApp(async ({ cli, db, changed }) => {
+		let r = await cli(['add', 'udrzba', '--title', 'Údržba & Servis', '--area', 'JVS', '--by', 'dispatcher'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /Added topic udrzba/)
+		r = await cli(['next', 'udrzba', 'Promítnout call do P6'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['set', 'udrzba', '--waiting-on', 'JVS', '--state', 'Spec hotová, implementace ne.'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['ask', 'udrzba', 'Název 4. stavu?', '--for', 'others', '--source', 'spec Q1'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['decide', 'udrzba', 'Notifikace pryč z MVP', '--at', '2026-12-04', '--source', 'call'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['link', 'udrzba', 'branch', '*udrzba*', '--label', 'worktrees'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['log', 'udrzba', 'Call s JVS', '--meeting', '--at', '2026-12-04T09:00:00Z'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /Logged meeting/)
+
+		r = await cli(['ls'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /udrzba\s+OTHERS\s+Údržba & Servis/)
+		assert.match(r.out, /Waiting on JVS: 1 question/)
+		assert.match(r.out, /next: Promítnout call do P6/)
+
+		r = await cli(['show', 'udrzba'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /OPEN QUESTIONS\n {2}#1 \[others\] spec Q1: Název 4\. stavu\?/)
+		assert.match(r.out, /DECISIONS\n {2}2026-12-04 {2}Notifikace pryč z MVP \(call\)/)
+		assert.match(r.out, /#1 branch {2}\*udrzba\* \(worktrees\)/)
+		assert.match(r.out, /meeting\s+Call s JVS · agent/)
+
+		r = await cli(['show', 'udrzba', '--json'])
+		const detail = JSON.parse(r.out) as TopicDetail
+		assert.equal(detail.turn.turn, 'others')
+		assert.equal(detail.decisions[0]?.at, '2026-12-04T00:00:00.000Z')
+		assert.ok(changed.length >= 6)
+		assert.ok(changed.every(slug => slug === 'udrzba'))
+		assert.equal(db.topics.events(detail.id).find(event => event.kind === 'created')?.source, 'dispatcher')
+	})
+})
+
+test('CLI errors: unknown topic 404, bad option, bad link, duplicate slug', async () => {
+	await withApp(async ({ cli }) => {
+		let r = await cli(['show', 'nope'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /Topic nope not found/)
+		r = await cli(['ls', '--title', 'x'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /--title does not apply to helm topic ls/)
+		await cli(['add', 'x', '--title', 'X'])
+		r = await cli(['add', 'x', '--title', 'X'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /already exists/)
+		r = await cli(['link', 'x', 'pr', 'https://evil.example/pull/1'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /Not a pr link/)
+		r = await cli(['set', 'x', '--turn', 'nobody'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /--turn: one of jakub, agent, others, idle, auto/)
+	})
+})
+
+test('a question for Jakub shows in Signals; his reply there answers it and closes the ask', async () => {
+	await withApp(async ({ cli, db, app }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba'])
+		const r = await cli(['ask', 'udrzba', 'Žlutá v semaforu?', '--source', 'P6', '--by', 'dispatcher'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /Question #1 open in udrzba \(Signals #\d+\)/)
+		const ask = db.signals.getAskByKey(topicQuestionAskKey('udrzba', 1))
+		assert.ok(ask)
+		assert.equal(ask.topic, 'udrzba')
+		assert.equal(ask.title, 'Žlutá v semaforu?')
+		assert.equal(ask.actor, 'dispatcher')
+		assert.match(ask.body ?? '', /Topic: Údržba · From: P6/)
+		// It counts once, as a question, not as an extra ask.
+		const before = await json<TopicsSnapshot>(await app.request('/api/topics'))
+		assert.equal(before.topics[0]?.turn.text, 'You: 1 question')
+
+		// Only Helm records Jakub's reply.
+		const refused = await app.request(`/api/signals/${ask.id}/reply`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ text: 'Jen pro semafor' }),
+		})
+		assert.equal(refused.status, 401)
+		const res = await app.request(`/api/signals/${ask.id}/reply`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', [JAKUB]: '1' },
+			body: JSON.stringify({ text: 'Jen pro semafor' }),
+		})
+		assert.equal(res.status, 200)
+		const thread = await json<{ state: string; closedBy: string | null }>(res)
+		assert.equal(thread.state, 'done')
+		assert.equal(thread.closedBy, 'jakub')
+		const question = db.topics.question(1)
+		assert.equal(question?.state, 'answered')
+		assert.equal(question?.answer, 'Jen pro semafor')
+		assert.equal(question?.resolvedBy, 'Jakub')
+		const after = await json<TopicsSnapshot>(await app.request('/api/topics'))
+		assert.equal(after.topics[0]?.turn.turn, 'idle')
+	})
+})
+
+test('answering in Topics closes the Signals ask; Jakub asking in Helm files no ask', async () => {
+	await withApp(async ({ cli, db, app }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba'])
+		await cli(['ask', 'udrzba', 'Varianta b, nebo c?'])
+		const ask = db.signals.getAskByKey(topicQuestionAskKey('udrzba', 1))
+		assert.ok(ask)
+		const r = await cli(['decide', 'udrzba', 'Varianta b', '--question', '1'])
+		assert.equal(r.code, 0, r.err)
+		const closed = db.signals.get(ask.id)
+		assert.equal(closed?.state, 'done')
+		assert.equal(closed?.note, TOPIC_ASK_ANSWERED_NOTE)
+		assert.equal(db.topics.question(1)?.answer, 'Varianta b')
+
+		const res = await app.request('/api/topics/udrzba/questions', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', [JAKUB]: '1' },
+			body: JSON.stringify({ text: 'Zeptat se Petra?', for: 'jakub' }),
+		})
+		assert.equal(res.status, 201)
+		const question = await json<{ id: number; signalId: number | null; askedBy: string }>(res)
+		assert.equal(question.signalId, null)
+		assert.equal(question.askedBy, 'Jakub')
+
+		await cli(['ask', 'udrzba', 'Zahodit?'])
+		const third = db.signals.getAskByKey(topicQuestionAskKey('udrzba', 3))
+		assert.ok(third)
+		assert.equal((await cli(['drop', 'udrzba', '3', '--reason', 'neaktuální'])).code, 0)
+		assert.equal(db.signals.get(third.id)?.state, 'done')
+	})
+})
+
+test('helm signal add --topic counts as an open ask of that topic', async () => {
+	await withApp(async ({ cli, db, app }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba'])
+		db.signals.upsertAsk({ title: 'Pick a variant', key: 'udrzba-d29', topic: 'udrzba' }, T0)
+		db.signals.upsertAsk({ title: 'Unrelated', key: 'other' }, T0)
+		const snapshot = await json<TopicsSnapshot>(await app.request('/api/topics'))
+		assert.equal(snapshot.topics[0]?.live.asks, 1)
+		assert.equal(snapshot.topics[0]?.turn.text, 'You: 1 ask')
+	})
+})
+
+test('live source feeds the summary; a link change asks it to refresh', async () => {
+	let refreshed = 0
+	await withApp(
+		async ({ cli, app }) => {
+			await cli(['add', 'udrzba', '--title', 'Údržba'])
+			await cli(['link', 'udrzba', 'branch', '*udrzba*'])
+			assert.equal(refreshed, 1)
+			const snapshot = await json<TopicsSnapshot>(await app.request('/api/topics'))
+			assert.equal(snapshot.observedAt, T0.toISOString())
+			assert.equal(snapshot.topics[0]?.turn.text, 'Agent working')
+		},
+		{
+			live: {
+				live: (_topic, links) => ({
+					...EMPTY_TOPIC_LIVE,
+					worktrees: links.length
+						? [{ name: 'p6', branch: 'p6-udrzba', repo: 'crane', column: 'Agent', columnTurn: 'agent', working: true }]
+						: [],
+				}),
+				observedAt: () => T0.toISOString(),
+				refresh: () => {
+					refreshed += 1
+				},
+			},
+		},
+	)
+})

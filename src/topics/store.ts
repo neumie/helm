@@ -619,6 +619,22 @@ export class TopicStore {
 		).map(toLink)
 	}
 
+	/**
+	 * Open agent asks filed with `--topic`, per topic slug, not counting the asks that carry a Topic
+	 * question (those count as questions).
+	 */
+	openAskCounts(): Map<string, number> {
+		const rows = this.db
+			.prepare(
+				`SELECT topic, COUNT(*) AS n FROM signal_threads
+				 WHERE topic IS NOT NULL AND source = 'agent' AND kind = 'ask' AND state <> 'done'
+				   AND id NOT IN (SELECT signal_id FROM topic_questions WHERE signal_id IS NOT NULL)
+				 GROUP BY topic`,
+			)
+			.all() as { topic: string; n: number }[]
+		return new Map(rows.map(row => [row.topic, row.n]))
+	}
+
 	/** A history line written by hand (`helm topic log`). */
 	log(ref: string | number, input: TopicLog, now: Date): TopicEvent {
 		const at = now.toISOString()
