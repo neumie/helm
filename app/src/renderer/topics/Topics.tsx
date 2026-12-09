@@ -1,4 +1,4 @@
-// The Topics column (D29 B, design-system §3.27): a Signals | Topics switch in the column header, one
+// The Topics column (D29 B, design-system §3.31): a Signals | Topics switch in the column header, one
 // filled tile per topic grouped by area, and a topic page over the terminals (history on the left,
 // what waits on Jakub and what is live on the right). Reads through TopicsService; the only write is
 // Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask).

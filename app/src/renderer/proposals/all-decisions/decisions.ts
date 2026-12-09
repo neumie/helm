@@ -63,30 +63,4 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
-	{
-		decision: 'D29',
-		name: 'Témata (dlouhodobá práce) v Helmu',
-		intro:
-			'Téma = dlouhodobá práce typu Údržba: stav, další krok, čí je tah, otevřené otázky, rozhodnutí, živé worktrees, úkoly a meetingy. Datový model a plán jsou v docs/plans/topics/proposal.md.',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D29 Topics/Desktop',
-				decision: 'D29',
-				topic: 'Desktop',
-				question:
-					'Kde a jak mají témata v Helmu žít: jako pás v Signals (A), vlastní záložka s dlaždicemi (B), nebo stavový brief řazený podle tahu (C)?',
-				height: 820,
-			},
-			{
-				kind: 'stories',
-				title: 'Proposals/D29 Topics/Phone',
-				decision: 'D29',
-				topic: 'Telefon',
-				question:
-					'Stejná volba na telefonu (Helm Remote). Obvykle ber stejné písmeno jako u desktopu, pokud ti telefon nesedí jinak.',
-				height: 900,
-			},
-		],
-	},
 ]

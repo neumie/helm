@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { SignalsWorkspace } from '../signals/SignalsWorkspace'
 
 /**
- * Topics (§3.27, Jakub's pick D29 B 2026-12-09): the left column's header switches Signals | Topics.
+ * Topics (§3.31, Jakub's pick D29 B 2026-12-09): the left column's header switches Signals | Topics.
  * Topics lists one filled tile per topic, grouped by area: title, whose move it is (You in the warning
  * tone), the next step, then questions for you (?), worktrees (⎇, ● when an agent works), open pull
  * requests (◇) and tasks (□). A tile opens the topic page over the terminals: state and next step on

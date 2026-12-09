@@ -1,0 +1,135 @@
+// Topics in Helm Remote over the in-memory fixture host (topics-fixture.ts): the production
+// RemoteWorkspace, its controller and the pushed topic page with its desktop split (D29 phone B).
+// Fixture proof, not a daemon or a physical phone.
+import { type Page, expect, test } from '@playwright/test'
+import { openRemoteDestination } from './remote-navigation.js'
+
+const PHONE = { width: 390, height: 844 }
+const NARROW = { width: 320, height: 640 }
+const DESKTOP = { width: 1280, height: 844 }
+const UDRZBA = 'Údržba & Servis'
+
+const story = (id: string) => `/iframe.html?id=views-helm-remote-topics--${id}&viewMode=story`
+
+async function answers(page: Page) {
+	return page.evaluate(() => window.__remoteTopicsFixture?.answers.map(answer => ({ ...answer })) ?? [])
+}
+
+async function noHorizontalScroll(page: Page) {
+	const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+	expect(overflow).toBeLessThanOrEqual(0)
+}
+
+test('the drawer offers Topics; tiles group by area and carry whose move', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('tiles').replace('tiles', 'tiles&args=destination:sessions'))
+	await page.locator('.remote-navigation-trigger:visible').click()
+	const items = page.getByRole('dialog', { name: 'Navigation' }).getByRole('navigation', { name: 'Remote sections' })
+	await expect(items.getByRole('button')).toHaveText(['Sessions', 'Topics', 'Usage'])
+	await items.getByRole('button', { name: 'Topics' }).click()
+	const topics = page.getByRole('region', { name: 'Topics' })
+	await expect(topics.getByRole('heading', { name: 'Topics' })).toBeVisible()
+	await expect(topics.getByRole('region', { name: 'JVS' })).toBeVisible()
+	const tile = topics.locator('[data-topic-tile="udrzba"]')
+	await expect(tile).toContainText(UDRZBA)
+	await expect(tile).toHaveAttribute('data-turn', 'jakub')
+	await expect(tile.locator('[data-attention]')).toHaveText('? 3')
+	await expect(tile).toHaveAccessibleName(/You's move.*3 questions for you/)
+	await noHorizontalScroll(page)
+	await page.setViewportSize(NARROW)
+	await noHorizontalScroll(page)
+})
+
+test('a tile pushes the topic; Overview and History; Back returns to the tile', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('tiles'))
+	const topics = page.getByRole('region', { name: 'Topics' })
+	const tile = topics.locator('[data-topic-tile="udrzba"]')
+	await tile.click()
+	const topic = topics.getByRole('region', { name: UDRZBA })
+	await expect(topic.getByRole('heading', { name: UDRZBA })).toBeFocused()
+	// The tiles leave the screen on a phone.
+	await expect(topics.locator('.remote-topics-list')).toBeHidden()
+	await expect(topic.getByRole('region', { name: 'For you' }).locator('li')).toHaveCount(3)
+	await expect(topic.getByRole('region', { name: 'Waiting on others' })).toBeVisible()
+	await expect(topic.getByRole('region', { name: 'Decisions' })).toBeVisible()
+	await topic.getByRole('tab', { name: 'History' }).click()
+	await expect(topic.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true')
+	await topic.getByRole('button', { name: 'Decisions' }).click()
+	await expect(topic.locator('.remote-topic-events li').first()).toContainText('Decision')
+	await page.screenshot({ path: test.info().outputPath('topic-history.png') })
+	await page.goBack()
+	await expect(topics.locator('.remote-topics-list')).toBeVisible()
+	await expect(tile).toBeFocused()
+	await tile.click()
+	await page.keyboard.press('Escape')
+	await expect(tile).toBeFocused()
+})
+
+test('answering a question sends it once and the question leaves For you', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('topic'))
+	const topic = page.getByRole('region', { name: UDRZBA })
+	const forYou = topic.getByRole('region', { name: 'For you' })
+	await expect(forYou.locator('li')).toHaveCount(3)
+	await page.screenshot({ path: test.info().outputPath('topic-overview.png') })
+	const first = forYou.locator('[data-question="101"]')
+	await first.getByRole('button', { name: 'Answer' }).click()
+	const field = first.getByRole('textbox', { name: 'Your answer' })
+	await expect(field).toBeFocused()
+	await field.fill('Nová barva jen pro semafor')
+	await field.press('Meta+Enter')
+	await expect(forYou.locator('li')).toHaveCount(2)
+	const sent = await answers(page)
+	expect(sent).toHaveLength(1)
+	expect(sent[0]).toMatchObject({ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor' })
+})
+
+test('a stale answer says so; an unknown one is never retried', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('stale'))
+	let forYou = page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'For you' })
+	await forYou.locator('[data-question="101"]').getByRole('button', { name: 'Answer' }).click()
+	await forYou.getByRole('textbox', { name: 'Your answer' }).fill('a')
+	await forYou.getByRole('button', { name: 'Send' }).click()
+	await expect(forYou.locator('li')).toHaveCount(2)
+	await page.goto(story('unknown'))
+	forYou = page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'For you' })
+	const first = forYou.locator('[data-question="101"]')
+	await first.getByRole('button', { name: 'Answer' }).click()
+	await first.getByRole('textbox', { name: 'Your answer' }).fill('b')
+	await first.getByRole('button', { name: 'Send' }).click()
+	await expect(first.getByRole('status')).toHaveText('Not confirmed. Check the topic before answering again.')
+	await expect(first.getByRole('button', { name: 'Send' })).toBeDisabled()
+	expect(await answers(page)).toHaveLength(1)
+})
+
+test('read-only devices get no Answer; from 800px the tiles stay beside the topic', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('read-only'))
+	const topic = page.getByRole('region', { name: UDRZBA })
+	await expect(topic.getByRole('region', { name: 'For you' }).locator('li')).toHaveCount(3)
+	await expect(topic.getByRole('button', { name: 'Answer' })).toHaveCount(0)
+	await page.setViewportSize(DESKTOP)
+	await page.goto(story('tiles'))
+	const topics = page.getByRole('region', { name: 'Topics' })
+	await expect(topics.getByRole('heading', { name: 'Choose a topic' })).toBeVisible()
+	await topics.locator('[data-topic-tile="udrzba"]').click()
+	await expect(topics.locator('.remote-topics-list')).toBeVisible()
+	await expect(topics.locator('[data-topic-tile="udrzba"]')).toHaveAttribute('aria-current', 'true')
+	const list = await topics.locator('.remote-topics-list').boundingBox()
+	expect(list?.width).toBe(320)
+	await page.screenshot({ path: test.info().outputPath('topics-split.png') })
+})
+
+test('an empty host says how topics arrive; a host without Topics has no Topics item', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('empty'))
+	await expect(page.getByText('No topics. The dispatcher adds them with helm topic add.')).toBeVisible()
+	await page.goto(story('unsupported'))
+	await page.locator('.remote-navigation-trigger:visible').click()
+	const items = page.getByRole('dialog', { name: 'Navigation' }).getByRole('navigation', { name: 'Remote sections' })
+	await expect(items.getByRole('button')).toHaveText(['Sessions', 'Usage'])
+	await page.keyboard.press('Escape')
+	await openRemoteDestination(page, 'Usage')
+})

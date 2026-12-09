@@ -1,0 +1,230 @@
+// An in-memory Topics host for stories and browser tests (Storybook only, never production): the
+// desktop column's fixture topics (topics/topics-fixtures.ts) as the Remote host would serve them.
+// The daemon's own projection is src/topics/remote-projection.ts; this one only feeds the fixture.
+import type {
+	RemoteTopicDetail,
+	RemoteTopicResponse,
+	RemoteTopicSummary,
+	RemoteTopicsResponse,
+} from '../../../../src/remote/topics-protocol.js'
+import type { TopicDetail } from '../../shared-helm'
+import { tileCounts } from '../topics/model.js'
+import { topicDetailFixtures } from '../topics/topics-fixtures.js'
+import { RemoteTopicsError, type RemoteTransport } from './transport.js'
+
+export interface TopicsFixtureOptions {
+	hostEpoch?: string
+	latencyMs?: number
+	readOnly?: boolean
+	unsupported?: boolean
+	empty?: boolean
+	/** The next answer is refused as stale (the question was answered elsewhere). */
+	stale?: boolean
+	/** The next answer applies but its response is lost. */
+	unknown?: boolean
+}
+
+export interface TopicsFixtureAnswer {
+	slug: string
+	questionId: number
+	text: string
+	hostEpoch: string
+}
+
+const EPOCH = '00000000-0000-4000-8000-0000000000aa'
+const PULL_REQUEST = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/
+
+function summary(detail: TopicDetail): RemoteTopicSummary {
+	const counts = tileCounts(detail)
+	return {
+		slug: detail.slug,
+		title: detail.title,
+		area: detail.area,
+		status: detail.status,
+		turn: detail.turn.turn,
+		turnText: detail.turn.text,
+		next: detail.next,
+		updatedAt: detail.updatedAt,
+		questions: counts.questions,
+		worktrees: counts.worktrees,
+		working: detail.live.worktrees.filter(worktree => worktree.working).length,
+		pullRequests: counts.prs,
+		tasks: counts.tasks,
+	}
+}
+
+function detailOf(detail: TopicDetail): RemoteTopicDetail {
+	const head = summary(detail)
+	return {
+		slug: head.slug,
+		title: head.title,
+		area: head.area,
+		status: head.status,
+		turn: head.turn,
+		turnText: head.turnText,
+		next: head.next,
+		updatedAt: head.updatedAt,
+		state: detail.state,
+		waitingOn: detail.waitingOn,
+		counts: {
+			questions: head.questions,
+			worktrees: head.worktrees,
+			working: head.working,
+			pullRequests: head.pullRequests,
+			tasks: head.tasks,
+		},
+		questions: detail.questions
+			.filter(question => question.state === 'open')
+			.map(question => ({
+				id: question.id,
+				text: question.text,
+				for: question.for,
+				source: question.source,
+				askedBy: question.askedBy,
+				askedAt: question.askedAt,
+			})),
+		decisions: detail.decisions.map(decision => ({
+			text: decision.text,
+			by: decision.by,
+			at: decision.at,
+			source: decision.source,
+		})),
+		events: [...detail.events]
+			.reverse()
+			.map(event => ({ id: event.id, at: event.at, kind: event.kind, text: event.text, source: event.source })),
+		worktrees: detail.live.worktrees.map(worktree => ({
+			name: worktree.name,
+			branch: worktree.branch,
+			repo: worktree.repo,
+			column: worktree.column,
+			attention: worktree.columnTurn === 'jakub',
+			working: worktree.working,
+		})),
+		pullRequests: detail.live.pullRequests
+			.filter(pr => PULL_REQUEST.test(pr.url))
+			.map(pr => ({
+				url: pr.url,
+				repo: pr.repo,
+				number: pr.number,
+				title: pr.title,
+				state: pr.state,
+				draft: pr.draft,
+			})),
+		tasks: detail.live.tasks.map(task => ({ title: task.title, status: task.status })),
+		unavailable: detail.live.unavailable,
+	}
+}
+
+/**
+ * Gives `transport` the Topics members over an in-memory host. Returns the answers it received and
+ * switches for the next answer.
+ */
+export function enableTopicsFixture(transport: RemoteTransport, options: TopicsFixtureOptions = {}) {
+	const hostEpoch = options.hostEpoch ?? EPOCH
+	const latency = options.latencyMs ?? 150
+	let details = options.empty ? [] : topicDetailFixtures(Date.now())
+	const answers: TopicsFixtureAnswer[] = []
+	const next = { stale: options.stale === true, unknown: options.unknown === true }
+	const timers = new Set<ReturnType<typeof setTimeout>>()
+
+	if (options.unsupported) {
+		for (const member of ['topics', 'topic', 'answerTopic'] as const) Reflect.deleteProperty(transport, member)
+		return { answers, next, dispose: () => {} }
+	}
+
+	const wait = (signal: AbortSignal) =>
+		new Promise<void>((resolve, reject) => {
+			if (latency <= 0) return resolve()
+			const timer = setTimeout(() => {
+				timers.delete(timer)
+				resolve()
+			}, latency)
+			timers.add(timer)
+			signal.addEventListener('abort', () => {
+				clearTimeout(timer)
+				reject(new DOMException('Aborted', 'AbortError'))
+			})
+		})
+	const find = (slug: string) => {
+		const detail = details.find(value => value.slug === slug)
+		if (!detail) throw new RemoteTopicsError(404, 'not_found')
+		return detail
+	}
+	const canAnswer = options.readOnly !== true
+
+	transport.topics = async signal => {
+		await wait(signal)
+		const value: RemoteTopicsResponse = {
+			generatedAt: new Date().toISOString(),
+			topics: details.map(summary),
+			omitted: 0,
+			observedAt: new Date().toISOString(),
+			hostEpoch,
+			canAnswer,
+		}
+		return value
+	}
+	transport.topic = async (slug, signal) => {
+		await wait(signal)
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) } satisfies RemoteTopicResponse
+	}
+	transport.answerTopic = async (slug, questionId, request, signal) => {
+		answers.push({ slug, questionId, text: request.text, hostEpoch: request.hostEpoch })
+		await wait(signal)
+		if (request.hostEpoch !== hostEpoch) throw new RemoteTopicsError(409, 'stale_target')
+		if (!canAnswer) throw new RemoteTopicsError(403, 'forbidden')
+		const detail = find(slug)
+		const question = detail.questions.find(value => value.id === questionId)
+		if (!question) throw new RemoteTopicsError(404, 'not_found')
+		const at = new Date().toISOString()
+		const answer = (state: 'answered') => {
+			details = details.map(value =>
+				value.slug !== slug
+					? value
+					: {
+							...value,
+							updatedAt: at,
+							counts: { ...value.counts, questionsForJakub: Math.max(0, value.counts.questionsForJakub - 1) },
+							questions: value.questions.map(item =>
+								item.id === questionId
+									? { ...item, state, answer: request.text, resolvedAt: at, resolvedBy: 'Jakub' }
+									: item,
+							),
+							events: [
+								...value.events,
+								{
+									id: Math.max(0, ...value.events.map(event => event.id)) + 1,
+									topicId: value.id,
+									kind: 'answer' as const,
+									at,
+									text: request.text,
+									source: 'Jakub',
+								},
+							],
+						},
+			)
+		}
+		if (next.stale) {
+			next.stale = false
+			answer('answered')
+			throw new RemoteTopicsError(409, 'stale')
+		}
+		if (question.state !== 'open' || question.for !== 'jakub') throw new RemoteTopicsError(409, 'stale')
+		answer('answered')
+		if (next.unknown) {
+			next.unknown = false
+			throw new RemoteTopicsError(504, 'unknown')
+		}
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
+	}
+	return {
+		answers,
+		next,
+		dispose: () => {
+			for (const timer of timers) clearTimeout(timer)
+			timers.clear()
+		},
+	}
+}
+
+export type TopicsFixture = ReturnType<typeof enableTopicsFixture>

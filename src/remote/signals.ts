@@ -55,7 +55,7 @@ const listEnvelope = envelope(remoteSignalListSchema)
 const threadEnvelope = envelope(remoteSignalThreadResultSchema)
 
 class DeadlineError extends Error {}
-class ResponseBodyError extends Error {}
+export class ResponseBodyError extends Error {}
 
 function fail<T>(error: RemoteSignalsError): RemoteSignalsResult<T> {
 	return { ok: false, error }
@@ -86,7 +86,8 @@ export function remoteSignalsDaemonOrigin(value: string): string {
 	return url.origin
 }
 
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+/** The promise, or a rejection once `signal` aborts (shared with the Topics client). */
+export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	if (signal.aborted) return Promise.reject(new DeadlineError())
 	return new Promise<T>((resolve, reject) => {
 		const abort = () => reject(new DeadlineError())
@@ -104,7 +105,8 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 	})
 }
 
-function notSent(error: unknown): boolean {
+/** The connection error proves the request never reached the daemon. */
+export function notSent(error: unknown): boolean {
 	for (let cursor: unknown = error, depth = 0; cursor && depth < 4; depth += 1) {
 		const code = (cursor as { code?: unknown }).code
 		if (typeof code === 'string' && NOT_SENT_CODES.has(code)) return true
@@ -114,7 +116,7 @@ function notSent(error: unknown): boolean {
 }
 
 /** Reads the body while counting actual bytes: a declared length is only an early refusal. */
-async function readCapped(response: Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
+export async function readCapped(response: Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
 	const declared = response.headers.get('Content-Length')
 	if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
 		await response.body?.cancel().catch(() => {})

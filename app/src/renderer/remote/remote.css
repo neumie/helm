@@ -2198,3 +2198,374 @@ body.remote-page {
 		animation: none;
 	}
 }
+
+/* ---------- Topics (docs/remote/topics-v1.md; design-system §3.31, D29 phone B) ---------- */
+/* The same frame as Signals: tiles fill the screen and a topic pushes over them; split from 800px. */
+.remote-topics {
+	position: relative;
+	grid-row: 1;
+	grid-column: 1 / -1;
+	min-width: 0;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	animation: remote-reading-view-in var(--motion-enter) var(--ease-out) both;
+}
+.remote-topics-list,
+.remote-topic-page {
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	padding-top: env(safe-area-inset-top, 0px);
+}
+.remote-topics-scroll,
+.remote-topic-page-body {
+	flex: 1;
+	min-height: 0;
+	padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+	overflow-y: auto;
+	overflow-x: hidden;
+	overscroll-behavior: contain;
+}
+.remote-topics-measure {
+	width: 100%;
+	max-width: 800px;
+	margin: 0 auto;
+	padding-bottom: 16px;
+}
+.remote-topic-status {
+	padding: 0 16px;
+}
+.remote-topic-area + .remote-topic-area {
+	margin-top: 12px;
+}
+/* §3.31: the one filled, borderless tile per topic. */
+.remote-topic-tiles {
+	margin: 0;
+	padding: 0 16px;
+	list-style: none;
+	display: grid;
+	gap: 6px;
+}
+.remote-topic-tile {
+	appearance: none;
+	border: 0;
+	width: 100%;
+	min-height: 44px;
+	padding: 10px 12px;
+	border-radius: var(--radius-touch);
+	background: var(--fill-subtle);
+	display: grid;
+	gap: 4px;
+	text-align: left;
+	color: var(--text-0);
+	font-family: inherit;
+	cursor: pointer;
+	-webkit-touch-callout: none;
+	touch-action: manipulation;
+	transition: background var(--motion-state) var(--ease-out);
+}
+@media (hover: hover) {
+	.remote-topic-tile:hover {
+		--text-2: var(--text-1);
+		background: var(--fill-raised);
+	}
+}
+.remote-topic-tile[aria-current="true"] {
+	--text-2: var(--text-1);
+	background: var(--fill-raised);
+}
+.remote-topic-tile-head {
+	min-width: 0;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+.remote-topic-tile-title {
+	flex: 1;
+	min-width: 0;
+	font-size: calc(16px * var(--ui-scale, 1));
+	font-weight: 500;
+	line-height: 1.35;
+	overflow-wrap: break-word;
+}
+.remote-topic-tile-turn,
+.remote-topic-turn {
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+	white-space: nowrap;
+}
+.remote-topic-tile-turn[data-turn="jakub"],
+.remote-topic-turn[data-turn="jakub"] {
+	color: var(--warn);
+}
+.remote-topic-tile-turn[data-turn="agent"],
+.remote-topic-turn[data-turn="agent"] {
+	color: var(--text-0);
+}
+.remote-topic-tile-next {
+	color: var(--text-1);
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.45;
+	overflow-wrap: break-word;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+.remote-topic-tile-meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 12px;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+	font-variant-numeric: tabular-nums;
+}
+.remote-topic-tile-meta [data-attention],
+.remote-topic-live [data-attention],
+.remote-topic-question-glyph {
+	color: var(--warn);
+}
+.remote-topic-tile-age {
+	margin-left: auto;
+}
+
+.remote-topic-page-header {
+	min-height: 56px;
+	padding: 6px 16px;
+	display: grid;
+	grid-template-columns: 44px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+}
+.remote-topic-page-header h2 {
+	margin: 0;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: var(--text-0);
+	font-size: calc(17px * var(--ui-scale, 1));
+	font-weight: 600;
+}
+.remote-topic-page-header h2:focus {
+	outline: none;
+}
+.remote-topic-measure {
+	max-width: 800px;
+	margin: 0 auto;
+	padding: 0 16px 24px;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 12px;
+}
+.remote-topic-turn {
+	margin: 0;
+	white-space: normal;
+}
+.remote-topic-views,
+.remote-topic-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.remote-topic-filter {
+	appearance: none;
+	border: 0;
+	min-height: 44px;
+	padding: 0 12px;
+	border-radius: var(--radius-touch);
+	background: transparent;
+	color: var(--text-2);
+	font-family: inherit;
+	font-size: calc(13px * var(--ui-scale, 1));
+	cursor: pointer;
+	touch-action: manipulation;
+}
+.remote-topic-filters {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+.remote-topic-filters .remote-topic-filter {
+	min-height: 32px;
+}
+.remote-topic-filter[aria-selected="true"],
+.remote-topic-filter[aria-pressed="true"] {
+	background: var(--fill-raised);
+	color: var(--text-0);
+}
+.remote-topic-state {
+	margin: 0;
+	color: var(--text-0);
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.5;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.remote-topic-facts {
+	margin: 0;
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 4px 12px;
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.45;
+}
+.remote-topic-facts dt {
+	color: var(--text-2);
+}
+.remote-topic-facts dd {
+	margin: 0;
+	color: var(--text-1);
+	overflow-wrap: anywhere;
+}
+.remote-topic-block .remote-section-heading,
+.remote-topic-day .remote-section-heading {
+	padding: 8px 0 4px;
+}
+.remote-topic-questions,
+.remote-topic-live,
+.remote-topic-decisions,
+.remote-topic-events {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: grid;
+	gap: 12px;
+}
+.remote-topic-live,
+.remote-topic-events {
+	gap: 8px;
+}
+.remote-topic-questions p,
+.remote-topic-decisions p {
+	margin: 0;
+}
+.remote-topic-question,
+.remote-topic-decisions p:first-child {
+	color: var(--text-0);
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.45;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.remote-topic-question-glyph,
+.remote-topic-decision-glyph {
+	display: inline-block;
+	width: 20px;
+}
+.remote-topic-decision-glyph {
+	color: var(--success);
+}
+.remote-topic-dim {
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+	line-height: 1.5;
+}
+.remote-topic-live li,
+.remote-topic-events li {
+	display: grid;
+	grid-template-columns: 20px minmax(0, 1fr);
+	gap: 4px;
+	color: var(--text-1);
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.45;
+}
+.remote-topic-events li {
+	grid-template-columns: 40px 20px minmax(0, 1fr);
+}
+.remote-topic-live-glyph,
+.remote-topic-event-glyph,
+.remote-topic-event-time {
+	color: var(--text-2);
+	font-variant-numeric: tabular-nums;
+}
+.remote-topic-live-text,
+.remote-topic-event-text {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+.remote-topic-live a {
+	color: var(--accent);
+}
+.remote-topic-answer-row {
+	margin-top: 8px;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.remote-topic-answer {
+	margin-top: 8px;
+	display: grid;
+	gap: 8px;
+}
+.remote-topic-answer textarea {
+	width: 100%;
+	min-height: 88px;
+	padding: 10px 12px;
+	border: 0;
+	border-radius: var(--radius-touch);
+	background: var(--fill-subtle);
+	color: var(--text-0);
+	font-family: inherit;
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.45;
+	resize: vertical;
+}
+.remote-topic-answer-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.remote-topic-answer-note {
+	display: block;
+	margin: 0 auto 0 0;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
+.remote-topic-answer-note[data-status="failed"],
+.remote-topic-answer-note[data-status="unknown"] {
+	color: var(--danger);
+}
+.remote-topic-error {
+	margin: 0;
+}
+.remote-topics > .remote-topic-unselected {
+	display: none;
+}
+@media (max-width: 799px) {
+	.remote-topics[data-open] > .remote-topics-list {
+		display: none;
+	}
+	.remote-topics > .remote-topic-page {
+		animation: remote-reading-view-in var(--motion-enter) var(--ease-out) both;
+	}
+}
+@media (min-width: 800px) {
+	.remote-topics {
+		grid-template-columns: 320px minmax(0, 1fr);
+	}
+	.remote-topics > .remote-topics-list {
+		border-right: 1px solid var(--hairline);
+	}
+	.remote-topics > .remote-topic-unselected {
+		display: flex;
+	}
+	.remote-topics .remote-topic-page-header .remote-back {
+		visibility: hidden;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.remote-topics,
+	.remote-topics > .remote-topic-page {
+		animation: none;
+	}
+}

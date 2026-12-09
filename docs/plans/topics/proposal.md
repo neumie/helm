@@ -1,6 +1,6 @@
 # Témata (Topics) v Helmu — návrh
 
-Stav: rozhodnuto 2026-12-09, implementace na větvi `feat/topics`. Jakub vybral variantu UI **B** (desktop i telefon) a model **DB v Helmu + generovaná kopie ve vaultu, zápis od začátku**. Větev `feat/topics`. Designové rozhodnutí D29 (`docs/plans/design-system/spec.md` § Open decisions), varianty ve Storybooku pod **Proposals / D29 Topics**.
+Stav: rozhodnuto 2026-12-09, implementace na větvi `feat/topics`. Jakub vybral variantu UI **B** (desktop i telefon) a model **DB v Helmu + generovaná kopie ve vaultu, zápis od začátku**. Větev `feat/topics`. Designové rozhodnutí D29 je uzavřené (§9 ruling 127); návrhové stories jsou smazané, produkční jsou **Views / Topics** a **Views / Helm Remote / Topics**.
 
 ## Co řešíme
 
@@ -65,13 +65,10 @@ Text „kdo je na tahu“ se skládá z toho, co pravidlo trefilo („You: 3 que
 
 ## Varianty UI (D29)
 
-Všechny tři používají slovník Signals (§3.25: řádky 12/18, prose 13/20, glyfy místo ikon, barva jen na glyfech, žádné rámečky ani tučné písmo) a reálný stav Údržby k 9. 12. 2026 (vault, Okena, ClientCare, Wispr Flow). Odkazy (Storybook běží na neubooku přes Tailscale):
+Všechny tři používají slovník Signals (§3.25) a reálný stav Údržby k 9. 12. 2026. Vybraná je **B**; návrhové stories A–C jsou po implementaci smazané (popis níže zůstává jako záznam rozhodnutí). Produkce ve Storybooku:
 
-- Všechna rozhodnutí: http://neubook.tail850d85.ts.net:6029/?path=/story/proposals-all-decisions--page
-- Desktop A: http://neubook.tail850d85.ts.net:6029/?path=/story/proposals-d29-topics-desktop--in-signals
-- Desktop B: http://neubook.tail850d85.ts.net:6029/?path=/story/proposals-d29-topics-desktop--tiles
-- Desktop C: http://neubook.tail850d85.ts.net:6029/?path=/story/proposals-d29-topics-desktop--brief
-- Telefon A/B/C: http://neubook.tail850d85.ts.net:6029/?path=/story/proposals-d29-topics-phone--in-signals (a `--tiles`, `--brief`)
+- Desktop: http://neubook.tail850d85.ts.net:6029/?path=/story/views-topics--tiles
+- Telefon: http://neubook.tail850d85.ts.net:6029/?path=/story/views-helm-remote-topics--tiles
 
 **A · sekce v Signals.** Pás Topics nahoře v seznamu Signals (nad Needs you), jeden dvouřádkový řádek na téma: glyf tahu, název, stáří, další krok, čí tah, počty. Klik otevře širší panel přes terminály (stejný princip jako detail asku): stav, další krok, otázky pro tebe / čeká na druhé, živá práce, rozhodnutí, meetingy a dokumenty, historie. Na telefonu pás nahoře na stránce Signals a téma jako stránka s Back (D28).
 *Pro:* žádné nové místo, témata vidíš pokaždé, když otevřeš Signals; nejmenší implementace UI. *Proti:* pás zabírá místo nad asky; při 10+ tématech je potřeba sbalit.

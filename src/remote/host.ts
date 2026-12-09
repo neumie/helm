@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { verifyScopedCapability } from '../auth/scoped-capability.js'
+import { TOPIC_SLUG } from '../topics/contract.js'
 import type { RemoteAccess, RemotePrincipal } from './access.js'
 import { commandFingerprint } from './admission.js'
 import type { PiSessionCatalog } from './catalog.js'
@@ -59,6 +60,14 @@ import {
 } from './signals-protocol.js'
 import type { RemoteSignals, RemoteSignalsError } from './signals.js'
 import { SUBAGENT_ACTIVITY_HEADER } from './subagent-activity-protocol.js'
+import {
+	TOPICS_HEADER,
+	TOPICS_REQUEST_BYTES,
+	remoteTopicAnswerRequestSchema,
+	remoteTopicResponseSchema,
+	remoteTopicsResponseSchema,
+} from './topics-protocol.js'
+import type { RemoteTopics, RemoteTopicsError } from './topics.js'
 import { USAGE_HEADER } from './usage-protocol.js'
 import type { RemoteUsage } from './usage.js'
 
@@ -156,6 +165,7 @@ export class RemoteHost {
 			favorites?: RemoteFavorites
 			usage?: RemoteUsage
 			signals?: RemoteSignals
+			topics?: RemoteTopics
 			now?: () => number
 		},
 	) {
@@ -207,6 +217,7 @@ export class RemoteHost {
 		this.revoked = true
 		this.options.usage?.dispose()
 		this.options.signals?.dispose()
+		this.options.topics?.dispose()
 		this.historyReads.cancel(() => true)
 		this.revokeAccess?.()
 		this.imageBody.dispose()
@@ -372,6 +383,10 @@ export class RemoteHost {
 			'/v1/signals/*',
 			bodyLimit({ maxSize: SIGNALS_REQUEST_BYTES, onError: c => c.json({ error: 'payload_too_large' }, 413) }),
 		)
+		this.browser.use(
+			'/v1/topics/*',
+			bodyLimit({ maxSize: TOPICS_REQUEST_BYTES, onError: c => c.json({ error: 'payload_too_large' }, 413) }),
+		)
 		this.browser.use('*', bodyLimit({ maxSize: 24 * 1024, onError: c => c.json({ error: 'payload_too_large' }, 413) }))
 		this.browser.post('/v1/pair', async c => {
 			if (!this.takeUnauthenticatedAllowance()) return c.json({ error: 'rate_limited' }, 429)
@@ -406,6 +421,7 @@ export class RemoteHost {
 		this.installFavoriteRoutes()
 		this.installUsageRoutes()
 		this.installSignalRoutes()
+		this.installTopicRoutes()
 		const principal = (c: { req: { raw: Request } }) => this.browserPrincipals.get(c.req.raw)
 		this.browser.get('/v1/access', c => {
 			const value = principal(c)
@@ -794,6 +810,133 @@ export class RemoteHost {
 			signals.done(id, { expectedActivityAt: input.expectedActivityAt }),
 		)
 		write('seen', remoteSignalSeenRequestSchema, (signals, id) => signals.seen(id))
+	}
+
+	/**
+	 * Jakub's Topics, read through the daemon client with the same Remote capability as Signals.
+	 * Personal, not tied to a Pi session: authority is checked with scope null, like Signals. Reading
+	 * needs `read`; answering a question for Jakub needs `answer`. No body is logged.
+	 */
+	private installTopicRoutes(): void {
+		const negotiated = (c: { req: { header(name: string): string | undefined } }) =>
+			this.options.topics !== undefined && c.req.header(TOPICS_HEADER) === '1'
+		const topicAllowed = (principal: RemotePrincipal | undefined, operation: 'read' | 'answer') =>
+			!this.access || (!!principal && this.access.allows(principal, null, operation))
+		// Every await is a chance for the device or host to lose authority: re-attest the same
+		// device, grant revision and host epoch before anything leaves.
+		const current = (raw: Request, admitted: RemotePrincipal | undefined, epoch: string) => {
+			const authorization = this.browserAuthorization(raw)
+			if (
+				this.revoked ||
+				this.epoch !== epoch ||
+				!authorization ||
+				authorization.principal?.deviceId !== admitted?.deviceId ||
+				authorization.principal?.grantRevision !== admitted?.grantRevision
+			)
+				return null
+			return authorization
+		}
+		const slugOf = (value: string) => (TOPIC_SLUG.test(value) ? value : null)
+		const questionId = (value: string) => {
+			if (!/^[1-9][0-9]{0,15}$/.test(value)) return null
+			const id = Number(value)
+			return Number.isSafeInteger(id) ? id : null
+		}
+		const failure = (error: RemoteTopicsError) =>
+			error === 'stale'
+				? ({ body: { error: 'stale' }, status: 409 } as const)
+				: error === 'not_found'
+					? ({ body: { error: 'not_found' }, status: 404 } as const)
+					: error === 'invalid'
+						? ({ body: { error: 'invalid' }, status: 400 } as const)
+						: error === 'unknown'
+							? ({ body: { error: 'unknown' }, status: 504 } as const)
+							: ({ body: { error: 'unavailable' }, status: 503 } as const)
+
+		this.browser.get('/v1/topics', async c => {
+			const topics = this.options.topics
+			if (!topics || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			if (!topicAllowed(admitted, 'read')) return c.json({ error: 'not_found' }, 404)
+			const epoch = this.epoch
+			const read = await topics.list()
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			if (!topicAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			if (!read.ok) {
+				const { body, status } = failure(read.error)
+				return c.json(body, status)
+			}
+			const response = remoteTopicsResponseSchema.safeParse({
+				...read.value,
+				hostEpoch: this.epoch,
+				canAnswer: topicAllowed(authorization.principal, 'answer'),
+			})
+			if (!response.success) return c.json({ error: 'unavailable' }, 503)
+			c.header(TOPICS_HEADER, '1')
+			return c.json(response.data)
+		})
+
+		this.browser.get('/v1/topics/:slug', async c => {
+			const topics = this.options.topics
+			if (!topics || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			if (!topicAllowed(admitted, 'read')) return c.json({ error: 'not_found' }, 404)
+			const slug = slugOf(c.req.param('slug'))
+			if (slug === null) return c.json({ error: 'invalid' }, 400)
+			const epoch = this.epoch
+			const read = await topics.topic(slug)
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			if (!topicAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			if (!read.ok) {
+				const { body, status } = failure(read.error)
+				return c.json(body, status)
+			}
+			const response = remoteTopicResponseSchema.safeParse({
+				hostEpoch: this.epoch,
+				canAnswer: topicAllowed(authorization.principal, 'answer'),
+				topic: read.value,
+			})
+			if (!response.success) return c.json({ error: 'unavailable' }, 503)
+			c.header(TOPICS_HEADER, '1')
+			return c.json(response.data)
+		})
+
+		this.browser.post('/v1/topics/:slug/questions/:id/answer', async c => {
+			const topics = this.options.topics
+			if (!topics || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			if (c.req.header('X-Helm-Remote') !== '1') return c.json({ error: 'csrf_denied' }, 403)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			const epoch = this.epoch
+			const value = await c.req.json().catch(() => null)
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			const principal = authorization.principal
+			if (!topicAllowed(principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			const slug = slugOf(c.req.param('slug'))
+			const id = questionId(c.req.param('id'))
+			const input = remoteTopicAnswerRequestSchema.safeParse(value)
+			if (slug === null || id === null || !input.success) return c.json({ error: 'invalid' }, 400)
+			if (input.data.hostEpoch !== this.epoch) return c.json({ error: 'stale_target' }, 409)
+			if (!topicAllowed(principal, 'answer')) return c.json({ error: 'forbidden' }, 403)
+			const result = await topics.answer(slug, id, { text: input.data.text })
+			const after = current(c.req.raw, admitted, epoch)
+			if (!after) return c.json({ error: 'unauthorized' }, 401)
+			if (!result.ok) {
+				const { body, status } = failure(result.error)
+				return c.json(body, status)
+			}
+			const response = remoteTopicResponseSchema.safeParse({
+				hostEpoch: this.epoch,
+				canAnswer: topicAllowed(after.principal, 'answer'),
+				topic: result.value,
+			})
+			// The daemon applied it but the answer cannot be shown: the phone re-reads, never retries.
+			if (!response.success) return c.json({ error: 'unknown' }, 504)
+			c.header(TOPICS_HEADER, '1')
+			return c.json(response.data)
+		})
 	}
 
 	private installFavoriteRoutes(): void {

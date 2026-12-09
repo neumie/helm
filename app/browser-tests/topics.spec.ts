@@ -7,7 +7,7 @@ declare global {
 	}
 }
 
-// Topics (design §3.27, D29 B): the column header switches Signals | Topics; tiles grouped by area; a tile
+// Topics (design §3.31, D29 B): the column header switches Signals | Topics; tiles grouped by area; a tile
 // opens the topic page over the terminals; Jakub answers a question there; Esc closes the page.
 
 const story = (id: string) => `/iframe.html?id=${id}&viewMode=story`

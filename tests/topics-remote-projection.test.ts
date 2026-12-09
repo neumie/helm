@@ -1,0 +1,341 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+	TOPICS_DETAIL_BYTES,
+	TOPICS_EVENTS_MAX,
+	TOPICS_LIST_BYTES,
+	TOPICS_LIST_MAX,
+	TOPICS_QUESTIONS_MAX,
+	remoteTopicDetailSchema,
+	remoteTopicListSchema,
+} from '../src/remote/topics-protocol.js'
+import {
+	EMPTY_TOPIC_LIVE,
+	TOPIC_LIMITS,
+	type Topic,
+	type TopicCounts,
+	type TopicDetail,
+	type TopicEvent,
+	type TopicLive,
+	type TopicQuestion,
+	type TopicSummary,
+	toTopicSummary,
+} from '../src/topics/contract.js'
+import { projectRemoteTopicDetail, projectRemoteTopicList } from '../src/topics/remote-projection.js'
+
+const NOW = new Date('2026-12-09T10:00:00.000Z')
+const minutes = (n: number) => new Date(NOW.getTime() - n * 60_000).toISOString()
+
+let nextId = 1
+function topic(patch: Partial<Topic> = {}): Topic {
+	const id = patch.id ?? nextId++
+	return {
+		id,
+		slug: `topic-${id}`,
+		title: `Topic ${id}`,
+		area: 'JVS',
+		status: 'active',
+		state: 'Spec done.\nImplementation not started.',
+		next: 'Write P6',
+		turnOverride: null,
+		waitingOn: '',
+		createdAt: minutes(600),
+		updatedAt: minutes(60),
+		...patch,
+	}
+}
+
+const NO_COUNTS: TopicCounts = { questionsForJakub: 0, questionsForOthers: 0, decisions: 0, links: 0 }
+
+function summary(t: Topic, counts: Partial<TopicCounts> = {}, live: Partial<TopicLive> = {}): TopicSummary {
+	return toTopicSummary(t, { ...NO_COUNTS, ...counts }, { ...EMPTY_TOPIC_LIVE, ...live })
+}
+
+function question(patch: Partial<TopicQuestion> = {}): TopicQuestion {
+	const id = patch.id ?? nextId++
+	return {
+		id,
+		topicId: 1,
+		text: `Question ${id}?`,
+		for: 'jakub',
+		source: 'P6',
+		state: 'open',
+		answer: null,
+		signalId: 99,
+		askedBy: 'dispatcher',
+		askedAt: minutes(30),
+		resolvedAt: null,
+		resolvedBy: null,
+		...patch,
+	}
+}
+
+function event(patch: Partial<TopicEvent> = {}): TopicEvent {
+	const id = patch.id ?? nextId++
+	return { id, topicId: 1, at: minutes(id), kind: 'note', text: `Event ${id}`, source: 'Jakub', ...patch }
+}
+
+function detail(s: TopicSummary, patch: Partial<Omit<TopicDetail, keyof TopicSummary>> = {}): TopicDetail {
+	return { ...s, questions: [], decisions: [], links: [], events: [], ...patch }
+}
+
+const LIVE: Partial<TopicLive> = {
+	worktrees: [
+		{ name: 'P6 údržba', branch: 'proposal/p6', repo: 'crane', column: 'Human', columnTurn: 'jakub', working: false },
+		{ name: 'P7', branch: 'feat/p7', repo: 'crane', column: 'Agent', columnTurn: 'agent', working: true },
+		{ name: 'P8', branch: 'feat/p8', repo: 'crane', column: null, columnTurn: null, working: false },
+	],
+	pullRequests: [
+		{
+			url: 'https://github.com/contember/crane/pull/12',
+			repo: 'crane',
+			number: 12,
+			title: 'P6',
+			state: 'open',
+			draft: true,
+		},
+		{
+			url: 'https://github.com/contember/crane/pull/13',
+			repo: 'crane',
+			number: 13,
+			title: 'P5',
+			state: 'merged',
+			draft: false,
+		},
+		{
+			url: 'https://github.com/contember/crane/pull/14',
+			repo: 'crane',
+			number: 14,
+			title: 'P4',
+			state: null,
+			draft: false,
+		},
+		{
+			url: 'https://evil.example/contember/crane/pull/15',
+			repo: 'crane',
+			number: 15,
+			title: 'Evil',
+			state: 'open',
+			draft: false,
+		},
+		{
+			url: 'https://github.com/contember/crane/pull/16/files',
+			repo: 'crane',
+			number: 16,
+			title: 'X',
+			state: 'open',
+			draft: false,
+		},
+		{
+			url: 'https://github.com/contember/crane/issues/17',
+			repo: 'crane',
+			number: 17,
+			title: 'Y',
+			state: 'closed',
+			draft: false,
+		},
+	],
+	tasks: [
+		{ id: 'secret-task-id', title: 'Fix the invoice', status: 'In progress', url: 'https://clientcare.example/t/1' },
+	],
+	asks: 2,
+	observedAt: minutes(1),
+	unavailable: ['GitHub'],
+}
+
+test('list: done topics left out, Jakub first then newest update, counts like the desktop tiles', () => {
+	const quiet = summary(topic({ slug: 'quiet', updatedAt: minutes(1) }))
+	const mine = summary(topic({ slug: 'mine', updatedAt: minutes(500) }), { questionsForJakub: 3 }, LIVE)
+	const done = summary(topic({ slug: 'old', status: 'done' }))
+	const list = projectRemoteTopicList({ topics: [quiet, done, mine], observedAt: minutes(2), now: NOW })
+	remoteTopicListSchema.parse(list)
+	assert.deepEqual(
+		list.topics.map(t => t.slug),
+		['mine', 'quiet'],
+	)
+	assert.equal(list.omitted, 0)
+	assert.equal(list.observedAt, minutes(2))
+	assert.equal(list.generatedAt, NOW.toISOString())
+	const first = list.topics[0]
+	assert.equal(first?.turn, 'jakub')
+	assert.equal(first?.turnText, mine.turn.text)
+	// 3 questions + 2 live asks; 3 worktrees, 1 working; open PRs: #12, #14 (unknown counts), #15 #16 too
+	// (counts follow the desktop tiles, which count every observed PR not merged/closed).
+	assert.deepEqual(
+		{
+			questions: first?.questions,
+			worktrees: first?.worktrees,
+			working: first?.working,
+			pullRequests: first?.pullRequests,
+			tasks: first?.tasks,
+		},
+		{ questions: 5, worktrees: 3, working: 1, pullRequests: 4, tasks: 1 },
+	)
+	assert.ok(!JSON.stringify(list).includes('secret-task-id'))
+})
+
+test('list: capped at TOPICS_LIST_MAX with omitted counted', () => {
+	const topics = Array.from({ length: TOPICS_LIST_MAX + 7 }, (_, i) =>
+		summary(topic({ slug: `t-${i}`, updatedAt: minutes(i) })),
+	)
+	const list = projectRemoteTopicList({ topics, observedAt: null, now: NOW })
+	remoteTopicListSchema.parse(list)
+	assert.equal(list.topics.length, TOPICS_LIST_MAX)
+	assert.equal(list.omitted, 7)
+	assert.equal(list.observedAt, null)
+	assert.equal(list.topics[0]?.slug, 't-0')
+})
+
+test('list: oversized and hostile strings are clipped so the schema accepts them, and the bytes fit', () => {
+	const huge = 'ž'.repeat(5000)
+	const topics = Array.from({ length: TOPICS_LIST_MAX }, (_, i) =>
+		summary(
+			topic({
+				slug: `big-${i}`,
+				title: `‮${huge}\nline`,
+				area: huge,
+				next: `${huge}\u0007`,
+				waitingOn: huge,
+				turnOverride: 'others',
+				updatedAt: 'not-an-iso-but-very-long-'.repeat(4),
+			}),
+		),
+	)
+	const list = projectRemoteTopicList({ topics, observedAt: 'x'.repeat(41), now: NOW })
+	remoteTopicListSchema.parse(list)
+	assert.ok(Buffer.byteLength(JSON.stringify({ data: list })) <= TOPICS_LIST_BYTES)
+	assert.equal(list.topics.length + list.omitted, TOPICS_LIST_MAX)
+	assert.ok(list.omitted > 0, 'rows that would not fit are counted, not cut')
+	const row = list.topics[0]
+	assert.ok(row)
+	assert.equal(row.title.length, TOPIC_LIMITS.title)
+	assert.ok(!row.title.includes('‮') && !row.title.includes('\n'))
+	assert.equal(row.updatedAt, NOW.toISOString())
+	assert.equal(list.observedAt, null)
+})
+
+test('detail: open questions only (oldest first), live data filtered, no link refs or task ids', () => {
+	const t = topic({ slug: 'udrzba', waitingOn: 'JVS' })
+	const s = summary(t, { questionsForJakub: 1, questionsForOthers: 1 }, LIVE)
+	const projected = projectRemoteTopicDetail(
+		detail(s, {
+			questions: [
+				question({ id: 501, askedAt: minutes(10), text: 'Newer?' }),
+				question({ id: 500, askedAt: minutes(20), for: 'others', text: 'Older?' }),
+				question({ id: 502, state: 'answered', answer: 'Yes' }),
+				question({ id: 503, state: 'dropped' }),
+			],
+			decisions: [
+				{ id: 1, topicId: 1, text: 'Old', by: 'Jakub', at: minutes(300), source: '', createdAt: minutes(300) },
+				{ id: 2, topicId: 1, text: 'New', by: 'Jakub', at: minutes(3), source: 'call', createdAt: minutes(3) },
+			],
+			links: [
+				{ id: 1, topicId: 1, kind: 'doc', ref: '/Users/jakub/vault/secret.md', label: 'Spec', createdAt: minutes(5) },
+				{ id: 2, topicId: 1, kind: 'meeting', ref: 'https://meet.example/abc', label: 'Call', createdAt: minutes(5) },
+				{ id: 3, topicId: 1, kind: 'branch', ref: '*udrzba*', label: '', createdAt: minutes(5) },
+			],
+			events: [event({ id: 900, at: minutes(50) }), event({ id: 901, at: minutes(5), kind: 'decision' })],
+		}),
+		NOW,
+	)
+	assert.ok(projected)
+	remoteTopicDetailSchema.parse(projected)
+	assert.deepEqual(
+		projected.questions.map(q => [q.id, q.for]),
+		[
+			[500, 'others'],
+			[501, 'jakub'],
+		],
+	)
+	assert.deepEqual(
+		projected.decisions.map(d => d.text),
+		['New', 'Old'],
+	)
+	assert.deepEqual(
+		projected.events.map(e => e.id),
+		[901, 900],
+	)
+	assert.equal(projected.waitingOn, 'JVS')
+	assert.equal(projected.state, 'Spec done.\nImplementation not started.')
+	assert.deepEqual(
+		projected.worktrees.map(w => [w.name, w.column, w.attention, w.working]),
+		[
+			['P6 údržba', 'Human', true, false],
+			['P7', 'Agent', false, true],
+			['P8', null, false, false],
+		],
+	)
+	assert.deepEqual(
+		projected.pullRequests.map(pr => pr.number),
+		[12, 13, 14],
+	)
+	assert.deepEqual(projected.tasks, [{ title: 'Fix the invoice', status: 'In progress' }])
+	assert.deepEqual(projected.unavailable, ['GitHub'])
+	assert.deepEqual(projected.counts, { questions: 3, worktrees: 3, working: 1, pullRequests: 4, tasks: 1 })
+	const wire = JSON.stringify(projected)
+	for (const leak of ['secret.md', 'meet.example', '*udrzba*', 'secret-task-id', 'clientcare.example', 'evil.example'])
+		assert.ok(!wire.includes(leak), leak)
+	assert.ok(!('signalId' in (projected.questions[0] ?? {})))
+})
+
+test('detail: caps questions (Jakub kept first), events and decisions; every string within its bound', () => {
+	const huge = 'ž'.repeat(5000)
+	const s = summary(
+		topic({ slug: 'big', state: huge, title: huge }),
+		{},
+		{
+			...LIVE,
+			worktrees: Array.from({ length: 40 }, (_, i) => ({
+				name: huge,
+				branch: huge,
+				repo: huge,
+				column: huge,
+				columnTurn: null,
+				working: false,
+			})),
+			tasks: Array.from({ length: 40 }, () => ({ id: 'x', title: huge, status: huge, url: null })),
+			unavailable: Array.from({ length: 20 }, () => huge),
+		},
+	)
+	const others = Array.from({ length: TOPICS_QUESTIONS_MAX }, (_, i) =>
+		question({ id: 1000 + i, for: 'others', askedAt: minutes(500 - i), text: huge, source: huge, askedBy: huge }),
+	)
+	const mine = Array.from({ length: 5 }, (_, i) => question({ id: 2000 + i, askedAt: minutes(10 - i), text: huge }))
+	const projected = projectRemoteTopicDetail(
+		detail(s, {
+			questions: [...others, ...mine],
+			decisions: Array.from({ length: 200 }, (_, i) => ({
+				id: i + 1,
+				topicId: 1,
+				text: huge,
+				by: huge,
+				at: minutes(i),
+				source: huge,
+				createdAt: minutes(i),
+			})),
+			events: Array.from({ length: 300 }, (_, i) => event({ id: 3000 + i, at: minutes(i), text: huge, source: huge })),
+		}),
+		NOW,
+	)
+	assert.ok(projected)
+	remoteTopicDetailSchema.parse(projected)
+	assert.ok(Buffer.byteLength(JSON.stringify({ data: { topic: projected } })) <= TOPICS_DETAIL_BYTES)
+	assert.ok(projected.events.length <= TOPICS_EVENTS_MAX)
+	// Over the byte cap the oldest history goes first: what is left is the newest.
+	assert.equal(projected.events[0]?.id ?? 3000, 3000)
+	assert.ok(projected.questions.length <= TOPICS_QUESTIONS_MAX)
+	assert.equal(projected.title.length, TOPIC_LIMITS.title)
+})
+
+test('detail: Jakub questions survive the count cap', () => {
+	const s = summary(topic({ slug: 'many' }))
+	const others = Array.from({ length: TOPICS_QUESTIONS_MAX }, (_, i) =>
+		question({ id: 4000 + i, for: 'others', askedAt: minutes(500 - i) }),
+	)
+	const mine = question({ id: 5000, askedAt: minutes(1) })
+	const projected = projectRemoteTopicDetail(detail(s, { questions: [...others, mine] }), NOW)
+	assert.ok(projected)
+	assert.equal(projected.questions.length, TOPICS_QUESTIONS_MAX)
+	assert.equal(projected.questions.at(-1)?.id, 5000)
+	assert.equal(projected.questions.filter(q => q.for === 'others').length, TOPICS_QUESTIONS_MAX - 1)
+})

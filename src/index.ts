@@ -136,10 +136,14 @@ async function main() {
 		messagesOf: id => db.signals.mailMessages(id),
 		stillClosed: id => db.signals.get(id)?.state === 'done',
 	})
-	// Helm Remote's Signals-only capability (docs/remote/signals-v1.md). Its failure only leaves
-	// Remote Signals off (503); never log the value.
+	// Helm Remote's capability for the Signals and Topics remote routes (docs/remote/signals-v1.md,
+	// docs/remote/topics-v1.md). Its failure only leaves Remote Signals and Topics off (503); never log
+	// the value.
 	const remoteSignalsCapability = await loadOrCreateRemoteSignalsCapability().catch((err: unknown) => {
-		log.warn('signals', `Remote Signals is off: ${err instanceof Error ? err.message : 'capability unavailable'}`)
+		log.warn(
+			'signals',
+			`Remote Signals and Topics are off: ${err instanceof Error ? err.message : 'capability unavailable'}`,
+		)
 		return undefined
 	})
 	const scheduledRuns = new ScheduledRunService(config, db, queue, {
@@ -185,6 +189,10 @@ async function main() {
 					: undefined,
 			},
 			topics: {
+				// Helm Remote reads Topics with the same capability as Signals (docs/remote/topics-v1.md).
+				remoteAuthorized: remoteSignalsCapability
+					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
+					: undefined,
 				onChanged: () => topicsMirror.changed(),
 				live: {
 					live: topic => topicsObserver.liveFor(topic),

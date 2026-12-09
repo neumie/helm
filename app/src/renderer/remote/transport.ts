@@ -64,11 +64,26 @@ import {
 } from '../../../../src/remote/signals-protocol.js'
 import { SUBAGENT_ACTIVITY_HEADER } from '../../../../src/remote/subagent-activity-protocol.js'
 import {
+	REMOTE_TOPICS_PATHS,
+	type RemoteTopicAnswerRequest,
+	type RemoteTopicResponse,
+	type RemoteTopicsResponse,
+	TOPICS_DETAIL_BYTES,
+	TOPICS_HEADER,
+	TOPICS_LIST_BYTES,
+	TOPICS_REQUEST_BYTES,
+	TOPICS_REQUEST_TIMEOUT_MS,
+	remoteTopicAnswerRequestSchema,
+	remoteTopicResponseSchema,
+	remoteTopicsResponseSchema,
+} from '../../../../src/remote/topics-protocol.js'
+import {
 	USAGE_HEADER,
 	USAGE_RESPONSE_BYTES,
 	type UsageResponse,
 	usageResponseSchema,
 } from '../../../../src/remote/usage-protocol.js'
+import { TOPIC_SLUG } from '../../../../src/topics/contract.js'
 
 export interface InformationTarget {
 	hostEpoch: string
@@ -101,6 +116,21 @@ export interface RemoteTransport {
 	replySignal?(id: number, request: RemoteSignalReplyRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
 	closeSignal?(id: number, request: RemoteSignalDoneRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
 	seenSignal?(id: number, request: RemoteSignalSeenRequest, signal: AbortSignal): Promise<RemoteSignalThreadResponse>
+	/**
+	 * Jakub's topics (docs/remote/topics-v1.md), negotiated like Signals: an adapter without
+	 * `topics`, or a host that answers 404, has no Topics destination. Failures throw a
+	 * `RemoteTopicsError` carrying the host's own word.
+	 */
+	topics?(signal: AbortSignal): Promise<RemoteTopicsResponse>
+	/** One topic's page: state, open questions, decisions, history, live work. */
+	topic?(slug: string, signal: AbortSignal): Promise<RemoteTopicResponse>
+	/** Jakub answers a question for him. Never retried. */
+	answerTopic?(
+		slug: string,
+		questionId: number,
+		request: RemoteTopicAnswerRequest,
+		signal: AbortSignal,
+	): Promise<RemoteTopicResponse>
 	access(signal: AbortSignal): Promise<RemoteAccessDocument>
 	directory(signal: AbortSignal): Promise<RemoteDirectory>
 	catalog(cursor: string | null, query: string, signal: AbortSignal): Promise<RemoteCatalogPage>
@@ -160,6 +190,16 @@ export class RemoteSignalsError extends RemoteAccessError {
 	}
 }
 
+/** The host's own word for a Topics failure, the same vocabulary as `RemoteSignalsError`. */
+export class RemoteTopicsError extends RemoteAccessError {
+	constructor(
+		status: number,
+		readonly reason: string,
+	) {
+		super(status)
+	}
+}
+
 /**
  * HTTPS runtime uses its HttpOnly same-origin cookie. Passing a token is supported
  * only by the explicit loopback development fixture; no persistent HTTP fallback.
@@ -197,16 +237,46 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 	 * never came may have applied: it is `unknown`, never `unavailable`.
 	 */
 	async function signalsRequest(path: string, signal: AbortSignal, maxBytes: number, body?: unknown): Promise<unknown> {
+		return negotiatedRequest(
+			SIGNALS_HEADER,
+			SIGNALS_REQUEST_TIMEOUT_MS,
+			(status, reason) => new RemoteSignalsError(status, reason),
+			path,
+			signal,
+			maxBytes,
+			body,
+		)
+	}
+	async function topicsRequest(path: string, signal: AbortSignal, maxBytes: number, body?: unknown): Promise<unknown> {
+		return negotiatedRequest(
+			TOPICS_HEADER,
+			TOPICS_REQUEST_TIMEOUT_MS,
+			(status, reason) => new RemoteTopicsError(status, reason),
+			path,
+			signal,
+			maxBytes,
+			body,
+		)
+	}
+	async function negotiatedRequest(
+		header: string,
+		timeoutMs: number,
+		failure: (status: number, reason: string) => RemoteAccessError,
+		path: string,
+		signal: AbortSignal,
+		maxBytes: number,
+		body?: unknown,
+	): Promise<unknown> {
 		let response: Response
 		try {
 			response = await fetch(path, {
 				method: body ? 'POST' : 'GET',
-				signal: AbortSignal.any([signal, AbortSignal.timeout(SIGNALS_REQUEST_TIMEOUT_MS + 4000)]),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs + 4000)]),
 				credentials: developmentToken ? 'omit' : 'same-origin',
 				cache: 'no-store',
 				redirect: 'error',
 				headers: {
-					[SIGNALS_HEADER]: '1',
+					[header]: '1',
 					...(developmentToken ? { Authorization: `Bearer ${developmentToken}` } : {}),
 					...(body ? { 'Content-Type': 'application/json', 'X-Helm-Remote': '1' } : {}),
 				},
@@ -214,25 +284,25 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 			})
 		} catch (error) {
 			if (signal.aborted) throw error
-			throw new RemoteSignalsError(0, body ? 'unknown' : 'unavailable')
+			throw failure(0, body ? 'unknown' : 'unavailable')
 		}
 		if (!response.ok) {
 			const value = (await readJson(response, 4096).catch(() => null)) as { error?: unknown } | null
 			const word = typeof value?.error === 'string' ? value.error.slice(0, 40) : ''
-			throw new RemoteSignalsError(
+			throw failure(
 				response.status,
 				word || (response.status === 404 ? 'unsupported' : body ? 'unknown' : 'unavailable'),
 			)
 		}
-		if (response.headers.get(SIGNALS_HEADER) !== '1') {
+		if (response.headers.get(header) !== '1') {
 			void response.body?.cancel().catch(() => {})
-			throw new RemoteSignalsError(404, 'unsupported')
+			throw failure(404, 'unsupported')
 		}
 		try {
 			return await readJson(response, maxBytes)
 		} catch (error) {
 			if (signal.aborted) throw error
-			throw new RemoteSignalsError(0, body ? 'unknown' : 'unavailable')
+			throw failure(0, body ? 'unknown' : 'unavailable')
 		}
 	}
 	async function signalsWrite<T extends { hostEpoch: string }>(
@@ -278,6 +348,35 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 			signalsWrite(REMOTE_SIGNALS_PATHS.done(id), id, request, remoteSignalDoneRequestSchema, signal),
 		seenSignal: (id, request, signal) =>
 			signalsWrite(REMOTE_SIGNALS_PATHS.seen(id), id, request, remoteSignalSeenRequestSchema, signal),
+		topics: async signal =>
+			remoteTopicsResponseSchema.parse(await topicsRequest(REMOTE_TOPICS_PATHS.list, signal, TOPICS_LIST_BYTES)),
+		topic: async (slug, signal) => {
+			if (!TOPIC_SLUG.test(slug)) throw new RemoteTopicsError(400, 'invalid')
+			const value = remoteTopicResponseSchema.parse(
+				await topicsRequest(REMOTE_TOPICS_PATHS.topic(slug), signal, TOPICS_DETAIL_BYTES),
+			)
+			if (value.topic.slug !== slug) throw new Error('Topic response mismatch')
+			return value
+		},
+		answerTopic: async (slug, questionId, input, signal) => {
+			if (!TOPIC_SLUG.test(slug) || !Number.isSafeInteger(questionId) || questionId < 1)
+				throw new RemoteTopicsError(400, 'invalid')
+			let body: RemoteTopicAnswerRequest
+			try {
+				body = remoteTopicAnswerRequestSchema.parse(input)
+			} catch {
+				// Refused before anything was sent.
+				throw new RemoteTopicsError(400, 'invalid')
+			}
+			if (new TextEncoder().encode(JSON.stringify(body)).length > TOPICS_REQUEST_BYTES)
+				throw new RemoteTopicsError(413, 'invalid')
+			const value = await topicsRequest(REMOTE_TOPICS_PATHS.answer(slug, questionId), signal, TOPICS_DETAIL_BYTES, body)
+			const result = remoteTopicResponseSchema.safeParse(value)
+			// It reached the host and may have applied; an answer we cannot read is not a refusal.
+			if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.topic.slug !== slug)
+				throw new RemoteTopicsError(0, 'unknown')
+			return result.data
+		},
 		favorites: async signal => {
 			const response = await request(
 				'/v1/favorites',

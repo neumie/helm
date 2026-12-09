@@ -9,8 +9,10 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { z } from 'zod'
 import type { DB } from '../../db/client.js'
+import { TOPICS_REQUEST_BYTES, daemonTopicAnswerSchema } from '../../remote/topics-protocol.js'
 import {
 	EMPTY_TOPIC_LIVE,
+	TOPIC_SLUG,
 	type Topic,
 	type TopicDetail,
 	type TopicLink,
@@ -27,6 +29,7 @@ import {
 	topicLogSchema,
 	topicUpdateSchema,
 } from '../../topics/contract.js'
+import { projectRemoteTopicDetail, projectRemoteTopicList } from '../../topics/remote-projection.js'
 import { closeQuestionAsk, fileQuestionAsk } from '../../topics/signals-bridge.js'
 import {
 	TopicConflictError,
@@ -52,11 +55,19 @@ export interface TopicRouteDependencies {
 	onChanged?: (slug: string) => void
 	/** Whether the request carries the daemon's local control token (Helm's UI = Jakub). */
 	controlAuthorized?: (c: Context) => boolean
+	/**
+	 * Whether a request carries Helm Remote's capability (`~/.helm/remote-signals-token`, shared with
+	 * Remote Signals): the only credential `/remote/*` accepts (never the local control token). Absent =
+	 * Remote Topics is not configured (503). docs/remote/topics-v1.md.
+	 */
+	remoteAuthorized?: (c: Context) => boolean
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 }
 
 const MAX_TOPIC_BODY_BYTES = 40 * 1024
+/** `/api/topics/remote` belongs to Helm Remote, so no topic may take that slug. */
+const RESERVED_SLUGS = new Set(['remote'])
 
 function numericId(raw: string): number | null {
 	if (!/^[1-9]\d{0,15}$/.test(raw)) return null
@@ -165,10 +176,74 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	routes.post('/', body, async c => {
 		const parsed = await parseBody(c, topicCreateSchema)
 		if ('error' in parsed) return parsed.error
+		if (RESERVED_SLUGS.has(parsed.data.slug))
+			return c.json({ error: `The slug ${parsed.data.slug} is reserved; choose another` }, 400)
 		try {
 			const topic = store().create({ ...parsed.data, by: writer(c, parsed.data.by) }, now())
 			changed(topic.slug)
 			return c.json({ data: detail(topic) }, 201)
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// ---------- Helm Remote (the phone, through the Remote host): docs/remote/topics-v1.md ----------
+	// Only Remote's capability opens these, never the control token or no token at all. Not
+	// configured (no capability loaded) answers 503, a missing or wrong capability 401. Mounted before
+	// `/:ref` so `remote` never parses as a slug.
+	const remoteBody = bodyLimit({ maxSize: TOPICS_REQUEST_BYTES })
+	const remoteRefused = (c: Context): Response | null => {
+		if (!deps?.remoteAuthorized) return c.json({ error: 'Remote Topics is not configured' }, 503)
+		return deps.remoteAuthorized(c) ? null : c.json({ error: 'Unauthorized' }, 401)
+	}
+	/** A topic by its exact slug only (never a numeric id). */
+	const remoteTopic = (slug: string): Topic | null => {
+		if (!TOPIC_SLUG.test(slug)) return null
+		const topic = store().get(slug)
+		return topic && topic.slug === slug ? topic : null
+	}
+	const remoteDetail = (topic: Topic, at: Date) => projectRemoteTopicDetail(detail(topic), at)
+
+	routes.get('/remote', c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const list = projectRemoteTopicList({
+			topics: summaries(store().list()),
+			observedAt: deps?.live?.observedAt() ?? null,
+			now: now(),
+		})
+		return c.json({ data: list })
+	})
+
+	routes.get('/remote/:slug', c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const topic = remoteTopic(c.req.param('slug'))
+		const projected = topic ? remoteDetail(topic, now()) : null
+		return projected ? c.json({ data: projected }) : c.json({ error: 'Topic not found' }, 404)
+	})
+
+	// The phone is Jakub: the answer is recorded as his and closes the question's Signals ask as his.
+	routes.post('/remote/:slug/questions/:id/answer', remoteBody, async c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const parsed = await parseBody(c, daemonTopicAnswerSchema)
+		if ('error' in parsed) return parsed.error
+		const topic = remoteTopic(c.req.param('slug'))
+		if (!topic) return c.json({ error: 'Topic not found' }, 404)
+		const id = numericId(c.req.param('id'))
+		const question = id === null ? null : store().question(id)
+		if (!question || question.topicId !== topic.id) return c.json({ error: 'Question not found' }, 404)
+		// Only an open question for Jakub: anything else was answered, dropped or is not his to answer.
+		if (question.for !== 'jakub' || question.state !== 'open')
+			return c.json({ error: 'The question is no longer open for you' }, 409)
+		try {
+			const at = now()
+			const answered = store().answer(question.id, parsed.data.text, 'Jakub', at)
+			closeQuestionAsk(db, answered, at, 'jakub')
+			changed(topic.slug)
+			const projected = remoteDetail(store().require(topic.id), at)
+			return projected ? c.json({ data: { topic: projected } }) : c.json({ error: 'Topic not found' }, 404)
 		} catch (err) {
 			return failure(c, err)
 		}

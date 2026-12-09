@@ -1,5 +1,6 @@
-// The narrow capability Helm Remote uses to reach the daemon's Signals routes for the phone
-// (`/api/signals/remote/*`) and nothing else. docs/remote/signals-v1.md.
+// The narrow capability Helm Remote uses to reach the daemon's routes for the phone: Signals
+// (`/api/signals/remote/*`) and Topics (`/api/topics/remote/*`), and nothing else.
+// docs/remote/signals-v1.md, docs/remote/topics-v1.md. The file keeps its original name.
 //
 // Same file rules as the local control token (owner-private regular file, single link, no-follow,
 // 0600 in a 0700 directory), but a separate random value: Remote never holds the full local
@@ -24,7 +25,7 @@ export function loadOrCreateRemoteSignalsCapability(path?: string): Promise<stri
 	return loadOrCreateLocalControlToken(remoteSignalsCapabilityPath(path))
 }
 
-/** The Remote host reads it (never creates it): a missing file means Signals is unavailable. */
+/** The Remote host reads it (never creates it): a missing file means Signals and Topics are unavailable. */
 export function readRemoteSignalsCapability(path?: string): Promise<string> {
 	return readLocalControlToken(remoteSignalsCapabilityPath(path))
 }

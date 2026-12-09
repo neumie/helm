@@ -33,7 +33,8 @@ Helm on the Mac (Electron main) ──local control token──▶ daemon: claim
 
 - **Capability.** The daemon creates `~/.helm/remote-signals-token` (owner-private, no-follow,
   0600 in a 0700 dir, same file rules as `~/.helm/local-api-token`; `HELM_REMOTE_SIGNALS_AUTH_FILE`
-  only for tests). It grants these routes and nothing else. The full local control token is never
+  only for tests). It grants these routes and the Topics remote routes ([topics-v1.md](topics-v1.md)),
+  nothing else. The full local control token is never
   given to Remote. Same-uid processes can read the file too (the same trust boundary as the local
   control token); it narrows the blast radius, it is not isolation.
 - **Routes** (each requires `Authorization: Bearer <remote-signals token>`; the control token is

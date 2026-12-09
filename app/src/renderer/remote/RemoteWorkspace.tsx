@@ -32,6 +32,7 @@ import {
 } from './RemoteNavigationMenu.js'
 import { RemoteSessionMenu } from './RemoteSessionMenu.js'
 import { RemoteSignals, SIGNAL_HISTORY_KEY } from './RemoteSignals.js'
+import { RemoteTopics, TOPIC_HISTORY_KEY } from './RemoteTopics.js'
 import { RemoteUsagePanel } from './RemoteUsagePanel.js'
 import { RemoteHistoryController } from './history-controller.js'
 import { ImageDraftResources, disposeImageBundle } from './image-draft.js'
@@ -62,6 +63,7 @@ import {
 import { remoteNeedsYouCount, useRemoteSignals } from './signals-controller.js'
 import { RemoteSubagentFreshnessController, remoteActivityAvailable } from './subagent-freshness.js'
 import { normalizeThinkingText } from './thinking-text.js'
+import { useRemoteTopics } from './topics-controller.js'
 import { hasMeaningfulThinking, isLegacyWholeToolActivity, isMessageVisible } from './transcript-presentation.js'
 import { RemoteAccessError, type RemoteTransport } from './transport.js'
 import { useRemoteUsage } from './usage-controller.js'
@@ -162,6 +164,7 @@ export function RemoteWorkspace({
 	onReconnect,
 	initialDestination,
 	initialSignal,
+	initialTopic,
 }: {
 	transport: RemoteTransport
 	onReconnect?: () => void
@@ -169,6 +172,8 @@ export function RemoteWorkspace({
 	initialDestination?: RemoteDestination
 	/** Story/test-only: a Signals thread to open once listed. */
 	initialSignal?: number
+	/** Story/test-only: a topic to open once listed. */
+	initialTopic?: string
 }) {
 	const read = useCallback((signal: AbortSignal) => transport.directory(signal), [transport])
 	const [freshness] = useState(() => new RemoteSubagentFreshnessController())
@@ -208,6 +213,7 @@ export function RemoteWorkspace({
 			favorites={favorites}
 			initialDestination={initialDestination}
 			initialSignal={initialSignal}
+			initialTopic={initialTopic}
 		/>
 	)
 }
@@ -220,6 +226,7 @@ function Workspace({
 	favorites,
 	initialDestination,
 	initialSignal,
+	initialTopic,
 }: {
 	transport: RemoteTransport
 	directory: RemoteDirectory
@@ -228,6 +235,7 @@ function Workspace({
 	favorites: RemoteFavoriteControls
 	initialDestination?: RemoteDestination
 	initialSignal?: number
+	initialTopic?: string
 }) {
 	const identity = (session: RemoteSummary) => remoteSessionIdentity(directory.hostEpoch, session.target)
 	const [selected, setSelected] = useState<string | null>(null)
@@ -242,6 +250,7 @@ function Workspace({
 	const navigationOpener = useRef<HTMLElement | null>(null)
 	const conversationBack = useRef<(() => void) | null>(null)
 	const signalsHistoryLeave = useRef<(() => boolean) | null>(null)
+	const topicsHistoryLeave = useRef<(() => boolean) | null>(null)
 	const modelPicker = useRef<((owner: string, opener: HTMLElement | null) => void) | null>(null)
 	const openNavigation = useCallback(() => {
 		navigationOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -274,6 +283,12 @@ function Workspace({
 	useEffect(() => {
 		if (!signalsAvailable && tabRef.current === 'signals') setTab('sessions')
 	}, [signalsAvailable])
+	// One read to learn whether the host has Topics, then reads only while it is shown.
+	const topics = useRemoteTopics(transport, tab === 'topics')
+	const topicsAvailable = topics.state.status !== 'unsupported'
+	useEffect(() => {
+		if (!topicsAvailable && tabRef.current === 'topics') setTab('sessions')
+	}, [topicsAvailable])
 	const drafts = useRef(new Map<string, Draft>())
 	const [imageResources] = useState(() => new ImageDraftResources())
 	const mounted = useRef(false)
@@ -544,7 +559,8 @@ function Workspace({
 			// A Signals page entry copied over ours (reached again through Forward) sits on top:
 			// leave both in one traversal, or Back would land on our own entry and re-select.
 			const state = history.state
-			history.go(state?.[SIGNAL_HISTORY_KEY] !== undefined && state?.[REMOTE_HISTORY_KEY] === historyOwner ? -2 : -1)
+			const pageOver = state?.[SIGNAL_HISTORY_KEY] !== undefined || state?.[TOPIC_HISTORY_KEY] !== undefined
+			history.go(pageOver && state?.[REMOTE_HISTORY_KEY] === historyOwner ? -2 : -1)
 			return
 		}
 		setSelected(null)
@@ -557,8 +573,10 @@ function Workspace({
 		setNavigationOpen(false)
 		// Leaving Signals with its page entry on top: consume it here, never leave a dead (or a
 		// conversation-owning) copy for the next Back to land on.
-		const signalEntry = tabRef.current === 'signals' && destination !== 'signals' && !!signalsHistoryLeave.current?.()
-		if (destination === 'usage' || destination === 'signals') {
+		const signalEntry =
+			(tabRef.current === 'signals' && destination !== 'signals' && !!signalsHistoryLeave.current?.()) ||
+			(tabRef.current === 'topics' && destination !== 'topics' && !!topicsHistoryLeave.current?.())
+		if (destination === 'usage' || destination === 'signals' || destination === 'topics') {
 			if (signalEntry) history.back()
 			setTab(destination)
 			return
@@ -746,6 +764,16 @@ function Workspace({
 						historyLeave={signalsHistoryLeave}
 					/>
 				)}
+				{tab === 'topics' && topicsAvailable && (
+					<RemoteTopics
+						state={topics.state}
+						controller={topics.controller}
+						initialTopic={initialTopic}
+						onOpenNavigation={openNavigation}
+						navigationOpen={navigationOpen}
+						historyLeave={topicsHistoryLeave}
+					/>
+				)}
 				{tab === 'sessions' &&
 					(session && selectedDraft ? (
 						<Conversation
@@ -775,6 +803,7 @@ function Workspace({
 						onClose={closeNavigation}
 						onSelect={chooseDestination}
 						signals={signalsAvailable}
+						topics={topicsAvailable}
 						conversationTitle={
 							tab === 'sessions' && session && selectedDraft ? describeRemoteSession(session).title : undefined
 						}
