@@ -65,6 +65,7 @@ import {
 	signalSections,
 	suggestBranch,
 	threadActions,
+	topicQuestionCount,
 } from './model'
 import type { DockService, SignalsService } from './services'
 
@@ -98,6 +99,8 @@ export interface SignalsColumnProps {
 	initialDetail?: number
 	/** D27 proposal only (Proposals / D27 Quick answer feedback): see `AnswerFeedback`. */
 	answerFeedback?: AnswerFeedback
+	/** D31 proposal only (Proposals / D31 Topic questions in Signals): see `TopicQuestionsNote`. */
+	topicQuestions?: TopicQuestionsNote
 }
 
 /**
@@ -108,6 +111,13 @@ export interface SignalsColumnProps {
  * shows a toast. Jakub's pick keeps one and this prop goes.
  */
 export type AnswerFeedback = 'note' | 'picked' | 'answered' | 'flash'
+
+/**
+ * D31 proposal only (Proposals / D31 Topic questions in Signals): Topic questions never list in
+ * Signals; what Signals says about them. `hidden` (production): nothing. `line`: the closing line
+ * adds `N in Topics`. `row`: one row above the sections, `N questions in Topics`. Both open Topics.
+ */
+export type TopicQuestionsNote = 'hidden' | 'line' | 'row'
 
 /**
  * `send` (p), `new-agent` (n), `reply` (r on an agent ask), `links` (o on an ask with several links),
@@ -320,6 +330,7 @@ export function SignalsColumn({
 	initialFlow = null,
 	initialDetail,
 	answerFeedback = 'note',
+	topicQuestions = 'hidden',
 }: SignalsColumnProps) {
 	const bridge = useSyncExternalStore(service.subscribe, service.getState)
 	const snapshot = useSyncExternalStore(dock.subscribe, dock.snapshot)
@@ -750,6 +761,32 @@ export function SignalsColumn({
 			onOpen={openFiltered}
 		/>
 	) : null
+	const topicCount = useMemo(() => topicQuestionCount(threads), [threads])
+	const openTopics = onSwitchColumn ? () => onSwitchColumn('topics') : undefined
+	const topicsNote =
+		topicQuestions !== 'hidden' && topicCount > 0 && openTopics ? (
+			<button
+				type="button"
+				className={`signals-list-btn signals-topics-${topicQuestions}`}
+				title="Questions for you live in their Topics"
+				onMouseDown={event => event.preventDefault()}
+				onClick={openTopics}
+			>
+				{topicQuestions === 'row' ? (
+					<>
+						<span className="signals-topics-glyph" aria-hidden="true">
+							?
+						</span>
+						{topicCount === 1 ? '1 question in Topics' : `${topicCount} questions in Topics`}
+						<span className="signals-topics-arrow" aria-hidden="true">
+							→
+						</span>
+					</>
+				) : (
+					`${topicCount} in Topics`
+				)}
+			</button>
+		) : null
 	const doneLabel = `Done today ${allSections.doneToday}`
 	const doneButton =
 		allSections.doneToday > 0 ? (
@@ -875,6 +912,8 @@ export function SignalsColumn({
 								)}
 								done={doneButton}
 								filtered={filteredButton}
+								topics={topicsNote}
+								topicsPlace={topicQuestions === 'row' ? 'row' : 'line'}
 							/>
 						) : (
 							<p className="signals-placeholder">{bridge.error ?? 'Reading signals…'}</p>

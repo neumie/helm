@@ -976,3 +976,32 @@
 .signals-branch-input:focus {
 	box-shadow: inset 0 0 0 1px var(--accent);
 }
+
+/* D31 proposal only (Proposals / D31 Topic questions in Signals): the note about the Topic questions
+ * Signals does not list. `row`: one quiet row above the sections; `line`: in the closing line. */
+.signals-topics-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	width: 100%;
+	min-height: 44px;
+	padding: 0 16px;
+	color: var(--text-1);
+}
+
+.signals-topics-row:hover {
+	background: var(--fill-raised);
+}
+
+.signals-topics-glyph {
+	color: var(--warn);
+}
+
+.signals-topics-arrow {
+	margin-left: auto;
+	color: var(--dock-dim);
+}
+
+.signals-topics-line {
+	white-space: nowrap;
+}

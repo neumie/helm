@@ -9,7 +9,8 @@ Helm app restart on the new build. The phone presentation is D28 A · stránka (
 Helm Remote (the phone PWA) gets a **Signals** destination next to Sessions and Usage. It shows
 the same threads as desktop Signals / `helm signal ls`: agent asks, agent answers, GitHub,
 Apple Mail (incl. Sentry) and Slack, in the same sections (Needs you, Managed, Snoozed, Done
-today). On the phone Jakub can:
+today). A Topic question's ask (`agent:topic:…`) is not in the list: the daemon's projection drops
+it before counting `omitted`, and the phone answers it in Topics. On the phone Jakub can:
 
 - answer an agent ask with one of its quick answers or his own text,
 - close a thread (an ask, an answer once read, or any Needs you row; desktop `d`),

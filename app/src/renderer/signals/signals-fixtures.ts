@@ -426,6 +426,36 @@ export function signalAskFixtures(now = Date.now()): SignalThread[] {
 }
 
 /**
+ * Topic questions for Jakub as the Topics bridge files them (`agent:topic:<slug>:q<id>`). The Signals
+ * lists never show them (Jakub reads them in Topics); the `asks` scenario carries them to prove it.
+ */
+export function signalTopicQuestionFixtures(now = Date.now()): SignalThread[] {
+	const question = (id: number, slug: string, q: number, title: string, ago: number) =>
+		thread(
+			{
+				id,
+				threadKey: `agent:topic:${slug}:q${q}`,
+				source: 'agent',
+				kind: 'ask',
+				reasons: ['ask'],
+				head: title,
+				title,
+				actor: 'dispecer',
+				fullRef: 'dispecer',
+				ref: 'dispecer',
+				ago,
+			},
+			now,
+		)
+	return [
+		question(521, 'topics-vznik', 1, 'Zakládat automaticky, nebo jen navrhovat k potvrzení?', 25),
+		question(522, 'topics-vznik', 2, 'ClientCare: kdy úkol = téma?', 25),
+		question(523, 'topics-vznik', 3, 'Smí témata zakládat i agenti?', 25),
+		question(524, 'udrzba', 7, 'Prodloužit servisní smlouvu JVS o rok?', 90),
+	]
+}
+
+/**
  * The dispatcher's asks as it writes them from now on (`helm signal add --choice`): a one-line summary,
  * then the project, the context, the options and its recommendation; quick answers when a word is
  * enough. 505 asks from the idle Signals terminal (the answer is typed in), 506 is long and from a

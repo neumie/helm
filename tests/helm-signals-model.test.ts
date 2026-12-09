@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import leftColumnModule from '../app/src/renderer/left-column.ts'
 import modelModule from '../app/src/renderer/signals/model.ts'
+import { TOPIC_QUESTION_ASK_PREFIX } from '../src/signals/contract.js'
 import { GITHUB_GONE_REASON } from '../src/signals/github-map.js'
 import { MAIL_GONE_REASON, mailGoneReason } from '../src/signals/mail-filter.js'
 import { SIGNAL_ASK_ANSWERED_REASON, SIGNAL_ASK_CLOSED_REASON, SIGNAL_MUTED_REASON } from '../src/signals/store.js'
+import { topicQuestionAskKey } from '../src/topics/signals-bridge.js'
 
 type SignalThread = import('../app/src/shared-helm.ts').SignalThread
 type SignalSourceHealth = import('../app/src/shared-helm.ts').SignalSourceHealth
@@ -57,6 +59,8 @@ const {
 	snoozeLabel,
 	suggestBranch,
 	threadActions,
+	isTopicQuestionAsk,
+	topicQuestionCount,
 } = modelModule
 const { clearLegacyLeftColumnPreference, memoryLeftColumnMode, sidebarOwnsNavigation } = leftColumnModule
 
@@ -1208,4 +1212,30 @@ test('detail panel: quick answers, who the digits serve, and the facts about the
 		detailFacts(ask({ id: 11, state: 'seen', reply: 'Ano', replyAt: iso(1) }), dock([]), NOW)[2],
 		'10m ago · seen · answer saved 1m ago',
 	)
+})
+
+test("a Topic question's ask is never listed in Signals, open or done; Topics counts it", () => {
+	const key = `agent:${topicQuestionAskKey('topics-vznik', 13)}`
+	assert.ok(key.startsWith(TOPIC_QUESTION_ASK_PREFIX), 'the bridge key carries the contract prefix')
+	const topicAsk = ask({ id: 901, threadKey: key, state: 'new' })
+	const topicDone = ask({ id: 902, threadKey: `agent:${topicQuestionAskKey('udrzba', 2)}`, state: 'done' })
+	const plain = ask({ id: 903, state: 'new' })
+	// A plain ask whose own key merely contains "topic" stays.
+	const lookalike = ask({ id: 904, threadKey: 'agent:my-topic:1', state: 'new' })
+	assert.equal(isTopicQuestionAsk(topicAsk), true)
+	assert.equal(isTopicQuestionAsk({ source: 'mail', threadKey: key }), false)
+	assert.equal(isTopicQuestionAsk(lookalike), false)
+	const now = Date.parse(iso(0))
+	assert.equal(signalSection(topicAsk, now), null)
+	assert.equal(signalSection(topicDone, now), null)
+	const sections = signalSections([topicAsk, topicDone, plain, lookalike], now)
+	assert.deepEqual(
+		orderedRows(sections)
+			.map(row => row.id)
+			.sort(),
+		[903, 904],
+	)
+	assert.equal(sections.doneToday, 0)
+	assert.equal(needsYouCount(sections, now), 2)
+	assert.equal(topicQuestionCount([topicAsk, topicDone, plain]), 1)
 })

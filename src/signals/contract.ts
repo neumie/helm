@@ -128,6 +128,19 @@ export const SIGNAL_TOPIC_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
 
 export const SIGNAL_ASK_KEY = /^[A-Za-z0-9][A-Za-z0-9._:/#@+-]{0,199}$/
 
+/**
+ * Thread key prefix of the ask a Topic question for Jakub files (`topicQuestionAskKey` in
+ * src/topics/signals-bridge.ts: `topic:<slug>:q<id>`). Jakub reads and answers those questions in
+ * Topics only (2026-12-09), so the Signals lists (desktop column, Helm Remote) never show them; the
+ * ask itself stays, because answering either side still closes the other.
+ */
+export const TOPIC_QUESTION_ASK_PREFIX = 'agent:topic:'
+
+/** A Topic question's bridged ask: hidden from the Signals lists (see TOPIC_QUESTION_ASK_PREFIX). */
+export function isTopicQuestionAsk(thread: Pick<SignalThread, 'source' | 'threadKey'>): boolean {
+	return thread.source === 'agent' && thread.threadKey.startsWith(TOPIC_QUESTION_ASK_PREFIX)
+}
+
 /** An Okena terminal id (`$OKENA_TERMINAL_ID`), the only delivery target of a reply. */
 export const SIGNAL_TERMINAL_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 

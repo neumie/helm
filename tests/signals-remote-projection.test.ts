@@ -432,3 +432,20 @@ test('a maximal single thread fits the host thread cap (links dropped from the e
 	assert.ok(bytes <= SIGNALS_THREAD_BYTES, `thread is ${bytes} bytes`)
 	assert.ok(projected.links.length < 8)
 })
+
+test("the phone never lists a Topic question's ask, open or done; omitted does not count it", () => {
+	const topicOpen = ask({ threadKey: 'agent:topic:topics-vznik:q13', state: 'new', lastActivityAt: minutes(1) })
+	const topicDone = ask({
+		threadKey: 'agent:topic:udrzba:q2',
+		state: 'done',
+		updatedAt: minutes(5),
+		lastActivityAt: minutes(5),
+	})
+	const plain = ask({ threadKey: 'agent:pick-layout', state: 'new', lastActivityAt: minutes(2) })
+	const result = list([topicOpen, plain], [topicDone], { openTotal: 2 })
+	assert.deepEqual(
+		result.threads.map(row => row.id),
+		[plain.id],
+	)
+	assert.equal(result.omitted, 0)
+})

@@ -18,6 +18,9 @@ export interface SignalsListProps {
 	done: ReactNode
 	/** The `5 filtered · f` button; null when nothing was filtered. */
 	filtered: ReactNode
+	/** D31 proposal only: the Topic questions note, and where it goes (see `TopicQuestionsNote`). */
+	topics?: ReactNode
+	topicsPlace?: 'line' | 'row'
 }
 
 /** Three Braille cells (2×3 dots each), the ActivityIndicator's dot language at rest. */
@@ -86,11 +89,12 @@ function Section({
 	)
 }
 
-export function SignalsList({ sections, sources, now, row, done, filtered }: SignalsListProps) {
+export function SignalsList({ sections, sources, now, row, done, filtered, topics, topicsPlace }: SignalsListProps) {
 	const open = sections.needs.length + sections.managed.length + sections.snoozed.length > 0
 	const resting = restingWords(sources)
 	return (
 		<div className="signals-list">
+			{topics && topicsPlace === 'row' ? topics : null}
 			{open ? (
 				<>
 					{sections.needs.length > 0 ? (
@@ -119,6 +123,7 @@ export function SignalsList({ sections, sources, now, row, done, filtered }: Sig
 			<div className="signals-done-line" data-done-header="">
 				{done}
 				{filtered ? <> · {filtered}</> : null}
+				{topics && topicsPlace !== 'row' ? <> · {topics}</> : null}
 			</div>
 		</div>
 	)

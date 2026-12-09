@@ -1,5 +1,6 @@
-// A question for Jakub lives in its Topic and also shows in Signals as an agent ask (key
-// `topic:<slug>:q<id>`), so it reaches him where he already looks. Answering in either closes both:
+// A question for Jakub lives in its Topic and is also filed as a Signals agent ask (key
+// `topic:<slug>:q<id>`). The Signals lists hide those asks (`isTopicQuestionAsk`, Jakub 2026-12-09:
+// he reads them in Topics), but the ask stays for the CLI and the answer path. Answering in either closes both:
 // a reply to the ask answers the question and closes the ask; answering or dropping the question in
 // Topics closes the ask. Closing the ask without a reply leaves the question open in its Topic.
 import { oneLine } from '../agent-dock/text.js'

@@ -28,6 +28,7 @@ import {
 	type SignalPollSource,
 	type SignalSourceHealth,
 	type SignalThread,
+	isTopicQuestionAsk,
 	signalAskLinkUrl,
 } from './contract.js'
 import { SIGNAL_MUTED_REASON } from './store.js'
@@ -246,8 +247,13 @@ export interface RemoteSignalListInput {
 /** `GET /api/signals/remote`: not-done threads newest first, then Done today heads. */
 export function projectRemoteSignalList(input: RemoteSignalListInput): RemoteSignalList {
 	const generatedAt = input.now.toISOString()
-	const open = input.open.filter(thread => thread.state !== 'done').sort(byActivity)
-	const done = input.done.filter(thread => remoteDoneToday(thread, input.now)).sort(byActivity)
+	// A Topic question's ask is answered in Topics, never listed in Signals (isTopicQuestionAsk).
+	const notDone = input.open.filter(thread => thread.state !== 'done')
+	const hidden = notDone.filter(isTopicQuestionAsk).length
+	const open = notDone.filter(thread => !isTopicQuestionAsk(thread)).sort(byActivity)
+	const done = input.done
+		.filter(thread => !isTopicQuestionAsk(thread) && remoteDoneToday(thread, input.now))
+		.sort(byActivity)
 	const sources = input.sources
 		.filter(health => (SIGNAL_POLL_SOURCES as readonly string[]).includes(health.source))
 		.slice(0, SIGNAL_POLL_SOURCES.length)
@@ -264,7 +270,7 @@ export function projectRemoteSignalList(input: RemoteSignalListInput): RemoteSig
 		threads.push(projected)
 		served += 1
 	}
-	const total = Math.max(open.length, input.openTotal ?? 0)
+	const total = Math.max(open.length, (input.openTotal ?? 0) - hidden)
 	let listedDone = 0
 	for (const thread of done) {
 		if (listedDone === SIGNALS_DONE_MAX) break

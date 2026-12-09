@@ -410,3 +410,20 @@ test('the answered-in-terminal story closes the asks a second after load', async
 	await expect(view.row(501)).toHaveCount(0, { timeout: 5_000 })
 	await expect(view.row(504)).toHaveCount(0)
 })
+
+test('a Topic question is never listed in Signals; the D31 row opens Topics', async ({ page }) => {
+	const { signals } = await open(page, 'views-signals-agent-asks--needs-you')
+	await expect(signals.locator('.signals-tr[data-signal-id="501"]')).toBeVisible()
+	for (const id of [521, 522, 523, 524])
+		await expect(signals.locator(`.signals-tr[data-signal-id="${id}"]`)).toHaveCount(0)
+	await expect(signals).not.toContainText('Zakládat automaticky')
+	await expect(signals.locator('.signals-topics-row, .signals-topics-line')).toHaveCount(0)
+	// D31 C (proposal): one row above the sections; a click switches the column to Topics.
+	await page.goto(story('proposals-d31-topic-questions-in-signals--row'))
+	const row = page.locator('.signals-topics-row')
+	await expect(row).toHaveText(/4 questions in Topics/)
+	await row.click()
+	await expect(page.locator('section.topics')).toBeVisible()
+	await page.goto(story('proposals-d31-topic-questions-in-signals--line'))
+	await expect(page.locator('.signals-done-line .signals-topics-line')).toHaveText('4 in Topics')
+})

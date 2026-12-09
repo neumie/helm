@@ -10,7 +10,7 @@ import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } fr
 import type { TopicStateFold } from '../topics/TopicText'
 import { mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
-import { type AnswerFeedback, type SignalsFlow, mountSignals } from './Signals'
+import { type AnswerFeedback, type SignalsFlow, type TopicQuestionsNote, mountSignals } from './Signals'
 import type { DockService } from './services'
 import {
 	ASK_TERMINAL_IDLE,
@@ -26,6 +26,7 @@ import {
 	signalSourcesFixture,
 	signalTextLinkFixtures,
 	signalThreadFixtures,
+	signalTopicQuestionFixtures,
 	signalsAskSessions,
 	signalsDockFixture,
 } from './signals-fixtures'
@@ -69,6 +70,8 @@ export interface SignalsWorkspaceProps {
 	width?: number
 	/** D27 proposal only: how the detail panel shows a sent answer (see `AnswerFeedback`). */
 	answerFeedback?: AnswerFeedback
+	/** D31 proposal only: what Signals says about the Topic questions it hides (see `TopicQuestionsNote`). */
+	topicQuestions?: TopicQuestionsNote
 	/** D27 proposal only: this many ms after load, the open detail's first quick answer is pressed. */
 	autoAnswer?: number
 	/** Story only: the dock takes this many ms to type an answer in (the sending state shows meanwhile). */
@@ -157,7 +160,7 @@ export function fixtureFor(scenario: SignalsWorkspaceProps['scenario']): Signals
 	if (scenario === 'asks') {
 		const dock = signalsDockFixture(now)
 		return createSignalsFixture({
-			threads: [...signalAskFixtures(now), ...threads],
+			threads: [...signalAskFixtures(now), ...signalTopicQuestionFixtures(now), ...threads],
 			dock: { ...dock, sessions: [...dock.sessions, ...signalsAskSessions(now)] },
 		})
 	}
@@ -196,6 +199,7 @@ export function SignalsWorkspace({
 	width,
 	detail,
 	answerFeedback,
+	topicQuestions,
 	autoAnswer,
 	answerDelay,
 	topics,
@@ -280,6 +284,7 @@ export function SignalsWorkspace({
 					initialFlow,
 					...(detail !== undefined ? { initialDetail: detail } : {}),
 					...(answerFeedback ? { answerFeedback } : {}),
+					...(topicQuestions ? { topicQuestions } : {}),
 				}),
 		})
 		const disposeShortcut = mountSignalsShortcut({
