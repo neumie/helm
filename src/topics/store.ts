@@ -1,0 +1,740 @@
+// Topics persistence (migration 49): topics, their questions, decisions, links and history. Global
+// like Signals: one list across every profile, never tenant scoped. Every write leaves a history row
+// (`topic_events`) and bumps the topic's `updated_at`. Text is untrusted (agents write most of it):
+// one-line fields lose controls and bidi marks, multi-line ones keep line breaks only.
+import type Database from 'better-sqlite3'
+import { boundText, oneLine } from '../agent-dock/text.js'
+import {
+	TOPIC_EVENT_KINDS,
+	TOPIC_LIMITS,
+	TOPIC_SLUG,
+	type Topic,
+	type TopicAsk,
+	type TopicCounts,
+	type TopicCreate,
+	type TopicDecide,
+	type TopicDecision,
+	type TopicEvent,
+	type TopicEventKind,
+	type TopicLink,
+	type TopicLinkInput,
+	type TopicLinkKind,
+	type TopicLog,
+	type TopicQuestion,
+	type TopicQuestionFor,
+	type TopicQuestionState,
+	type TopicStatus,
+	type TopicTurn,
+	type TopicUpdate,
+	cleanTopicLinkRef,
+} from './contract.js'
+
+export class TopicNotFoundError extends Error {
+	constructor(what: string) {
+		super(`${what} not found`)
+		this.name = 'TopicNotFoundError'
+	}
+}
+
+export class TopicInvalidError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'TopicInvalidError'
+	}
+}
+
+export class TopicConflictError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'TopicConflictError'
+	}
+}
+
+export class TopicLimitError extends Error {
+	constructor(message: string) {
+		super(message)
+		this.name = 'TopicLimitError'
+	}
+}
+
+/** Who wrote when nobody said: an agent through the CLI. */
+export const TOPIC_DEFAULT_BY = 'agent'
+
+interface TopicRow {
+	id: number
+	slug: string
+	title: string
+	area: string
+	status: string
+	state: string
+	next: string
+	turn_override: string | null
+	waiting_on: string
+	created_at: string
+	updated_at: string
+}
+
+interface QuestionRow {
+	id: number
+	topic_id: number
+	text: string
+	for_whom: string
+	source: string
+	state: string
+	answer: string | null
+	signal_id: number | null
+	asked_by: string
+	asked_at: string
+	resolved_at: string | null
+	resolved_by: string | null
+}
+
+interface DecisionRow {
+	id: number
+	topic_id: number
+	text: string
+	by: string
+	at: string
+	source: string
+	created_at: string
+}
+
+interface LinkRow {
+	id: number
+	topic_id: number
+	kind: string
+	ref: string
+	label: string
+	created_at: string
+}
+
+interface EventRow {
+	id: number
+	topic_id: number
+	at: string
+	kind: string
+	text: string
+	source: string
+}
+
+/** Bidi overrides/isolates and marks: they could reorder text where it is shown. */
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/** One line of untrusted text: controls and bidi stripped, whitespace collapsed, bounded. */
+function clean(value: string | undefined | null, max: number): string {
+	return typeof value === 'string' ? oneLine(value.replace(BIDI, ''), max) : ''
+}
+
+/** Multi-line untrusted text: line breaks kept, other controls and bidi stripped, blank runs folded. */
+function cleanMultiline(value: string | undefined | null, max: number, maxLines: number): string {
+	if (typeof value !== 'string') return ''
+	const kept: string[] = []
+	for (const raw of value
+		.replace(BIDI, '')
+		.replace(/\r\n|[\r\u2028\u2029]/g, '\n')
+		.replace(/\t/g, ' ')
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping controls is the point
+		.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
+		.split('\n')) {
+		const line = raw.trimEnd()
+		if (line === '' && (kept.length === 0 || kept.at(-1) === '')) continue
+		kept.push(line)
+	}
+	while (kept.at(-1) === '') kept.pop()
+	if (kept.length > maxLines) {
+		kept.length = maxLines
+		kept[maxLines - 1] = `${kept[maxLines - 1]}…`
+	}
+	return boundText(kept.join('\n'), max).trim()
+}
+
+function byOf(value: string | undefined): string {
+	return clean(value, TOPIC_LIMITS.by) || TOPIC_DEFAULT_BY
+}
+
+/** A caller's date (`2026-12-04`, an ISO time) as an ISO instant; `fallback` when absent. */
+function whenOf(value: string | undefined, fallback: string): string {
+	if (value === undefined) return fallback
+	const ms = Date.parse(value)
+	if (!Number.isFinite(ms)) throw new TopicInvalidError('Not a date')
+	return new Date(ms).toISOString()
+}
+
+function oneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+	return typeof value === 'string' && (values as readonly string[]).includes(value)
+}
+
+function toTopic(row: TopicRow): Topic {
+	return {
+		id: row.id,
+		slug: row.slug,
+		title: row.title,
+		area: row.area,
+		status: row.status as TopicStatus,
+		state: row.state,
+		next: row.next,
+		turnOverride: (row.turn_override as TopicTurn | null) ?? null,
+		waitingOn: row.waiting_on,
+		createdAt: row.created_at,
+		updatedAt: row.updated_at,
+	}
+}
+
+function toQuestion(row: QuestionRow): TopicQuestion {
+	return {
+		id: row.id,
+		topicId: row.topic_id,
+		text: row.text,
+		for: row.for_whom as TopicQuestionFor,
+		source: row.source,
+		state: row.state as TopicQuestionState,
+		answer: row.answer,
+		signalId: row.signal_id,
+		askedBy: row.asked_by,
+		askedAt: row.asked_at,
+		resolvedAt: row.resolved_at,
+		resolvedBy: row.resolved_by,
+	}
+}
+
+function toDecision(row: DecisionRow): TopicDecision {
+	return {
+		id: row.id,
+		topicId: row.topic_id,
+		text: row.text,
+		by: row.by,
+		at: row.at,
+		source: row.source,
+		createdAt: row.created_at,
+	}
+}
+
+function toLink(row: LinkRow): TopicLink {
+	return {
+		id: row.id,
+		topicId: row.topic_id,
+		kind: row.kind as TopicLinkKind,
+		ref: row.ref,
+		label: row.label,
+		createdAt: row.created_at,
+	}
+}
+
+function toEvent(row: EventRow): TopicEvent {
+	return {
+		id: row.id,
+		topicId: row.topic_id,
+		at: row.at,
+		kind: (oneOf(TOPIC_EVENT_KINDS, row.kind) ? row.kind : 'note') as TopicEventKind,
+		text: row.text,
+		source: row.source,
+	}
+}
+
+/** Shorten a history line about something longer (a question, a decision). */
+function gist(text: string): string {
+	return oneLine(text, 240)
+}
+
+export interface TopicObservation {
+	kind: TopicEventKind
+	text: string
+	source: string
+	at: string
+	/** Stable per observed change; the same key never writes a second row. */
+	dedupeKey: string
+}
+
+export class TopicStore {
+	/** Topics are global: one list for Jakub across every Helm profile (never tenant scoped). */
+	constructor(private readonly db: Database.Database) {}
+
+	transaction<T>(fn: () => T): T {
+		return this.db.transaction(fn)()
+	}
+
+	/** Every topic, not done ones first: by area, then most recently changed. Done ones only on request. */
+	list(options: { includeDone?: boolean } = {}): Topic[] {
+		const rows = this.db
+			.prepare(
+				`SELECT * FROM topics ${options.includeDone ? '' : "WHERE status <> 'done'"}
+				 ORDER BY CASE status WHEN 'done' THEN 1 ELSE 0 END, area COLLATE NOCASE, updated_at DESC, id DESC`,
+			)
+			.all() as TopicRow[]
+		return rows.map(toTopic)
+	}
+
+	/** By slug or numeric id (`12`, `#12`); null when there is none. */
+	get(ref: string | number): Topic | null {
+		const row = this.row(ref)
+		return row ? toTopic(row) : null
+	}
+
+	require(ref: string | number): Topic {
+		const topic = this.get(ref)
+		if (!topic) throw new TopicNotFoundError(`Topic ${ref}`)
+		return topic
+	}
+
+	counts(topicId: number): TopicCounts {
+		const questions = this.db
+			.prepare(
+				`SELECT for_whom, COUNT(*) AS n FROM topic_questions WHERE topic_id = ? AND state = 'open' GROUP BY for_whom`,
+			)
+			.all(topicId) as { for_whom: string; n: number }[]
+		const one = (sql: string) => (this.db.prepare(sql).get(topicId) as { n: number }).n
+		return {
+			questionsForJakub: questions.find(row => row.for_whom === 'jakub')?.n ?? 0,
+			questionsForOthers: questions.find(row => row.for_whom === 'others')?.n ?? 0,
+			decisions: one('SELECT COUNT(*) AS n FROM topic_decisions WHERE topic_id = ?'),
+			links: one('SELECT COUNT(*) AS n FROM topic_links WHERE topic_id = ?'),
+		}
+	}
+
+	create(input: TopicCreate, now: Date): Topic {
+		const at = now.toISOString()
+		if (!TOPIC_SLUG.test(input.slug)) throw new TopicInvalidError('Bad slug')
+		const title = clean(input.title, TOPIC_LIMITS.title)
+		if (title === '') throw new TopicInvalidError('The title is empty')
+		const by = byOf(input.by)
+		return this.transaction(() => {
+			if (this.db.prepare('SELECT 1 FROM topics WHERE slug = ?').get(input.slug))
+				throw new TopicConflictError(`Topic ${input.slug} already exists`)
+			const open = this.db.prepare("SELECT COUNT(*) AS n FROM topics WHERE status <> 'done'").get() as { n: number }
+			if (open.n >= TOPIC_LIMITS.openTopics)
+				throw new TopicLimitError(`Too many open topics (${TOPIC_LIMITS.openTopics}). Set some done first.`)
+			const info = this.db
+				.prepare(
+					`INSERT INTO topics (slug, title, area, state, next, waiting_on, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					input.slug,
+					title,
+					clean(input.area, TOPIC_LIMITS.area),
+					cleanMultiline(input.state, TOPIC_LIMITS.state, TOPIC_LIMITS.stateLines),
+					clean(input.next, TOPIC_LIMITS.next),
+					clean(input.waitingOn, TOPIC_LIMITS.waitingOn),
+					at,
+					at,
+				)
+			const id = Number(info.lastInsertRowid)
+			this.insertEvent(id, 'created', `Topic created: ${title}`, by, at)
+			return toTopic(this.requireRow(id))
+		})
+	}
+
+	/** Change the topic's own fields; each changed one leaves a history row. Nothing changed = no write. */
+	update(ref: string | number, input: TopicUpdate, now: Date): Topic {
+		const at = now.toISOString()
+		const by = byOf(input.by)
+		return this.transaction(() => {
+			const row = this.requireRow(ref)
+			const next: TopicRow = { ...row }
+			const lines: [TopicEventKind, string][] = []
+			if (input.title !== undefined) {
+				const title = clean(input.title, TOPIC_LIMITS.title)
+				if (title === '') throw new TopicInvalidError('The title is empty')
+				if (title !== row.title) {
+					next.title = title
+					lines.push(['state', `Renamed to ${title}`])
+				}
+			}
+			if (input.area !== undefined) {
+				const area = clean(input.area, TOPIC_LIMITS.area)
+				if (area !== row.area) {
+					next.area = area
+					lines.push(['state', area ? `Area: ${area}` : 'Area cleared'])
+				}
+			}
+			if (input.status !== undefined && input.status !== row.status) {
+				next.status = input.status
+				lines.push(['state', `Status: ${input.status}`])
+			}
+			if (input.state !== undefined) {
+				const state = cleanMultiline(input.state, TOPIC_LIMITS.state, TOPIC_LIMITS.stateLines)
+				if (state !== row.state) {
+					next.state = state
+					lines.push(['state', state ? `State: ${gist(state)}` : 'State cleared'])
+				}
+			}
+			if (input.next !== undefined) {
+				const step = clean(input.next, TOPIC_LIMITS.next)
+				if (step !== row.next) {
+					next.next = step
+					lines.push(['next', step ? `Next: ${step}` : 'Next step cleared'])
+				}
+			}
+			if (input.waitingOn !== undefined) {
+				const waiting = clean(input.waitingOn, TOPIC_LIMITS.waitingOn)
+				if (waiting !== row.waiting_on) {
+					next.waiting_on = waiting
+					lines.push(['state', waiting ? `Waiting on ${waiting}` : 'Not waiting on anyone'])
+				}
+			}
+			if (input.turn !== undefined) {
+				const turn = input.turn === 'auto' ? null : input.turn
+				if (turn !== row.turn_override) {
+					next.turn_override = turn
+					lines.push(['state', turn ? `Turn set by hand: ${turn}` : 'Turn derived again'])
+				}
+			}
+			if (lines.length === 0) return toTopic(row)
+			this.db
+				.prepare(
+					`UPDATE topics SET title = ?, area = ?, status = ?, state = ?, next = ?, waiting_on = ?, turn_override = ?,
+					   updated_at = ?
+					 WHERE id = ?`,
+				)
+				.run(next.title, next.area, next.status, next.state, next.next, next.waiting_on, next.turn_override, at, row.id)
+			for (const [kind, text] of lines) this.insertEvent(row.id, kind, text, by, at)
+			return toTopic(this.requireRow(row.id))
+		})
+	}
+
+	ask(ref: string | number, input: TopicAsk, now: Date): TopicQuestion {
+		const at = now.toISOString()
+		const text = cleanMultiline(input.text, TOPIC_LIMITS.question, TOPIC_LIMITS.questionLines)
+		if (text === '') throw new TopicInvalidError('The question is empty')
+		if (input.for !== 'jakub' && input.for !== 'others') throw new TopicInvalidError('For jakub or others')
+		const by = byOf(input.by)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const open = this.db
+				.prepare("SELECT COUNT(*) AS n FROM topic_questions WHERE topic_id = ? AND state = 'open'")
+				.get(topic.id) as { n: number }
+			if (open.n >= TOPIC_LIMITS.openQuestions)
+				throw new TopicLimitError(`Too many open questions (${TOPIC_LIMITS.openQuestions}) in ${topic.slug}`)
+			const duplicate = this.db
+				.prepare("SELECT * FROM topic_questions WHERE topic_id = ? AND state = 'open' AND for_whom = ? AND text = ?")
+				.get(topic.id, input.for, text) as QuestionRow | undefined
+			if (duplicate) return toQuestion(duplicate)
+			const info = this.db
+				.prepare(
+					`INSERT INTO topic_questions (topic_id, text, for_whom, source, asked_by, asked_at)
+					 VALUES (?, ?, ?, ?, ?, ?)`,
+				)
+				.run(topic.id, text, input.for, clean(input.source, TOPIC_LIMITS.source), by, at)
+			const id = Number(info.lastInsertRowid)
+			this.insertEvent(
+				topic.id,
+				'question',
+				`${input.for === 'jakub' ? 'Question for Jakub' : 'Question for others'}: ${gist(text)}`,
+				by,
+				at,
+			)
+			this.touch(topic.id, at)
+			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
+	question(id: number): TopicQuestion | null {
+		const row = this.db.prepare('SELECT * FROM topic_questions WHERE id = ?').get(id) as QuestionRow | undefined
+		return row ? toQuestion(row) : null
+	}
+
+	/** The question a Signals ask carries, or null. */
+	questionBySignal(signalId: number): TopicQuestion | null {
+		const row = this.db.prepare('SELECT * FROM topic_questions WHERE signal_id = ?').get(signalId) as
+			| QuestionRow
+			| undefined
+		return row ? toQuestion(row) : null
+	}
+
+	/** Remember the Signals ask that carries a question for Jakub (closed together). */
+	setQuestionSignal(id: number, signalId: number | null): void {
+		this.db.prepare('UPDATE topic_questions SET signal_id = ? WHERE id = ?').run(signalId, id)
+	}
+
+	/** Answer an open question. The same answer again changes nothing; any other on a closed one is refused. */
+	answer(id: number, text: string, by: string | undefined, now: Date): TopicQuestion {
+		const at = now.toISOString()
+		const answer = cleanMultiline(text, TOPIC_LIMITS.answer, TOPIC_LIMITS.answerLines)
+		if (answer === '') throw new TopicInvalidError('The answer is empty')
+		const who = byOf(by)
+		return this.transaction(() => {
+			const row = this.requireQuestion(id)
+			if (row.state === 'answered' && row.answer === answer) return toQuestion(row)
+			if (row.state !== 'open') throw new TopicConflictError(`Question ${id} is already ${row.state}`)
+			this.db
+				.prepare(
+					`UPDATE topic_questions SET state = 'answered', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
+				)
+				.run(answer, at, who, id)
+			this.insertEvent(row.topic_id, 'answer', `${gist(row.text)} → ${gist(answer)}`, who, at)
+			this.touch(row.topic_id, at)
+			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
+	/** Drop an open question (no longer relevant). Already dropped changes nothing. */
+	drop(id: number, reason: string | undefined, by: string | undefined, now: Date): TopicQuestion {
+		const at = now.toISOString()
+		const who = byOf(by)
+		const why = clean(reason, TOPIC_LIMITS.source)
+		return this.transaction(() => {
+			const row = this.requireQuestion(id)
+			if (row.state === 'dropped') return toQuestion(row)
+			if (row.state !== 'open') throw new TopicConflictError(`Question ${id} is already ${row.state}`)
+			this.db
+				.prepare(
+					`UPDATE topic_questions SET state = 'dropped', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
+				)
+				.run(why || null, at, who, id)
+			this.insertEvent(
+				row.topic_id,
+				'question',
+				`Question dropped: ${gist(row.text)}${why ? ` (${why})` : ''}`,
+				who,
+				at,
+			)
+			this.touch(row.topic_id, at)
+			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
+	/** Open questions first (oldest first), then the latest answered/dropped ones. */
+	questions(topicId: number): TopicQuestion[] {
+		const open = this.db
+			.prepare("SELECT * FROM topic_questions WHERE topic_id = ? AND state = 'open' ORDER BY asked_at, id")
+			.all(topicId) as QuestionRow[]
+		const resolved = this.db
+			.prepare(
+				"SELECT * FROM topic_questions WHERE topic_id = ? AND state <> 'open' ORDER BY resolved_at DESC, id DESC LIMIT ?",
+			)
+			.all(topicId, TOPIC_LIMITS.resolvedQuestionsShown) as QuestionRow[]
+		return [...open, ...resolved].map(toQuestion)
+	}
+
+	/** Record a decision; with `question` the decision also answers that (open) question of the topic. */
+	decide(ref: string | number, input: TopicDecide, now: Date): TopicDecision {
+		const at = now.toISOString()
+		const text = cleanMultiline(input.text, TOPIC_LIMITS.decision, TOPIC_LIMITS.decisionLines)
+		if (text === '') throw new TopicInvalidError('The decision is empty')
+		const by = byOf(input.by)
+		const decidedAt = whenOf(input.at, at)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			if (input.question !== undefined) {
+				const question = this.requireQuestion(input.question)
+				if (question.topic_id !== topic.id)
+					throw new TopicInvalidError(`Question ${input.question} is not in ${topic.slug}`)
+				if (question.state === 'open') this.answer(question.id, text, by, now)
+			}
+			const info = this.db
+				.prepare('INSERT INTO topic_decisions (topic_id, text, by, at, source, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+				.run(topic.id, text, by, decidedAt, clean(input.source, TOPIC_LIMITS.source), at)
+			this.insertEvent(topic.id, 'decision', gist(text), by, decidedAt)
+			this.touch(topic.id, at)
+			return toDecision(
+				this.db.prepare('SELECT * FROM topic_decisions WHERE id = ?').get(Number(info.lastInsertRowid)) as DecisionRow,
+			)
+		})
+	}
+
+	/** Newest first, bounded. */
+	decisions(topicId: number): TopicDecision[] {
+		return (
+			this.db
+				.prepare('SELECT * FROM topic_decisions WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?')
+				.all(topicId, TOPIC_LIMITS.decisionsShown) as DecisionRow[]
+		).map(toDecision)
+	}
+
+	/** Add a link (or relabel an existing one). */
+	link(ref: string | number, input: TopicLinkInput, now: Date): TopicLink {
+		const at = now.toISOString()
+		const value = cleanTopicLinkRef(input.kind, input.ref)
+		if (value === null) throw new TopicInvalidError(`Not a ${input.kind} link: ${oneLine(input.ref, 80)}`)
+		const label = clean(input.label, TOPIC_LIMITS.linkLabel)
+		const by = byOf(input.by)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const existing = this.db
+				.prepare('SELECT * FROM topic_links WHERE topic_id = ? AND kind = ? AND ref = ?')
+				.get(topic.id, input.kind, value) as LinkRow | undefined
+			if (existing) {
+				if (input.label !== undefined && label !== existing.label) {
+					this.db.prepare('UPDATE topic_links SET label = ? WHERE id = ?').run(label, existing.id)
+					this.touch(topic.id, at)
+				}
+				return toLink(this.db.prepare('SELECT * FROM topic_links WHERE id = ?').get(existing.id) as LinkRow)
+			}
+			const count = this.db.prepare('SELECT COUNT(*) AS n FROM topic_links WHERE topic_id = ?').get(topic.id) as {
+				n: number
+			}
+			if (count.n >= TOPIC_LIMITS.links)
+				throw new TopicLimitError(`Too many links (${TOPIC_LIMITS.links}) in ${topic.slug}`)
+			const info = this.db
+				.prepare('INSERT INTO topic_links (topic_id, kind, ref, label, created_at) VALUES (?, ?, ?, ?, ?)')
+				.run(topic.id, input.kind, value, label, at)
+			this.insertEvent(
+				topic.id,
+				input.kind === 'meeting' ? 'meeting' : 'link',
+				`${linkWord(input.kind)}: ${label || value}`,
+				by,
+				at,
+			)
+			this.touch(topic.id, at)
+			return toLink(
+				this.db.prepare('SELECT * FROM topic_links WHERE id = ?').get(Number(info.lastInsertRowid)) as LinkRow,
+			)
+		})
+	}
+
+	unlink(ref: string | number, linkId: number, by: string | undefined, now: Date): void {
+		const at = now.toISOString()
+		this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const row = this.db.prepare('SELECT * FROM topic_links WHERE id = ? AND topic_id = ?').get(linkId, topic.id) as
+				| LinkRow
+				| undefined
+			if (!row) throw new TopicNotFoundError(`Link ${linkId} in ${topic.slug}`)
+			this.db.prepare('DELETE FROM topic_links WHERE id = ?').run(linkId)
+			this.insertEvent(
+				topic.id,
+				'link',
+				`Unlinked ${linkWord(row.kind as TopicLinkKind)}: ${row.label || row.ref}`,
+				byOf(by),
+				at,
+			)
+			this.touch(topic.id, at)
+		})
+	}
+
+	links(topicId: number): TopicLink[] {
+		return (
+			this.db.prepare('SELECT * FROM topic_links WHERE topic_id = ? ORDER BY kind, id').all(topicId) as LinkRow[]
+		).map(toLink)
+	}
+
+	/** Every link of every not-done topic (the observer's work list). */
+	activeLinks(): TopicLink[] {
+		return (
+			this.db
+				.prepare(
+					`SELECT l.* FROM topic_links l JOIN topics t ON t.id = l.topic_id WHERE t.status <> 'done' ORDER BY l.topic_id, l.id`,
+				)
+				.all() as LinkRow[]
+		).map(toLink)
+	}
+
+	/** A history line written by hand (`helm topic log`). */
+	log(ref: string | number, input: TopicLog, now: Date): TopicEvent {
+		const at = now.toISOString()
+		const text = cleanMultiline(input.text, TOPIC_LIMITS.eventText, TOPIC_LIMITS.eventLines)
+		if (text === '') throw new TopicInvalidError('The entry is empty')
+		const kind = input.kind ?? 'note'
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const id = this.insertEvent(topic.id, kind, text, byOf(input.by), whenOf(input.at, at))
+			this.touch(topic.id, at)
+			return toEvent(this.db.prepare('SELECT * FROM topic_events WHERE id = ?').get(id) as EventRow)
+		})
+	}
+
+	/**
+	 * A change Helm saw itself (a worktree appeared, a PR merged). The dedupe key makes it idempotent:
+	 * false when that change is already in the history. Does not bump `updated_at` (that is for writes).
+	 */
+	observe(topicId: number, observation: TopicObservation, now: Date): boolean {
+		const key = clean(observation.dedupeKey, 400)
+		if (key === '') return false
+		const text = cleanMultiline(observation.text, TOPIC_LIMITS.eventText, TOPIC_LIMITS.eventLines)
+		if (text === '') return false
+		const info = this.db
+			.prepare(
+				`INSERT OR IGNORE INTO topic_events (topic_id, at, kind, text, source, dedupe_key, created_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			)
+			.run(
+				topicId,
+				whenOf(observation.at, now.toISOString()),
+				oneOf(TOPIC_EVENT_KINDS, observation.kind) ? observation.kind : 'note',
+				text,
+				clean(observation.source, TOPIC_LIMITS.by),
+				key,
+				now.toISOString(),
+			)
+		if (info.changes > 0) this.pruneEvents(topicId)
+		return info.changes > 0
+	}
+
+	/** Newest first, bounded. */
+	events(topicId: number, limit: number = TOPIC_LIMITS.eventsShown): TopicEvent[] {
+		return (
+			this.db
+				.prepare('SELECT * FROM topic_events WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?')
+				.all(topicId, Math.max(1, Math.min(limit, TOPIC_LIMITS.events))) as EventRow[]
+		).map(toEvent)
+	}
+
+	private row(ref: string | number): TopicRow | null {
+		if (typeof ref === 'number') {
+			return (this.db.prepare('SELECT * FROM topics WHERE id = ?').get(ref) as TopicRow | undefined) ?? null
+		}
+		const text = ref.trim()
+		const numeric = /^#?(\d{1,9})$/.exec(text)
+		if (numeric?.[1]) return this.row(Number(numeric[1]))
+		if (!TOPIC_SLUG.test(text)) return null
+		return (this.db.prepare('SELECT * FROM topics WHERE slug = ?').get(text) as TopicRow | undefined) ?? null
+	}
+
+	private requireRow(ref: string | number): TopicRow {
+		const row = this.row(ref)
+		if (!row) throw new TopicNotFoundError(`Topic ${ref}`)
+		return row
+	}
+
+	private requireQuestion(id: number): QuestionRow {
+		const row = this.db.prepare('SELECT * FROM topic_questions WHERE id = ?').get(id) as QuestionRow | undefined
+		if (!row) throw new TopicNotFoundError(`Question ${id}`)
+		return row
+	}
+
+	private touch(topicId: number, at: string): void {
+		this.db.prepare('UPDATE topics SET updated_at = ? WHERE id = ?').run(at, topicId)
+	}
+
+	private insertEvent(topicId: number, kind: TopicEventKind, text: string, source: string, at: string): number {
+		const info = this.db
+			.prepare('INSERT INTO topic_events (topic_id, at, kind, text, source, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+			.run(
+				topicId,
+				at,
+				kind,
+				cleanMultiline(text, TOPIC_LIMITS.eventText, TOPIC_LIMITS.eventLines) || kind,
+				clean(source, TOPIC_LIMITS.by),
+				new Date().toISOString(),
+			)
+		this.pruneEvents(topicId)
+		return Number(info.lastInsertRowid)
+	}
+
+	private pruneEvents(topicId: number): void {
+		this.db
+			.prepare(
+				`DELETE FROM topic_events WHERE topic_id = ? AND id NOT IN (
+				   SELECT id FROM topic_events WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?
+				 )`,
+			)
+			.run(topicId, topicId, TOPIC_LIMITS.events)
+	}
+}
+
+function linkWord(kind: TopicLinkKind): string {
+	switch (kind) {
+		case 'branch':
+			return 'Branch'
+		case 'pr':
+			return 'Pull request'
+		case 'task':
+			return 'Task'
+		case 'meeting':
+			return 'Meeting'
+		case 'doc':
+			return 'Document'
+		case 'url':
+			return 'Link'
+	}
+}

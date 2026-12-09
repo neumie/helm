@@ -7,6 +7,7 @@ import { ItemStore } from '../items/store.js'
 import { KnowledgeStore } from '../knowledge/store.js'
 import { ScheduleStore } from '../scheduled-runs/store.js'
 import { SignalStore } from '../signals/store.js'
+import { TopicStore } from '../topics/store.js'
 import type { PollState } from '../types.js'
 import { MIGRATIONS } from './schema.js'
 
@@ -231,6 +232,8 @@ export class DB {
 	readonly schedules: ScheduleStore
 	/** Global Signals threads, change log and source health: one inbox across every profile. */
 	readonly signals: SignalStore
+	/** Global Topics (long-running work: state, questions, decisions, links, history). */
+	readonly topics: TopicStore
 	/** Profile-bound Item → Okena terminal ownership, by terminal id (never by terminal name). */
 	readonly okenaTerminals: OkenaTerminalStore
 
@@ -256,6 +259,7 @@ export class DB {
 		this.knowledge = new KnowledgeStore(this.db, () => this.profileId)
 		this.schedules = new ScheduleStore(this.db, () => this.profileId)
 		this.signals = new SignalStore(this.db)
+		this.topics = new TopicStore(this.db)
 		this.okenaTerminals = new OkenaTerminalStore(this.db, () => this.profileId)
 	}
 
