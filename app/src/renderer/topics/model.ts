@@ -111,6 +111,20 @@ export function eventsByDay(
 	return groups
 }
 
+/** History under a topic page shows this many newest entries until Show all (D37, §3.31). */
+export const HISTORY_PREVIEW = 3
+
+/** The newest `count` entries, newest first (the folded history under a topic page). */
+export function latestEvents<T extends { at: string; id: number }>(events: readonly T[], count: number): T[] {
+	return [...events].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id - a.id).slice(0, count)
+}
+
+/** When an entry of the folded history happened: its time today, else its day ("Yesterday", "4 Dec"). */
+export function whenLabel(iso: string, now: number): string {
+	const day = dayLabel(iso, now)
+	return day === 'Today' ? timeLabel(iso) : day
+}
+
 /** Topics grouped by area in first-seen order (the daemon sorts by turn, then update); '' = Other, last. */
 export function topicsByArea(topics: readonly TopicSummary[]): readonly { area: string; topics: TopicSummary[] }[] {
 	const groups = new Map<string, TopicSummary[]>()

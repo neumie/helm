@@ -2426,7 +2426,6 @@ body.remote-page {
 	display: inline-grid;
 	vertical-align: middle;
 }
-.remote-topic-views,
 .remote-topic-filters {
 	display: flex;
 	flex-wrap: wrap;
@@ -2644,9 +2643,40 @@ a.remote-topic-question-links-label::after {
 	color: var(--text-2);
 	font-size: calc(12px * var(--ui-scale, 1));
 }
-.remote-topic-block .remote-section-heading,
-.remote-topic-day .remote-section-heading {
+.remote-topic-block .remote-section-heading {
 	padding: 8px 0 4px;
+}
+.remote-topic-count {
+	margin-left: 4px;
+	color: var(--text-2);
+	font-weight: 400;
+}
+/* The topic page (open as D37; the column ships): each section a rule, its heading and its rows; `grouped`
+   sets each on a filled, borderless group instead (the tiles' material). History closes the page. */
+.remote-topic-page[data-layout="column"] .remote-topic-block {
+	padding-top: 8px;
+	box-shadow: inset 0 1px var(--hairline);
+}
+.remote-topic-page[data-layout="grouped"] .remote-topic-block {
+	padding: 4px 16px 16px;
+	border-radius: var(--radius-touch);
+	background: var(--fill-subtle);
+}
+.remote-topic-day-heading {
+	margin: 12px 0 4px;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+	font-weight: 400;
+}
+.remote-topic-events.remote-topic-events-latest li {
+	grid-template-columns: 72px 20px minmax(0, 1fr);
+}
+.remote-topic-history .remote-topic-filters {
+	margin-bottom: 4px;
+}
+.remote-topic-history-toggle {
+	margin: 8px 0 0 -8px;
+	min-height: 44px;
 }
 .remote-topic-questions,
 .remote-topic-live,

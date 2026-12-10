@@ -17,11 +17,13 @@ const {
 	age,
 	eventsByDay,
 	filterEvents,
+	latestEvents,
 	questionReferenceItems,
 	tileCounts,
 	topicReferenceItems,
 	topicsByArea,
 	urlText,
+	whenLabel,
 } = modelModule as Model
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -95,6 +97,24 @@ test('history filters and days, newest first', () => {
 		days[0]?.events.map(item => item.id),
 		[4, 2],
 	)
+	// The folded history (D37): the newest entries whatever the order they came in, the input untouched.
+	assert.deepEqual(
+		latestEvents(events, 3).map(item => item.id),
+		[4, 2, 3],
+	)
+	assert.deepEqual(
+		events.map(item => item.id),
+		[1, 2, 3, 4],
+	)
+	assert.deepEqual(
+		latestEvents([event(5, 'note', '2026-12-09T10:00:00Z'), event(6, 'note', '2026-12-09T10:00:00Z')], 1).map(
+			item => item.id,
+		),
+		[6],
+	)
+	// Today it says the time, before that the day.
+	assert.match(whenLabel('2026-12-09T10:00:00Z', NOW), /^\d{2}:\d{2}$/)
+	assert.equal(whenLabel('2026-12-08T09:00:00Z', NOW), 'Yesterday')
 })
 
 test('areas keep their order, Other last; tiles count what is live', () => {
