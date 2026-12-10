@@ -1,6 +1,6 @@
 // The Topics destination of Helm Remote (docs/remote/topics-v1.md; D29 phone B): one filled tile per
 // topic grouped by area, a tile opens the topic as a pushed page with Back: what waits on Jakub and what is
-// live first, the newest three history entries at the bottom with Show all (§9 ruling 136); from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
+// live first (§9 ruling 136), the history hidden until asked for (D42); from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
 // (§9 ruling 126). Topic text is untrusted Markdown, rendered by the desktop's one component
 // (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
@@ -14,12 +14,11 @@ import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/T
 import { TopicQA } from '../topics/TopicQA.js'
 import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
+import { useTopicHistoryEntry } from '../topics/history-entry.js'
 import {
-	HISTORY_PREVIEW,
 	STATUS_WORD,
 	closedLabel,
 	decisionMeta,
-	latestEvents,
 	pausedLabel,
 	pausedWord,
 	questionReferenceItems,
@@ -601,24 +600,59 @@ function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]
 }
 
 /**
- * History at the bottom of the topic page (§9 ruling 136): the newest three entries with when they happened, then
- * Show all N, which unfolds every day with the filters; Show less folds it back.
+ * The topic's history, hidden until asked for (D42): with the `bottom` entry a quiet "› History 12" row closes the
+ * page and unfolds every day with the filters in place; with the `header` entry the History button under the
+ * status actions opens the same section here and scrolls to it. Nothing of it shows on load.
  */
-function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
-	const [expanded, setExpanded] = useState(false)
+function History({
+	topic,
+	now,
+	open,
+	onToggle,
+	sectionRef,
+}: {
+	topic: RemoteTopicDetail
+	now: number
+	open: boolean
+	onToggle: () => void
+	sectionRef: Ref<HTMLElement>
+}) {
+	const entry = useTopicHistoryEntry()
 	const [filter, setFilter] = useState(0)
 	if (topic.events.length === 0) return null
-	const days = expanded ? remoteTopicHistory(topic.events, filter, now) : []
-	const when = (iso: string) => {
-		const day = topicDay(iso, now)
-		return day === 'Today' ? topicClock(iso) : day
-	}
+	if (entry === 'header' && !open) return null
+	const days = open ? remoteTopicHistory(topic.events, filter, now) : []
 	return (
-		<section className="remote-topic-block remote-topic-history" aria-label="History">
+		<section
+			ref={sectionRef}
+			className="remote-topic-block remote-topic-history"
+			data-entry={entry}
+			data-open={open || undefined}
+			aria-label="History"
+		>
 			<h3 className="remote-section-heading">
-				History <span className="remote-topic-count">{topic.events.length}</span>
+				{entry === 'bottom' ? (
+					<button
+						type="button"
+						className="remote-topic-history-entry"
+						aria-expanded={open}
+						onClick={() => {
+							onToggle()
+							setFilter(0)
+						}}
+					>
+						<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+							{GLYPH.chevronRight}
+						</span>
+						History <span className="remote-topic-count">{topic.events.length}</span>
+					</button>
+				) : (
+					<>
+						History <span className="remote-topic-count">{topic.events.length}</span>
+					</>
+				)}
 			</h3>
-			{expanded ? (
+			{open && (
 				<>
 					<fieldset className="remote-topic-filters" aria-label="Show">
 						{TOPIC_HISTORY_FILTERS.map((item, index) => (
@@ -645,25 +679,6 @@ function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
 						</section>
 					))}
 				</>
-			) : (
-				<ul className="remote-topic-events remote-topic-events-latest">
-					{latestEvents(topic.events, HISTORY_PREVIEW).map(event => (
-						<EventItem key={event.id} event={event} when={when(event.at)} />
-					))}
-				</ul>
-			)}
-			{topic.events.length > HISTORY_PREVIEW && (
-				<Btn
-					tone="ghost"
-					className="remote-topic-history-toggle"
-					ariaExpanded={expanded}
-					onClick={() => {
-						setExpanded(value => !value)
-						setFilter(0)
-					}}
-				>
-					{expanded ? 'Show less' : `Show all ${topic.events.length}`}
-				</Btn>
 			)}
 		</section>
 	)
@@ -689,6 +704,10 @@ function TopicPage({
 	headingRef: Ref<HTMLHeadingElement>
 }) {
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
+	const historyEntry = useTopicHistoryEntry()
+	const [historyOpen, setHistoryOpen] = useState(false)
+	const historyRef = useRef<HTMLElement>(null)
+	const events = topic?.events.length ?? 0
 	const statusControls = topic ? (
 		<TopicStatusControls
 			status={topic.status}
@@ -733,6 +752,22 @@ function TopicPage({
 						{topic?.area ? <span className="remote-topic-dim"> · {topic.area}</span> : null}
 					</p>
 					{statusControls}
+					{historyEntry === 'header' && events > 0 && (
+						<Btn
+							tone="quiet"
+							sm
+							className="remote-topic-history-open"
+							ariaExpanded={historyOpen}
+							onClick={() => {
+								const opening = !historyOpen
+								setHistoryOpen(opening)
+								// Opened at the end of the page: bring it into view once it has rendered.
+								if (opening) requestAnimationFrame(() => historyRef.current?.scrollIntoView({ block: 'start' }))
+							}}
+						>
+							{historyOpen ? 'Hide history' : `History ${events}`}
+						</Btn>
+					)}
 					{error && (
 						<p className="remote-note remote-topic-error">
 							{error}{' '}
@@ -746,7 +781,13 @@ function TopicPage({
 					{topic ? (
 						<>
 							<Overview topic={topic} state={state} controller={controller} now={now} />
-							<History topic={topic} now={now} />
+							<History
+								topic={topic}
+								now={now}
+								open={historyOpen}
+								onToggle={() => setHistoryOpen(value => !value)}
+								sectionRef={historyRef}
+							/>
 						</>
 					) : (
 						!error && <p className="remote-note">Reading the topic…</p>

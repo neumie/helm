@@ -78,6 +78,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
+		/** Proposals / D42 only: where the topic page offers its hidden history. */
+		historyEntry?: TopicsColumnProps['historyEntry']
 	}
 }
 
@@ -243,6 +245,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
+								...(topics?.historyEntry ? { historyEntry: topics.historyEntry } : {}),
 							}),
 					}
 				: {}),

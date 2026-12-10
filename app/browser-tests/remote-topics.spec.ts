@@ -41,7 +41,7 @@ test('the drawer offers Topics; tiles group by area and carry whose move', async
 	await noHorizontalScroll(page)
 })
 
-test('a tile pushes the topic; history folds to the newest three at the bottom; Back returns to the tile', async ({
+test('a tile pushes the topic; history is hidden behind its entry at the bottom; Back returns to the tile', async ({
 	page,
 }) => {
 	await page.setViewportSize(PHONE)
@@ -56,11 +56,14 @@ test('a tile pushes the topic; history folds to the newest three at the bottom; 
 	await expect(topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li')).toHaveCount(3)
 	await expect(topic.getByRole('region', { name: 'Waiting on others' })).toBeVisible()
 	await expect(topic.getByRole('region', { name: 'Decisions' })).toBeVisible()
-	// No Overview / History switch: history closes the page, the newest three until Show all (§9 ruling 136).
+	// No Overview / History switch: history closes the page, hidden on load behind a 44px entry (D42 default).
 	await expect(topic.getByRole('tab')).toHaveCount(0)
 	const history = topic.getByRole('region', { name: 'History' })
-	await expect(history.locator('.remote-topic-events > li')).toHaveCount(3)
-	await history.getByRole('button', { name: /^Show all \d+$/ }).click()
+	await expect(history.locator('.remote-topic-events > li')).toHaveCount(0)
+	const entry = history.getByRole('button', { name: /^History \d+$/ })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	expect((await entry.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+	await entry.click()
 	await history.getByRole('button', { name: 'Decisions' }).click()
 	await expect(history.locator('.remote-topic-events li').first()).toContainText('Decision')
 	await page.screenshot({ path: test.info().outputPath('topic-history.png') })
@@ -160,8 +163,10 @@ test('a long Markdown state folds on a phone; Show all is a touch target; no sid
 	await expect(state.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true')
 	await page.goto(story('markdown-history'))
 	await expect(page.getByRole('region', { name: 'History' })).toBeVisible()
-	const all = page.getByRole('button', { name: /^Show all \d+$/ })
-	if (await all.count()) await all.click()
+	await page
+		.getByRole('region', { name: 'History' })
+		.getByRole('button', { name: /^History \d+$/ })
+		.click()
 	const anchor = page.locator('.remote-topic-event-text a[href="https://github.com/neumie/helm/pull/61"]')
 	await expect(anchor).toHaveAttribute('target', '_blank')
 	await expect(anchor).toHaveAttribute('rel', 'noopener noreferrer')

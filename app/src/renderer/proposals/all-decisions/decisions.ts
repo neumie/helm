@@ -47,4 +47,29 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = []
+export const DECISIONS: readonly DecisionGroup[] = [
+	{
+		decision: 'D42',
+		name: 'Historie tématu',
+		intro:
+			'Historie je na stránce tématu ve výchozím stavu celá schovaná (žádné poslední 3 záznamy), musíš se k ní ale dostat. Kde má být vstup? Odpověď zapsaná zároveň jako rozhodnutí je teď v historii jen jednou. Nasazená je A, i na telefonu.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D42 Topic history/Desktop',
+				decision: 'D42',
+				topic: 'Desktop: Časová osa projektu (sjeď na konec stránky)',
+				question: 'Řádek dole, nebo tlačítko v hlavičce?',
+				height: 860,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D42 Topic history/Phone',
+				decision: 'D42',
+				topic: 'Telefon: Helm Remote',
+				question: 'A na telefonu stejně?',
+				height: 860,
+			},
+		],
+	},
+]

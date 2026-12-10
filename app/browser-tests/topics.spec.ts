@@ -81,8 +81,8 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		'Waiting on others',
 		'Live',
 		'Decisions',
-		'History',
 	])
+	await expect(view.page.locator('.topics-section').last()).toHaveAttribute('aria-label', 'History')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
@@ -91,17 +91,20 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 	const human = view.page.locator('.topics-link[data-kind="worktree"] .topics-link-state').first()
 	await expect(human).toHaveText(/You$/)
 	await expect(human).toHaveAttribute('title', 'Okena: Human')
-	// History shows the newest three until Show all, which brings the filters: Decisions only.
+	// History is hidden on load (D42 default): only a quiet "› History 7" row; it unfolds with the filters.
 	const history = view.page.getByRole('region', { name: 'History' })
-	await expect(history.locator('.topics-event')).toHaveCount(3)
+	await expect(history.locator('.topics-event')).toHaveCount(0)
 	await expect(history.getByRole('tab')).toHaveCount(0)
-	await history.getByRole('button', { name: 'Show all 7' }).click()
+	const entry = history.getByRole('button', { name: 'History 7' })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
 	await expect(history.locator('.topics-event')).toHaveCount(7)
 	await history.getByRole('tab', { name: 'Decisions' }).click()
 	await expect(history.locator('.topics-event')).toHaveCount(1)
 	await expect(history.locator('.topics-event')).toHaveAttribute('data-kind', 'decision')
-	await history.getByRole('button', { name: 'Show less' }).click()
-	await expect(history.locator('.topics-event')).toHaveCount(3)
+	await entry.click()
+	await expect(history.locator('.topics-event')).toHaveCount(0)
 	await view.page.focus()
 	await page.keyboard.press('Escape')
 	await expect(view.page).toHaveCount(0)
@@ -122,6 +125,7 @@ test('Jakub answers a question; it leaves For you and lands in history', async (
 	await field.fill('Nová barva jen pro semafor.')
 	await page.keyboard.press('Meta+Enter')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(2)
+	await view.page.getByRole('button', { name: /^History \d+$/ }).click()
 	await expect(view.page.locator('.topics-event').first()).toContainText('Nová barva jen pro semafor.')
 	const answers = await page.evaluate(() => window.__topicsFixture?.answers)
 	expect(answers).toEqual([{ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor.' }])
@@ -154,6 +158,10 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	await expect(state).not.toHaveAttribute('data-folded', 'true')
 	// History and decisions render Markdown too; a link opens through main and the page stays.
 	await page.goto(story('views-topics--markdown-history'))
+	await page
+		.locator('.topics-page')
+		.getByRole('button', { name: /^History \d+$/ })
+		.click()
 	const history = page.locator('.topics-page .topics-event-text')
 	await expect(history.locator('code').first()).toHaveText('feat/topics')
 	await expect(page.locator('.topics-decision .topic-qa-answer-text strong')).toHaveText('databázi Helmu')
@@ -321,6 +329,7 @@ test('a decision with its question reads as labelled Question / Decision rows, w
 	await expect(legacy.locator('.topic-qa-mark')).toHaveText('✓')
 	await expect(legacy.locator('.topic-qa-footer')).toHaveText(/^dispecer · .* · Jakub → agent$/)
 	// History: a decision or an answer carries its question in the same rows.
+	await view.page.getByRole('button', { name: /^History \d+$/ }).click()
 	const event = view.page.locator('.topics-event').first()
 	await expect(event.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
 	await expect(event.locator('.topic-qa-question-text')).toHaveText(/Záložky R188/)
