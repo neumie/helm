@@ -71,7 +71,7 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
 		.toBeGreaterThanOrEqual(0)
 	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
-	// What waits on Jakub and what is live is the page, in this order, then History (D37 A).
+	// What waits on Jakub and what is live is the page, in this order, then History (§9 ruling 136).
 	await expect(view.page.locator('.topics-section > .topics-heading > span:first-child')).toHaveText([
 		'For you',
 		'References',
@@ -165,7 +165,7 @@ test('references: a question shows its links under it; the topic shows Reference
 }) => {
 	const view = await open(page, 'views-topics--topic')
 	await expect(view.page).toBeVisible()
-	// The topic's material: its own section right after For you (D37), web links clickable, documents as text.
+	// The topic's material: its own section right after For you (§9 ruling 136), web links clickable, documents as text.
 	const side = view.page.locator('.topics-page-body')
 	const references = side.getByRole('list', { name: 'References' })
 	await expect(references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()

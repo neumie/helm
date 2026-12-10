@@ -1,21 +1,12 @@
 // The Topics destination of Helm Remote (docs/remote/topics-v1.md; D29 phone B): one filled tile per
 // topic grouped by area, a tile opens the topic as a pushed page with Back: what waits on Jakub and what is
-// live first, the newest three history entries at the bottom with Show all (open as D37); from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
+// live first, the newest three history entries at the bottom with Show all (§9 ruling 136); from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
 // (§9 ruling 126). Topic text is untrusted Markdown, rendered by the desktop's one component
 // (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import {
-	type MutableRefObject,
-	type Ref,
-	useCallback,
-	useContext,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from 'react'
+import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
@@ -32,7 +23,6 @@ import {
 	questionReferenceItems,
 	snoozeDay,
 } from '../topics/model.js'
-import { TopicPageLayoutContext } from '../topics/page-layout.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
@@ -191,7 +181,7 @@ function TopicList({
 	const closed = response?.closed ?? []
 	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
 	// Closed topics fold under "N closed" (§9 ruling 135); a closed topic that is open stays reachable.
-	// Paused and snoozed ones fold under "N paused" above it (D38); what waits on Jakub there shows on it.
+	// Paused and snoozed ones fold under "N paused" above it (§9 ruling 137); what waits on Jakub there shows on it.
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
 	const pausedQuestions = paused.reduce((sum, topic) => sum + topic.questions, 0)
@@ -613,7 +603,7 @@ function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]
 }
 
 /**
- * History at the bottom of the topic page (D37): the newest three entries with when they happened, then
+ * History at the bottom of the topic page (§9 ruling 136): the newest three entries with when they happened, then
  * Show all N, which unfolds every day with the filters; Show less folds it back.
  */
 function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
@@ -700,7 +690,6 @@ function TopicPage({
 	onBack: () => void
 	headingRef: Ref<HTMLHeadingElement>
 }) {
-	const layout = useContext(TopicPageLayoutContext)
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
 	const statusControls = topic ? (
 		<TopicStatusControls
@@ -721,7 +710,7 @@ function TopicPage({
 	const turn = topic?.turn ?? summary?.turn ?? 'idle'
 	const turnText = topic?.turnText ?? summary?.turnText ?? ''
 	return (
-		<section className="remote-topic-page" data-layout={layout === 'grouped' ? 'grouped' : 'column'} aria-label={title}>
+		<section className="remote-topic-page" aria-label={title}>
 			<header className="remote-topic-page-header">
 				<IconBtn className="remote-back" label="Back to topics" onClick={onBack}>
 					{GLYPH.back}

@@ -642,7 +642,7 @@
 	color: var(--danger);
 }
 
-/* Snooze (D39): the Pause menu's trigger is the same quiet small button; Pick a date… shows a date
+/* Snooze (§9 ruling 138): the Pause menu's trigger is the same quiet small button; Pick a date… shows a date
    field with Snooze / Cancel beside the actions. */
 .topic-snooze-pick {
 	display: inline-flex;
@@ -667,7 +667,7 @@
 	outline-offset: 1px;
 }
 
-/* Paused topics fold apart (D38); what waits on Jakub in there shows on the toggle. */
+/* Paused topics fold apart (§9 ruling 137); what waits on Jakub in there shows on the toggle. */
 .topics-fold-attention {
 	margin-left: 8px;
 	color: var(--warn);
@@ -703,24 +703,15 @@
 	margin: 0 0 4px -8px;
 }
 
-/* ---------- the topic page (open as D37; the recommended column ships) ----------
+/* ---------- the topic page (§9 ruling 136: one flat column) ----------
  * One reading measure, centred in the terminal area: a sticky bar with Back and the status actions (a
  * hairline under it once the page scrolls), the header (title 17/24, whose move · area, state, Next and
  * Waiting on), then only the sections that hold something: For you, References, Waiting on others, Live,
- * Decisions. History closes the page with its newest three entries and Show all. `rail` puts References
- * and Live in a 300px column beside the rest; `grouped` sets every section on a filled, borderless group
- * (the tiles' material) in a two-column grid. */
+ * Decisions, each a rule, its heading and its rows (no cards). History closes the page with its newest
+ * three entries and Show all. */
 .topics-page {
 	--topic-measure: 760px;
 	container-type: inline-size;
-}
-
-.topics-page[data-layout="rail"] {
-	--topic-measure: 1120px;
-}
-
-.topics-page[data-layout="grouped"] {
-	--topic-measure: 1040px;
 }
 
 .topics-page-bar {
@@ -791,14 +782,7 @@
 	flex-direction: column;
 }
 
-.topics-page-primary,
-.topics-page-rail {
-	display: flex;
-	flex-direction: column;
-	min-width: 0;
-}
-
-/* Flat (column, rail): a section is a rule, its heading and its rows (§9 ruling 3). */
+/* A section is a rule, its heading and its rows (§9 ruling 3). */
 .topics-section {
 	min-width: 0;
 	padding: 20px 0 24px;
@@ -811,46 +795,7 @@
 	box-shadow: inset 0 1px var(--hairline);
 }
 
-.topics-page-body[data-rail="true"] {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) 300px;
-	column-gap: 32px;
-	align-items: start;
-}
-
-@container (max-width: 880px) {
-	.topics-page-body[data-rail="true"] {
-		display: flex;
-		flex-direction: column;
-	}
-}
-
-/* Grouped: every section on a filled, borderless group in a two-column grid; For you and History span it. */
-.topics-page[data-layout="grouped"] .topics-page-body {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-	gap: 12px;
-	align-items: start;
-}
-
-.topics-page[data-layout="grouped"] .topics-section,
-.topics-page[data-layout="grouped"] .topics-page-quiet {
-	padding: 16px;
-	border-radius: var(--radius-lg);
-	background: var(--fill-subtle);
-	box-shadow: none;
-}
-
-.topics-page[data-layout="grouped"] .topics-for-you {
-	grid-column: 1 / -1;
-}
-
-.topics-page[data-layout="grouped"] .topics-history,
-.topics-page[data-layout="grouped"] .topics-page-quiet {
-	margin-top: 12px;
-}
-
-/* History (D37): the newest three with when they happened, Show all unfolds every day with the filters. */
+/* History (§9 ruling 136): the newest three with when they happened, Show all unfolds every day with the filters. */
 .topics-events-latest .topics-event {
 	grid-template-columns: 72px 12px minmax(0, 1fr);
 }

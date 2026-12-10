@@ -78,8 +78,6 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
-		/** Proposals only (D37). */
-		proposal?: TopicsColumnProps['proposal']
 	}
 }
 
@@ -245,7 +243,6 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
-								...(topics?.proposal ? { proposal: topics.proposal } : {}),
 							}),
 					}
 				: {}),

@@ -97,7 +97,7 @@ test('history filters and days, newest first', () => {
 		days[0]?.events.map(item => item.id),
 		[4, 2],
 	)
-	// The folded history (D37): the newest entries whatever the order they came in, the input untouched.
+	// The folded history (§9 ruling 136): the newest entries whatever the order they came in, the input untouched.
 	assert.deepEqual(
 		latestEvents(events, 3).map(item => item.id),
 		[4, 2, 3],
