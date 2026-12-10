@@ -13,7 +13,7 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 
 ## Rozhodnutí
 
-Rozhodnutí je krátká věta o tom, **co platí** (ne otázka a odpověď v jednom řádku). Otázka, na kterou odpovídá, jde zvlášť do `--question`; Helm ji ukáže šedě nad rozhodnutím na desktopu, v telefonu i v historii. Kdo rozhodl (obvykle Jakub) jde do `--decided-by`; ty zůstáváš zapisovatelem (`--by`) a Helm ukáže „Jakub · Today · via dispecer“. `--source` je jen odkud (call, schůzka), ne kdo komu.
+Rozhodnutí je krátká věta o tom, **co platí** (ne otázka a odpověď v jednom řádku). Otázka, na kterou odpovídá, jde zvlášť do `--question`; Helm ji ukáže jako řádek „Question“ nad řádkem „Decision“ na desktopu, v telefonu i v historii. Kdo rozhodl (obvykle Jakub) jde do `--decided-by`; ty zůstáváš zapisovatelem (`--by`) a Helm ukáže „Jakub · Today · via dispecer“. `--source` je jen odkud (call, schůzka), ne kdo komu.
 
 ```
 helm topic decide jvs-casova-osa "Osa pro všechny role" \

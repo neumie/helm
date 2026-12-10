@@ -392,7 +392,7 @@
 	user-select: text;
 }
 
-/* A decision row: TopicQA lays out the mark, the question, the decision and who decided (D40). */
+/* A decision row: TopicQA lays out the question, the decision and who decided (§9 ruling 139). */
 .topics-decision {
 	padding: 6px 0;
 	user-select: text;
@@ -585,10 +585,10 @@
 	justify-content: center;
 }
 
-/* ---------- a decision or an answer with its question (D40, TopicQA.tsx) ---------- */
+/* ---------- a decision or an answer with its question (§9 ruling 139, TopicQA.tsx) ---------- */
 
-/* What holds reads first and bright; what was asked is a dim 12/18 line of context. Shared by the desktop
-   page and Helm Remote (which loads this file and resizes it in remote.css). */
+/* Two labelled rows, Question dim and Decision/Answer bright; with no question just the text after its mark.
+   Shared by the desktop page and Helm Remote (which loads this file and resizes it in remote.css). */
 .topic-qa {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -605,16 +605,12 @@
 	grid-column: 2;
 }
 
-/* The mark stands beside what holds: under the question when the question comes first. */
+/* The mark stands beside what holds (only a decision with no question has one). */
 .topic-qa-mark {
 	grid-column: 1;
 	grid-row: 1;
 	text-align: center;
 	color: var(--success);
-}
-
-.topic-qa[data-style="context-above"] .topic-qa-mark {
-	grid-row: 2;
 }
 
 .topic-qa-question,
@@ -632,11 +628,6 @@
 	-webkit-line-clamp: 3;
 	-webkit-box-orient: vertical;
 	overflow: hidden;
-}
-
-.topic-qa-on {
-	float: left;
-	margin-right: 4px;
 }
 
 .topic-qa-answer {

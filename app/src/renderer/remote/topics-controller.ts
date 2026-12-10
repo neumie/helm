@@ -11,8 +11,7 @@ import type {
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
-import { HISTORY_FILTERS, type TileMetaPart, tileMetaParts } from '../topics/model.js'
-import type { TopicTileMetaStyle } from '../topics/presentation.js'
+import { HISTORY_FILTERS } from '../topics/model.js'
 import { RemoteAccessError, RemoteTopicsError, type RemoteTransport } from './transport.js'
 
 // ---------- pure presentation rules ----------
@@ -94,26 +93,6 @@ export function remoteTopicHistory(
 		else days.push({ day, events: [event] })
 	}
 	return days
-}
-
-/**
- * The tile's count line ("4 questions · 1 agent working · 1 PR"), each part with its words for a label:
- * the desktop's `tileMetaParts` on the phone's counts (D41; `style` only for the Proposals stories).
- */
-export function remoteTopicCounts(
-	topic: Pick<RemoteTopicSummary, 'questions' | 'worktrees' | 'working' | 'pullRequests' | 'tasks'>,
-	style?: TopicTileMetaStyle,
-): TileMetaPart[] {
-	return tileMetaParts(
-		{
-			questions: topic.questions,
-			worktrees: topic.worktrees,
-			working: topic.working,
-			prs: topic.pullRequests,
-			tasks: topic.tasks,
-		},
-		style,
-	)
 }
 
 // ---------- controller ----------

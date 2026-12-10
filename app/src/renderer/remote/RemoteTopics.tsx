@@ -19,14 +19,13 @@ import {
 	STATUS_WORD,
 	closedLabel,
 	decisionMeta,
-	foldQuestions,
 	latestEvents,
 	pausedLabel,
 	pausedWord,
 	questionReferenceItems,
+	questionsForYou,
 	snoozeDay,
 } from '../topics/model.js'
-import { useTopicPresentation } from '../topics/presentation.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
@@ -38,7 +37,6 @@ import {
 	TOPIC_HISTORY_FILTERS,
 	TOPIC_TURN_GLYPH,
 	TOPIC_TURN_WORD,
-	remoteTopicCounts,
 	remoteTopicHistory,
 	remoteTopicsByArea,
 	topicAge,
@@ -89,7 +87,7 @@ function Tile({
 	open: boolean
 	onOpen: (slug: string) => void
 }) {
-	const counts = remoteTopicCounts(topic, useTopicPresentation().tileMeta)
+	const questions = questionsForYou(topic.questions)
 	const age = topicAge(topic.updatedAt, now)
 	const unknown = topic.status === 'active' && agentsUnknown(topic.turn, topic.turnText)
 	const label = [
@@ -102,7 +100,7 @@ function Tile({
 					? topic.turnText
 					: `${TOPIC_TURN_WORD[topic.turn]}'s move`,
 		topic.next,
-		...counts.map(part => part.words),
+		questions,
 		`updated ${age === 'now' ? 'just now' : `${age} ago`}`,
 	]
 		.filter(Boolean)
@@ -140,11 +138,11 @@ function Tile({
 				</span>
 				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
-					{counts.map(part => (
-						<span key={part.key} data-meta={part.key} data-attention={part.attention || undefined}>
-							{part.text}
+					{questions && (
+						<span data-meta="questions" data-attention="true">
+							{questions}
 						</span>
-					))}
+					)}
 					<span className="remote-topic-tile-age">{age}</span>
 				</span>
 			</button>
@@ -189,7 +187,6 @@ function TopicList({
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
 	const pausedQuestions = paused.reduce((sum, topic) => sum + topic.questions, 0)
-	const presentation = useTopicPresentation()
 	return (
 		<div className="remote-topics-list">
 			<header className="remote-navigation-header">
@@ -230,9 +227,7 @@ function TopicList({
 								</span>
 								{pausedLabel(paused.length)}
 								{pausedQuestions > 0 && (
-									<span className="remote-topic-fold-attention">
-										{foldQuestions(pausedQuestions, presentation.tileMeta)}
-									</span>
+									<span className="remote-topic-fold-attention">{questionsForYou(pausedQuestions)}</span>
 								)}
 							</button>
 							{pausedShown && (
@@ -414,7 +409,6 @@ function Overview({
 	const forYou = topic.questions.filter(question => question.for === 'jakub')
 	const forOthers = topic.questions.filter(question => question.for === 'others')
 	const live = topic.worktrees.length + topic.pullRequests.length + topic.tasks.length
-	const presentation = useTopicPresentation()
 	// The topic's web references (older daemons send none): material to read before answering, the
 	// section after For you on the phone (D33 C, §9 ruling 132; the desktop puts it first beside the history).
 	const references = questionReferenceItems(topic.references)
@@ -569,7 +563,6 @@ function Overview({
 						{topic.decisions.map((decision, index) => (
 							<li key={`${decision.at}:${index}`} className="remote-topic-decision">
 								<TopicQA
-									style={presentation.decision}
 									question={decision.question ?? ''}
 									label="Decision"
 									mark="✓"
@@ -587,7 +580,6 @@ function Overview({
 }
 
 function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]; when: string }) {
-	const { decision: style } = useTopicPresentation()
 	return (
 		<li>
 			<span className="remote-topic-event-time">{when}</span>
@@ -596,7 +588,7 @@ function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]
 			</span>
 			<div className="remote-topic-event-text">
 				{/* An answer or a decision with its question (older daemons send no context). */}
-				<TopicQA style={style} question={event.context ?? ''} label={TOPIC_EVENT_WORD[event.kind]}>
+				<TopicQA question={event.context ?? ''} label={TOPIC_EVENT_WORD[event.kind]}>
 					<TopicText text={event.text} className={MD} links="anchor" />
 				</TopicQA>
 				<span className="remote-topic-dim">

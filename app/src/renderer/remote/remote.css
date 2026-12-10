@@ -2725,8 +2725,8 @@ a.remote-topic-question-links-label::after {
 	display: inline-block;
 	width: 20px;
 }
-/* A decision with its question (D40, TopicQA.tsx; base rules in topics.css): the phone's 20px mark column,
-   what holds at 16px in full colour, the question and who decided as 12px dim lines. */
+/* A decision with its question (§9 ruling 139, TopicQA.tsx; base rules in topics.css): the phone's 20px mark
+   column, what holds at 16px in full colour, the labels, the question and who decided as 12px dim lines. */
 .remote-topic-decision {
 	--topic-qa-mark: 20px;
 	overflow-wrap: anywhere;

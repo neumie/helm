@@ -33,7 +33,8 @@ test('the drawer offers Topics; tiles group by area and carry whose move', async
 	const tile = topics.locator('[data-topic-tile="udrzba"]')
 	await expect(tile).toContainText(UDRZBA)
 	await expect(tile).toHaveAttribute('data-turn', 'jakub')
-	await expect(tile.locator('[data-attention]')).toHaveText('3 questions')
+	await expect(tile.locator('[data-attention]')).toHaveText('3 questions for you')
+	await expect(tile.locator('.remote-topic-tile-meta [data-meta]')).toHaveCount(1)
 	await expect(tile).toHaveAccessibleName(/You's move.*3 questions for you/)
 	await noHorizontalScroll(page)
 	await page.setViewportSize(NARROW)
@@ -230,7 +231,7 @@ test('the phone shows a working agent as one short word; closed topics fold; Clo
 	await expect(toggle).toHaveText(/2 closed/)
 	const pausedToggle = topics.locator('section[aria-label="Paused topics"] .remote-topic-closed-toggle')
 	await expect(pausedToggle).toHaveText(/2 paused/)
-	await expect(pausedToggle.locator('.remote-topic-fold-attention')).toHaveText('1 question')
+	await expect(pausedToggle.locator('.remote-topic-fold-attention')).toHaveText('1 question for you')
 	await expect(topics.locator('[data-topic-tile="web-jvs"]')).toHaveCount(0)
 	await pausedToggle.click()
 	await expect(topics.locator('[data-topic-tile="web-jvs"] .remote-topic-tile-turn')).toHaveText(/^Until /)
@@ -262,17 +263,20 @@ test('the phone shows a working agent as one short word; closed topics fold; Clo
 	await noHorizontalScroll(page)
 })
 
-test('on a phone a decision shows its question dim above it and who decided', async ({ page }) => {
+test('on a phone a decision with its question reads as labelled rows and who decided (§9 ruling 139)', async ({
+	page,
+}) => {
 	await page.setViewportSize(PHONE)
 	await page.goto(story('tiles'))
 	const topics = page.getByRole('region', { name: 'Topics' })
 	await topics.locator('[data-topic-tile="casova-osa"]').click()
 	const decisions = topics.getByRole('region', { name: 'Decisions' })
 	const first = decisions.locator('.remote-topic-decision').first()
-	await expect(first.locator('.topic-qa-question')).toHaveText(/Záložky R188/)
+	await expect(first.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
+	await expect(first.locator('.topic-qa-question-text')).toHaveText(/Záložky R188/)
 	await expect(first.locator('.topic-qa-answer-text')).toHaveText('Ponechat všechno, jak je.')
 	await expect(first.locator('.topic-qa-footer')).toHaveText('Jakub · Today · via dispecer')
-	// The tile names its counts in words and the working agent keeps a gap before its word.
+	// The working agent keeps a gap before its word.
 	await page.goBack()
 	const tile = topics.locator('[data-topic-tile="helm-temata"]')
 	const dots = await tile.locator('.topic-agent-indicator').boundingBox()

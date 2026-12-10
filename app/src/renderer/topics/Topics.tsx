@@ -30,27 +30,20 @@ import {
 	decisionMeta,
 	eventsByDay,
 	filterEvents,
-	foldQuestions,
 	latestEvents,
 	openQuestions,
 	pausedLabel,
 	pausedWord,
 	questionReferenceItems,
+	questionsForYou,
 	snoozeDay,
 	splitPaused,
 	tileCounts,
-	tileMetaParts,
 	timeLabel,
 	topicReferenceItems,
 	topicsByArea,
 	whenLabel,
 } from './model'
-import {
-	DEFAULT_TOPIC_PRESENTATION,
-	type TopicPresentation,
-	TopicPresentationContext,
-	useTopicPresentation,
-} from './presentation'
 import type { TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
 
@@ -66,8 +59,6 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Proposals only (D40, D41): how decisions and tile counts read. Production uses the defaults. */
-	presentation?: TopicPresentation
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -98,8 +89,7 @@ function Tile({
 }: { topic: TopicSummary; now: number; selected: boolean; onOpen(): void }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
-	const { tileMeta } = useTopicPresentation()
-	const parts = tileMetaParts({ ...counts, working }, tileMeta)
+	const questions = questionsForYou(counts.questions)
 	return (
 		<button
 			type="button"
@@ -134,11 +124,11 @@ function Tile({
 			</span>
 			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
-				{parts.map(part => (
-					<span key={part.key} data-meta={part.key} data-attention={part.attention ? 'true' : undefined}>
-						{part.text}
+				{questions ? (
+					<span data-meta="questions" data-attention="true">
+						{questions}
 					</span>
-				))}
+				) : null}
 				<span className="topics-tile-age">{age(topic.updatedAt, now)}</span>
 			</span>
 		</button>
@@ -368,7 +358,6 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 }
 
 function EventRow({ event, when, links }: { event: TopicEvent; when: string; links: TopicLinks }) {
-	const { decision: style } = useTopicPresentation()
 	return (
 		<li className="topics-event" data-kind={event.kind}>
 			<span className="topics-event-time">{when}</span>
@@ -377,7 +366,7 @@ function EventRow({ event, when, links }: { event: TopicEvent; when: string; lin
 			</span>
 			<div className="topics-event-text">
 				{/* An answer or a decision with its question (older daemons send no context). */}
-				<TopicQA style={style} question={event.context ?? ''} label={EVENT_WORD[event.kind]}>
+				<TopicQA question={event.context ?? ''} label={EVENT_WORD[event.kind]}>
 					<TopicText text={event.text} className={MD} links={links} />
 				</TopicQA>
 			</div>
@@ -544,7 +533,6 @@ function TopicPage({
 	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
-	const presentation = useTopicPresentation()
 	const forYouSection =
 		forYou.length > 0 ? (
 			<Section key="for-you" title="For you" count={forYou.length} className="topics-for-you">
@@ -576,7 +564,6 @@ function TopicPage({
 					{decisions.map(decision => (
 						<li key={decision.id} className="topics-decision">
 							<TopicQA
-								style={presentation.decision}
 								question={decision.question ?? ''}
 								label="Decision"
 								mark="✓"
@@ -688,15 +675,7 @@ function TopicPage({
 	)
 }
 
-export function TopicsColumn({ presentation = DEFAULT_TOPIC_PRESENTATION, ...props }: TopicsColumnProps) {
-	return (
-		<TopicPresentationContext.Provider value={presentation}>
-			<TopicsColumnBody {...props} />
-		</TopicPresentationContext.Provider>
-	)
-}
-
-function TopicsColumnBody({
+export function TopicsColumn({
 	service,
 	onOpenSettings,
 	onSwitchColumn,
@@ -704,7 +683,7 @@ function TopicsColumnBody({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-}: Omit<TopicsColumnProps, 'presentation'>) {
+}: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
@@ -714,7 +693,6 @@ function TopicsColumnBody({
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
 	// Paused and snoozed ones too, in their own "N paused" fold above it (§9 ruling 137).
-	const { tileMeta } = useTopicPresentation()
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
 	const tile = (topic: TopicSummary) => (
@@ -744,7 +722,7 @@ function TopicsColumnBody({
 				{input.label}
 				{input.attention > 0 ? (
 					<span className="topics-fold-attention" data-attention="true">
-						{foldQuestions(input.attention, tileMeta)}
+						{questionsForYou(input.attention)}
 					</span>
 				) : null}
 			</button>
