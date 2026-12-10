@@ -541,40 +541,18 @@
 	margin-left: auto;
 }
 
-/* An agent on the topic (D36, §3.31): never a plain "Agent" or "Quiet". The default (A) is its own line
-   under the title in --text-0 with the shared ActivityIndicator while it works, naming the terminal it
-   works in; B puts the same label in the title row. "Agent state unavailable" stays dim with its glyph. */
-.topics-tile-agent,
-.topics-tile-agent-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	color: var(--text-0);
-}
-
-.topics-tile-agent-head {
-	max-width: 60%;
-}
-
-.topics-tile-agent .topic-agent-text,
-.topics-tile-agent-head .topic-agent-text {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.topics-tile-agent[data-agent="unknown"],
-.topics-tile-agent-head[data-agent="unknown"] {
-	color: var(--dock-dim, var(--text-2));
-}
-
+/* Whose move on a tile (§9 ruling 133): always the right end of the title row, one short word. While an
+   agent works the shared ActivityIndicator stands in for the glyph and the word is --text-0; Okena
+   unreadable says Unknown, dim. The full turn text is the tooltip. */
+.topics-tile-turn[data-agent="working"],
 .topics-page-turn[data-agent="working"] {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
 	color: var(--text-0);
+}
+
+/* Inline, not a flex box: the label keeps its text baseline, so the title row never grows. */
+.topic-agent-indicator {
+	display: inline-grid;
+	vertical-align: middle;
 }
 
 /* A closed tile reads as history: its title one step down, no attention colour on its counts. */
