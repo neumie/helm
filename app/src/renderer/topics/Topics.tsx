@@ -3,16 +3,7 @@
 // what waits on Jakub and what is live on the right). Reads through TopicsService; the writes are
 // Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask) and
 // Close / Pause / Resume / Reopen (TopicStatusActions.tsx). Closed topics fold under "N closed".
-import {
-	type ReactNode,
-	useCallback,
-	useContext,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-	useSyncExternalStore,
-} from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TopicDetail, TopicEvent, TopicQuestion, TopicStatus, TopicSummary } from '../../shared-helm'
 import { Btn } from '../button'
@@ -20,13 +11,7 @@ import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
-import {
-	ClosedTopicsContext,
-	type ClosedTopicsView,
-	type TopicActionsPlace,
-	TopicActionsPlaceContext,
-	TopicStatusControls,
-} from './TopicStatusActions'
+import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
 import {
 	EVENT_GLYPH,
@@ -63,12 +48,8 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Proposals only (D34/D35): a variant other than the production default. */
-	proposal?: {
-		actionsPlace?: TopicActionsPlace
-		closedView?: ClosedTopicsView
-		closedShown?: boolean
-	}
+	/** Review fixtures only: the closed topics unfolded on first render. */
+	closedOnLoad?: boolean
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -398,7 +379,6 @@ function TopicPage({
 	}, [slug])
 	const shown = detail?.slug === slug ? detail : null
 	const view = shown ?? summary
-	const place = useContext(TopicActionsPlaceContext)
 	const [pending, setPending] = useState<TopicStatus | null>(null)
 	const [statusProblem, setStatusProblem] = useState<string | null>(null)
 	const changing = useRef(false)
@@ -419,17 +399,6 @@ function TopicPage({
 			void load()
 		}
 	}
-	const statusControls = (at: 'header' | 'menu' | 'end') =>
-		place === at ? (
-			<TopicStatusControls
-				status={view.status}
-				place={place}
-				pending={pending}
-				problem={statusProblem}
-				onChange={to => void setStatus(to)}
-				className="topics-status-actions"
-			/>
-		) : null
 	const answer = async (question: TopicQuestion, text: string): Promise<string | null> => {
 		const result = await service.answer(slug, question.id, text)
 		if (result.error !== undefined) return result.error
@@ -480,8 +449,13 @@ function TopicPage({
 							<span className="topics-dim"> · Paused</span>
 						) : null}
 					</span>
-					{statusControls('header')}
-					{statusControls('menu')}
+					<TopicStatusControls
+						status={view.status}
+						pending={pending}
+						problem={statusProblem}
+						onChange={to => void setStatus(to)}
+						className="topics-status-actions"
+					/>
 				</div>
 				{view.state ? <TopicState text={view.state} className={MD} links={links} /> : null}
 				{view.next ? (
@@ -570,7 +544,6 @@ function TopicPage({
 			) : problem ? null : (
 				<p className="topics-page-problem topics-dim">Reading…</p>
 			)}
-			{place === 'end' ? <div className="topics-page-foot">{statusControls('end')}</div> : null}
 		</section>
 	)
 }
@@ -583,7 +556,7 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-	proposal,
+	closedOnLoad,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
@@ -592,10 +565,8 @@ export function TopicsColumn({
 	const topics = state.snapshot?.topics ?? []
 	const { open: openTopics, closed } = useMemo(() => splitClosed(topics), [topics])
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
-	const closedView = useContext(ClosedTopicsContext)
-	// Closed topics stay out of the way: folded under "N closed" (or their own list), never on load.
-	const [closedShown, setClosedShown] = useState(proposal?.closedShown === true)
-	const listing = closedView === 'list' && closedShown
+	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
+	const [closedShown, setClosedShown] = useState(closedOnLoad === true)
 	const openSummary = open === null ? undefined : topics.find(topic => topic.slug === open)
 	const close = () => {
 		const slug = open
@@ -641,29 +612,10 @@ export function TopicsColumn({
 				{state.snapshot !== null && topics.length === 0 ? (
 					<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
 				) : null}
-				{listing ? (
-					<section className="topics-area topics-closed-list" aria-label="Closed topics">
-						<div className="topics-closed-head">
-							<Btn tone="quiet" sm onClick={() => setClosedShown(false)}>
-								Back
-							</Btn>
-							<span className="topics-area-label">Closed</span>
-						</div>
-						{closed.map(topic => (
-							<Tile
-								key={topic.slug}
-								topic={topic}
-								now={now}
-								selected={open === topic.slug}
-								onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
-							/>
-						))}
-					</section>
-				) : null}
-				{!listing && state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
+				{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
 					<p className="topics-problem topics-dim">Every topic is closed.</p>
 				) : null}
-				{(listing ? [] : areas).map(group => (
+				{areas.map(group => (
 					<section key={group.area} className="topics-area" aria-label={group.area}>
 						<div className="topics-area-label">{group.area}</div>
 						{group.topics.map(topic => (
@@ -677,22 +629,20 @@ export function TopicsColumn({
 						))}
 					</section>
 				))}
-				{!listing && closed.length > 0 ? (
+				{closed.length > 0 ? (
 					<section className="topics-area topics-closed" aria-label="Closed topics">
 						<button
 							type="button"
 							className="topics-closed-toggle"
-							aria-expanded={closedView === 'fold' ? closedShown : undefined}
+							aria-expanded={closedShown}
 							onClick={() => setClosedShown(shown => !shown)}
 						>
-							{closedView === 'fold' ? (
-								<span className="topics-closed-chevron" aria-hidden="true" data-open={closedShown || undefined}>
-									{GLYPH.chevronRight}
-								</span>
-							) : null}
+							<span className="topics-closed-chevron" aria-hidden="true" data-open={closedShown || undefined}>
+								{GLYPH.chevronRight}
+							</span>
 							{closedLabel(closed.length)}
 						</button>
-						{closedView === 'fold' && closedShown
+						{closedShown
 							? closed.map(topic => (
 									<Tile
 										key={topic.slug}
@@ -720,18 +670,7 @@ export interface MountedTopics {
 
 export function mountTopics(host: HTMLElement, props: TopicsColumnProps): MountedTopics {
 	const root = createRoot(host)
-	const proposal = props.proposal
-	root.render(
-		proposal ? (
-			<TopicActionsPlaceContext value={proposal.actionsPlace ?? 'header'}>
-				<ClosedTopicsContext value={proposal.closedView ?? 'fold'}>
-					<TopicsColumn {...props} />
-				</ClosedTopicsContext>
-			</TopicActionsPlaceContext>
-		) : (
-			<TopicsColumn {...props} />
-		),
-	)
+	root.render(<TopicsColumn {...props} />)
 	return {
 		focus() {
 			;(

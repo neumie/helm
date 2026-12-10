@@ -78,8 +78,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
-		/** Proposals only (D34/D35). */
-		proposal?: TopicsColumnProps['proposal']
+		/** Review fixtures only: the closed topics unfolded on load. */
+		closedOnLoad?: boolean
 	}
 }
 
@@ -245,7 +245,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
-								...(topics?.proposal ? { proposal: topics.proposal } : {}),
+								...(topics?.closedOnLoad ? { closedOnLoad: true } : {}),
 							}),
 					}
 				: {}),

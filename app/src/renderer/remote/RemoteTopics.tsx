@@ -6,21 +6,12 @@
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import {
-	type MutableRefObject,
-	type Ref,
-	useCallback,
-	useContext,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from 'react'
+import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/TopicAgent.js'
-import { TopicActionsPlaceContext, TopicStatusControls } from '../topics/TopicStatusActions.js'
+import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
 import { STATUS_WORD, closedLabel, questionReferenceItems } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
@@ -174,7 +165,7 @@ function TopicList({
 	const groups = response ? remoteTopicsByArea(response.topics) : []
 	const closed = response?.closed ?? []
 	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
-	// Closed topics fold under "N closed" (D35 A); a closed topic that is open stays reachable.
+	// Closed topics fold under "N closed" (§9 ruling 135); a closed topic that is open stays reachable.
 	const [closedShown, setClosedShown] = useState(false)
 	return (
 		<div className="remote-topics-list">
@@ -578,22 +569,19 @@ function TopicPage({
 	headingRef: Ref<HTMLHeadingElement>
 }) {
 	const [view, setView] = useState<'overview' | 'history'>('overview')
-	const place = useContext(TopicActionsPlaceContext)
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
-	const statusControls = (at: 'header' | 'menu' | 'end') =>
-		topic && place === at ? (
-			<TopicStatusControls
-				status={topic.status}
-				place={place}
-				pending={change?.status === 'sending' ? change.to : null}
-				problem={change && change.status !== 'sending' ? change.message : null}
-				hidden={!state.canAnswer}
-				blocked={change?.status === 'unknown'}
-				onChange={to => void controller.setStatus(topic.slug, to)}
-				onAcknowledge={() => controller.clearStatus(topic.slug)}
-				className="remote-topic-status-actions"
-			/>
-		) : null
+	const statusControls = topic ? (
+		<TopicStatusControls
+			status={topic.status}
+			pending={change?.status === 'sending' ? change.to : null}
+			problem={change && change.status !== 'sending' ? change.message : null}
+			hidden={!state.canAnswer}
+			blocked={change?.status === 'unknown'}
+			onChange={to => void controller.setStatus(topic.slug, to)}
+			onAcknowledge={() => controller.clearStatus(topic.slug)}
+			className="remote-topic-status-actions"
+		/>
+	) : null
 	const title = topic?.title ?? summary?.title ?? ''
 	const turn = topic?.turn ?? summary?.turn ?? 'idle'
 	const turnText = topic?.turnText ?? summary?.turnText ?? ''
@@ -606,7 +594,6 @@ function TopicPage({
 				<h2 ref={headingRef} tabIndex={-1}>
 					{title}
 				</h2>
-				{statusControls('menu')}
 			</header>
 			<div className="remote-topic-page-body">
 				<div className="remote-topic-measure">
@@ -623,7 +610,7 @@ function TopicPage({
 						) : null}
 						{topic?.area ? <span className="remote-topic-dim"> · {topic.area}</span> : null}
 					</p>
-					{statusControls('header')}
+					{statusControls}
 					<div className="remote-topic-views" role="tablist" aria-label="Topic">
 						{(['overview', 'history'] as const).map(item => (
 							<button
@@ -657,7 +644,6 @@ function TopicPage({
 					) : (
 						!error && <p className="remote-note">Reading the topic…</p>
 					)}
-					{statusControls('end') && <div className="remote-topic-page-foot">{statusControls('end')}</div>}
 				</div>
 			</div>
 		</section>

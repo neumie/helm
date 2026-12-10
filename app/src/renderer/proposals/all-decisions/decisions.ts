@@ -47,44 +47,4 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = [
-	{
-		decision: 'D34',
-		name: 'Akce na tématu',
-		intro:
-			'Téma jde teď z Helmu zavřít, odložit a znovu otevřít (stejně jako helm topic set --status; dispečer se to dozví z helm events wait). Kde mají tlačítka být? Nasazená je varianta A.',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D34 Topic actions/Desktop',
-				decision: 'D34',
-				topic: 'Desktop: stránka tématu nad terminály',
-				question: 'Kde mají být Close topic / Pause / Reopen?',
-				height: 760,
-			},
-			{
-				kind: 'stories',
-				title: 'Proposals/D34 Topic actions/Phone',
-				decision: 'D34',
-				topic: 'Telefon: Helm Remote',
-				question: 'A na telefonu? (obvykle stejně jako desktop)',
-				height: 760,
-			},
-		],
-	},
-	{
-		decision: 'D35',
-		name: 'Uzavřená témata v seznamu',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D35 Closed topics',
-				decision: 'D35',
-				topic: 'Desktop: sloupec Témata',
-				question:
-					'Uzavřená témata nejsou při spuštění vidět. Jak je ukázat po kliknutí na „2 closed“? (telefon je rozbalí na místě) Nasazená je varianta A.',
-				height: 760,
-			},
-		],
-	},
-]
+export const DECISIONS: readonly DecisionGroup[] = []
