@@ -2715,8 +2715,8 @@ a.remote-topic-question-links-label::after {
 	border-radius: var(--radius-sm);
 }
 .remote-topic-history-open {
+	align-self: flex-start;
 	min-height: 44px;
-	margin-left: -8px;
 }
 .remote-topic-questions,
 .remote-topic-live,
