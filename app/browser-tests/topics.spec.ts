@@ -71,7 +71,9 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
 		.toBeGreaterThanOrEqual(0)
 	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
-	await expect(view.page.locator('.topics-page-side .topics-heading').first()).toContainText('For you')
+	// The topic's references come first beside the history, then For you (§9 ruling 132).
+	await expect(view.page.locator('.topics-page-side .topics-heading').nth(0)).toContainText('References')
+	await expect(view.page.locator('.topics-page-side .topics-heading').nth(1)).toContainText('For you')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)

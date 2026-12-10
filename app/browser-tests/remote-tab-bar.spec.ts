@@ -31,7 +31,7 @@ for (const variant of ['topics', 'high-contrast']) {
 	})
 }
 
-test('the bar is a floating capsule that never covers content; the drawer keeps its sections', async ({ page }) => {
+test('the bar is a floating capsule in its own row that never covers content', async ({ page }) => {
 	await page.setViewportSize(PHONE)
 	await page.goto('/iframe.html?id=views-helm-remote-topics--tiles&viewMode=story')
 	await expect(page.getByRole('region', { name: 'Topics' })).toBeVisible()

@@ -79,7 +79,10 @@ test('a quick answer sends that choice as the reply through the reply path', asy
 	// Saved first, then typed into the idle asking agent as its next prompt, with the receipt saved.
 	expect(recorded?.prompts).toHaveLength(1)
 	expect(recorded?.prompts[0]?.text).toContain('Ano')
-	await expect(view.detail.locator('.signals-note')).toHaveText('Replied to signals-agent-asks')
+	// The answers fold into the answer given, its receipt under it (§9 ruling 128).
+	const given = view.detail.locator('.signals-detail-given')
+	await expect(given.locator('.signals-detail-given-text')).toHaveText('Ano')
+	await expect(given.locator('.signals-detail-given-receipt')).toHaveText(/Replied to signals-agent-asks/)
 	await expect(view.row(505).locator('.signals-receipt')).toContainText('replied')
 })
 
@@ -92,6 +95,11 @@ test('the answer field: r focuses it, digits type there, ⌘↵ sends it', async
 	await page.keyboard.type('Ano, ale 20 znaků')
 	await page.keyboard.press('Meta+Enter')
 	await expect.poll(async () => (await calls(page))?.replies).toEqual([{ id: 505, text: 'Ano, ale 20 znaků' }])
+	// The field folds into the answer given; Answer again brings it back empty.
+	await expect(view.detail.locator('.signals-detail-given-text')).toHaveText('Ano, ale 20 znaků')
+	await expect(field).toHaveCount(0)
+	await view.detail.getByRole('button', { name: 'Answer again' }).click()
+	await expect(field).toBeFocused()
 	await expect(field).toHaveValue('')
 })
 
