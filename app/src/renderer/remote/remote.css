@@ -2338,7 +2338,7 @@ body.remote-page {
 .remote-topic-tile[data-status="done"] .remote-topic-tile-meta [data-attention] {
 	color: inherit;
 }
-/* Closed topics (D35 A): one quiet 44px "N closed" row after the open areas; unfolds in place. */
+/* Closed topics (§9 ruling 135): one quiet 44px "N closed" row after the open areas; unfolds in place. */
 .remote-topic-closed {
 	margin-top: 12px;
 }
@@ -2370,8 +2370,7 @@ body.remote-page {
 .remote-topic-closed-chevron[data-open] {
 	transform: rotate(90deg);
 }
-/* Close / Pause / Resume / Reopen (D34): small quiet buttons under the turn line (A), a `…` menu in
-   the header (B) or a row at the end of the page (C). */
+/* Close / Pause / Resume / Reopen (§9 ruling 134): small quiet buttons under the whose-move line. */
 .remote-topic-status-actions .btn {
 	min-height: 44px;
 }

@@ -564,8 +564,8 @@
 	color: inherit;
 }
 
-/* Closed topics (D35): one quiet "N closed" row at the end of the list; it unfolds the closed tiles in
-   place (A) or opens them as their own list with Back (B). Never shown on load. */
+/* Closed topics (§9 ruling 135): one quiet "N closed" row at the end of the list; it unfolds the closed tiles in
+   place. Never shown on load. */
 .topics-closed-toggle {
 	display: flex;
 	align-items: center;
@@ -600,14 +600,8 @@
 	transform: rotate(90deg);
 }
 
-.topics-closed-head {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-/* Close / Pause / Resume / Reopen (D34): quiet small buttons at the end of the title row (A), a `…` menu
-   there (B), or a row under the page (C). A refused change says why beside them. */
+/* Close / Pause / Resume / Reopen (§9 ruling 134): quiet small buttons at the end of the title row. A
+   refused change says why beside them. */
 .topic-status-actions {
 	display: flex;
 	flex: none;
@@ -618,14 +612,6 @@
 
 .topic-status-problem {
 	color: var(--danger);
-}
-
-.topic-status-word {
-	color: var(--dock-dim, var(--text-2));
-}
-
-.topics-page-foot {
-	padding: 0 32px 32px;
 }
 
 .topics-page {

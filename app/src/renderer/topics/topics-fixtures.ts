@@ -423,7 +423,7 @@ const SEEDS: readonly Seed[] = [
 		events: [{ kind: 'created', text: 'Topic created: Akce na tématu', source: 'dispecer', ago: 3 * MIN }],
 	},
 	{
-		// Closed topics: folded under "2 closed" at the end of the list (D35).
+		// Closed topics: folded under "2 closed" at the end of the list (§9 ruling 135).
 		slug: 'remote-signals',
 		title: 'Signals v Helm Remote',
 		area: 'Helm',
