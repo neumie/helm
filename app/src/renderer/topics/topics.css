@@ -984,3 +984,75 @@ a.topics-question-links-label:focus-visible {
 	white-space: nowrap;
 	color: var(--dock-dim, var(--text-2));
 }
+
+/* Topics waiting on others (D43, open): they leave the areas; a waiting tile says on whom in its dim meta line.
+   `fold` (default): "N waiting on others" plus who, dim, on the toggle above "N paused". `section`: an open quiet
+   section after the areas, one line per topic (whom only, no next step). `area`: at each area's end under a dim label. */
+.topics-fold-detail {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.topics-fold-detail::before {
+	content: "· ";
+}
+
+.topics-tile[data-compact="true"] {
+	flex-direction: row;
+	align-items: baseline;
+	gap: 12px;
+	padding-block: 6px;
+	background: transparent;
+}
+
+.topics-tile[data-compact="true"]:hover {
+	background: var(--fill-subtle);
+}
+
+.topics-tile[data-compact="true"][data-selected="true"] {
+	background: var(--fill-strong);
+}
+
+.topics-tile[data-compact="true"] .topics-tile-head {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.topics-tile[data-compact="true"] .topics-tile-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+
+.topics-tile[data-compact="true"] .topics-tile-turn {
+	display: none;
+}
+
+.topics-tile[data-compact="true"] .topics-tile-meta {
+	flex: 0 1 auto;
+	flex-wrap: nowrap;
+	max-width: 50%;
+	min-width: 0;
+}
+
+.topics-tile[data-compact="true"] [data-meta="waiting"] {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.topics-area-waiting {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 6px;
+}
+
+.topics-waiting-label {
+	padding: 0 8px;
+	color: var(--dock-dim, var(--text-2));
+}

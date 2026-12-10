@@ -46,13 +46,19 @@ import {
 	questionsForYou,
 	snoozeDay,
 	splitPaused,
+	splitWaiting,
 	tileCounts,
 	timeLabel,
 	topicReferenceItems,
 	topicsByArea,
+	waitingLabel,
+	waitingOn,
+	waitingWho,
+	waitingWords,
 } from './model'
 import type { TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
+import { type TopicWaitingLayout, TopicWaitingLayoutContext, useTopicWaitingLayout } from './waiting-layout'
 
 const AGE_TICK_MS = 30_000
 
@@ -68,6 +74,8 @@ export interface TopicsColumnProps {
 	initialOpen?: string
 	/** Proposals only (D42): where the page offers its hidden history. Production uses the default. */
 	historyEntry?: TopicHistoryEntry
+	/** Proposals only (D43): where topics waiting on others sit in the list. Production uses the default. */
+	waitingLayout?: TopicWaitingLayout
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -95,10 +103,26 @@ function Tile({
 	now,
 	selected,
 	onOpen,
-}: { topic: TopicSummary; now: number; selected: boolean; onOpen(): void }) {
+	compact = false,
+}: {
+	topic: TopicSummary
+	now: number
+	selected: boolean
+	onOpen(): void
+	/** One line, no next step (D43 `section`). */
+	compact?: boolean
+}) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
 	const questions = questionsForYou(counts.questions)
+	// A topic waiting on others says on whom (D43): there is nothing for Jakub to do but know it.
+	// A one-line row sits under a "Waiting on others" heading: it names only whom.
+	const waiting =
+		topic.status === 'active' && topic.turn.turn === 'others'
+			? compact
+				? waitingOn(topic.turn.text).who || 'others'
+				: waitingWords(topic.turn.text)
+			: ''
 	return (
 		<button
 			type="button"
@@ -106,6 +130,7 @@ function Tile({
 			data-selected={selected ? 'true' : undefined}
 			data-slug={topic.slug}
 			data-status={topic.status === 'active' ? undefined : topic.status}
+			data-compact={compact ? 'true' : undefined}
 			onClick={onOpen}
 		>
 			<span className="topics-tile-head">
@@ -131,8 +156,9 @@ function Tile({
 					</span>
 				)}
 			</span>
-			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
+			{topic.next && !compact ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
+				{waiting ? <span data-meta="waiting">{waiting}</span> : null}
 				{questions ? (
 					<span data-meta="questions" data-attention="true">
 						{questions}
@@ -741,24 +767,37 @@ export function TopicsColumn({
 	now: clock = Date.now,
 	initialOpen,
 	historyEntry = 'bottom',
+	waitingLayout,
 }: TopicsColumnProps) {
+	const contextLayout = useTopicWaitingLayout()
+	const layout = waitingLayout ?? contextLayout
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
 	const topics = state.snapshot?.topics ?? []
 	const { open: openTopics, paused, closed } = useMemo(() => splitPaused(topics), [topics])
-	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
+	// Topics waiting on others leave the areas (D43): Jakub can do nothing about them until their turn changes.
+	const { active: activeTopics, waiting: waitingTopics } = useMemo(
+		() => splitWaiting(openTopics, topic => topic.turn.turn),
+		[openTopics],
+	)
+	const areas = useMemo(
+		() => topicsByArea(layout === 'area' ? openTopics : activeTopics),
+		[layout, openTopics, activeTopics],
+	)
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
 	// Paused and snoozed ones too, in their own "N paused" fold above it (§9 ruling 137).
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
-	const tile = (topic: TopicSummary) => (
+	const [waitingShown, setWaitingShown] = useState(false)
+	const tile = (topic: TopicSummary, compact = false) => (
 		<Tile
 			key={topic.slug}
 			topic={topic}
 			now={now}
 			selected={open === topic.slug}
+			compact={compact}
 			onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
 		/>
 	)
@@ -770,6 +809,8 @@ export function TopicsColumn({
 		shown: boolean
 		toggle(): void
 		attention: number
+		/** Dim words after the label (D43: who the topics wait on). */
+		detail?: string
 		children: React.ReactNode
 	}) => (
 		<section className="topics-area topics-closed" aria-label={input.name}>
@@ -778,6 +819,7 @@ export function TopicsColumn({
 					{GLYPH.chevronRight}
 				</span>
 				{input.label}
+				{input.detail ? <span className="topics-fold-detail">{input.detail}</span> : null}
 				{input.attention > 0 ? (
 					<span className="topics-fold-attention" data-attention="true">
 						{questionsForYou(input.attention)}
@@ -814,77 +856,105 @@ export function TopicsColumn({
 		tiles[index === -1 ? 0 : next]?.focus()
 	}
 	return (
-		<TopicHistoryEntryContext.Provider value={historyEntry}>
-			<section className="signals topics" aria-label="Topics" tabIndex={-1} onKeyDown={onListKey}>
-				<header className="signals-title">
-					<ColumnSwitch active="topics" onSwitch={onSwitchColumn} />
-					<span className="topics-title-fill" />
-					<IconBtn label="Settings" className="signals-settings" onClick={onOpenSettings}>
-						{GLYPH.settings}
-					</IconBtn>
-				</header>
-				<div className="signals-scroll topics-list" ref={listRef}>
-					{state.error ? (
-						<p className="topics-problem" aria-live="polite">
-							{state.error}
-						</p>
+		<TopicWaitingLayoutContext.Provider value={layout}>
+			<TopicHistoryEntryContext.Provider value={historyEntry}>
+				<section className="signals topics" aria-label="Topics" tabIndex={-1} onKeyDown={onListKey}>
+					<header className="signals-title">
+						<ColumnSwitch active="topics" onSwitch={onSwitchColumn} />
+						<span className="topics-title-fill" />
+						<IconBtn label="Settings" className="signals-settings" onClick={onOpenSettings}>
+							{GLYPH.settings}
+						</IconBtn>
+					</header>
+					<div className="signals-scroll topics-list" ref={listRef}>
+						{state.error ? (
+							<p className="topics-problem" aria-live="polite">
+								{state.error}
+							</p>
+						) : null}
+						{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
+						{state.snapshot !== null && topics.length === 0 ? (
+							<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
+						) : null}
+						{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
+							<p className="topics-problem topics-dim">
+								{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
+							</p>
+						) : null}
+						{layout !== 'area' && openTopics.length > 0 && activeTopics.length === 0 ? (
+							<p className="topics-problem topics-dim">Nothing waits on you or an agent.</p>
+						) : null}
+						{areas.map(group => {
+							const inArea =
+								layout === 'area'
+									? splitWaiting(group.topics, topic => topic.turn.turn)
+									: { active: group.topics, waiting: [] }
+							return (
+								<section key={group.area} className="topics-area" aria-label={group.area}>
+									<div className="topics-area-label">{group.area}</div>
+									{inArea.active.map(topic => tile(topic))}
+									{inArea.waiting.length > 0 ? (
+										<section className="topics-area-waiting" aria-label={`${group.area}: waiting on others`}>
+											<div className="topics-waiting-label">Waiting on others</div>
+											{inArea.waiting.map(topic => tile(topic))}
+										</section>
+									) : null}
+								</section>
+							)
+						})}
+						{layout === 'section' && waitingTopics.length > 0 ? (
+							<section className="topics-area topics-waiting" aria-label="Waiting on others">
+								<div className="topics-area-label">
+									Waiting on others <span className="topics-heading-count">{waitingTopics.length}</span>
+								</div>
+								{waitingTopics.map(topic => tile(topic, true))}
+							</section>
+						) : null}
+						{layout === 'fold' && waitingTopics.length > 0
+							? fold({
+									label: waitingLabel(waitingTopics.length),
+									name: 'Topics waiting on others',
+									shown: waitingShown,
+									toggle: () => setWaitingShown(shown => !shown),
+									attention: 0,
+									detail: waitingWho(waitingTopics.map(topic => topic.turn.text)),
+									children: waitingTopics.map(topic => tile(topic)),
+								})
+							: null}
+						{paused.length > 0
+							? fold({
+									label: pausedLabel(paused.length),
+									name: 'Paused topics',
+									shown: pausedShown,
+									toggle: () => setPausedShown(shown => !shown),
+									attention: waiting(paused),
+									children: paused.map(topic => tile(topic)),
+								})
+							: null}
+						{closed.length > 0
+							? fold({
+									label: closedLabel(closed.length),
+									name: 'Closed topics',
+									shown: closedShown,
+									toggle: () => setClosedShown(shown => !shown),
+									attention: 0,
+									children: closed.map(topic => tile(topic)),
+								})
+							: null}
+					</div>
+					{openSummary ? (
+						<TopicPage
+							key={openSummary.slug}
+							summary={openSummary}
+							service={service}
+							now={now}
+							mod={mod}
+							onClose={close}
+						/>
 					) : null}
-					{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
-					{state.snapshot !== null && topics.length === 0 ? (
-						<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
-					) : null}
-					{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
-						<p className="topics-problem topics-dim">
-							{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
-						</p>
-					) : null}
-					{areas.map(group => (
-						<section key={group.area} className="topics-area" aria-label={group.area}>
-							<div className="topics-area-label">{group.area}</div>
-							{group.topics.map(topic => (
-								<Tile
-									key={topic.slug}
-									topic={topic}
-									now={now}
-									selected={open === topic.slug}
-									onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
-								/>
-							))}
-						</section>
-					))}
-					{paused.length > 0
-						? fold({
-								label: pausedLabel(paused.length),
-								name: 'Paused topics',
-								shown: pausedShown,
-								toggle: () => setPausedShown(shown => !shown),
-								attention: waiting(paused),
-								children: paused.map(tile),
-							})
-						: null}
-					{closed.length > 0
-						? fold({
-								label: closedLabel(closed.length),
-								name: 'Closed topics',
-								shown: closedShown,
-								toggle: () => setClosedShown(shown => !shown),
-								attention: 0,
-								children: closed.map(tile),
-							})
-						: null}
-				</div>
-				{openSummary ? (
-					<TopicPage
-						key={openSummary.slug}
-						summary={openSummary}
-						service={service}
-						now={now}
-						mod={mod}
-						onClose={close}
-					/>
-				) : null}
-			</section>
-		</TopicHistoryEntryContext.Provider>
+				</section>
+			</TopicHistoryEntryContext.Provider>
+		</TopicWaitingLayoutContext.Provider>
 	)
 }
 

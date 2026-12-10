@@ -290,3 +290,25 @@ test('on a phone a decision with its question reads as labelled rows and who dec
 	await noHorizontalScroll(page)
 	await page.screenshot({ path: test.info().outputPath('phone-decisions.png') })
 })
+
+test('topics waiting on others fold apart above "N paused" and say on whom (D43 A)', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('tiles'))
+	const topics = page.getByRole('region', { name: 'Topics' })
+	const waiting = topics.locator('section[aria-label="Topics waiting on others"]')
+	const toggle = waiting.locator('.remote-topic-closed-toggle')
+	await expect(toggle).toHaveText(/2 waiting on others/)
+	await expect(toggle.locator('.remote-topic-fold-detail')).toHaveText('review, Okena upstream')
+	await expect(topics.locator('[data-topic-tile="balicky-jvs"]')).toHaveCount(0)
+	const order = await topics
+		.locator('section.remote-topic-closed')
+		.evaluateAll(sections => sections.map(section => section.getAttribute('aria-label')))
+	expect(order).toEqual(['Topics waiting on others', 'Paused topics', 'Closed topics'])
+	await toggle.click()
+	await expect(topics.locator('[data-topic-tile="okena-native-claude"] [data-meta="waiting"]')).toHaveText(
+		'Waiting on Okena upstream · 1 question',
+	)
+	await noHorizontalScroll(page)
+	await page.setViewportSize(NARROW)
+	await noHorizontalScroll(page)
+})

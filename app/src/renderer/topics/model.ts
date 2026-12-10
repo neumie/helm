@@ -332,3 +332,50 @@ export function splitClosed<T extends { status: TopicStatus; updatedAt: string; 
 
 /** "1 closed", "4 closed". */
 export const closedLabel = (count: number): string => `${count} closed`
+
+const WAITING_TEXT = /^Waiting(?: on (.+?))?(?:: (\d+) (?:question|questions))?$/
+
+/**
+ * Who a topic waiting on others waits on and how many of its questions are open for them, from the
+ * daemon's turn words (`Waiting on review: 1 question`, `Waiting: 2 questions`, `Waiting on others`):
+ * `who` is '' when the words name nobody.
+ */
+export function waitingOn(turnText: string): { who: string; questions: number } {
+	const match = WAITING_TEXT.exec(turnText.trim())
+	if (!match) return { who: '', questions: 0 }
+	const who = match[1] ?? ''
+	return { who: who === 'others' ? '' : who, questions: Number(match[2] ?? 0) }
+}
+
+/** A waiting topic's dim line (D43): `Waiting on review`, `Waiting on others · 2 questions`. */
+export function waitingWords(turnText: string): string {
+	const { who, questions } = waitingOn(turnText)
+	const base = who ? `Waiting on ${who}` : 'Waiting on others'
+	return questions > 0 ? `${base} · ${questions} ${questions === 1 ? 'question' : 'questions'}` : base
+}
+
+/**
+ * Active topics whose move is someone else's (turn `others`: a question `--for others`, `waitingOn`, Okena's
+ * On hold, or set by hand) apart from the rest, each in the daemon's order (D43): Jakub can do nothing about
+ * them. The turn is live, so an answer, a closed question or a new question for Jakub moves a topic back.
+ */
+export function splitWaiting<T extends { status: TopicStatus }>(
+	topics: readonly T[],
+	turnOf: (topic: T) => TopicTurn,
+): { active: T[]; waiting: T[] } {
+	const active: T[] = []
+	const waiting: T[] = []
+	for (const topic of topics) (topic.status === 'active' && turnOf(topic) === 'others' ? waiting : active).push(topic)
+	return { active, waiting }
+}
+
+/** "1 waiting on others", "3 waiting on others". */
+export const waitingLabel = (count: number): string => `${count} waiting on others`
+
+/** Who a group of waiting topics waits on, first named first, at most `max`: "review, JVS +2"; '' when none named. */
+export function waitingWho(turnTexts: readonly string[], max = 3): string {
+	const names = [...new Set(turnTexts.map(text => waitingOn(text).who).filter(Boolean))]
+	if (names.length === 0) return ''
+	const shown = names.slice(0, max).join(', ')
+	return names.length > max ? `${shown} +${names.length - max}` : shown
+}

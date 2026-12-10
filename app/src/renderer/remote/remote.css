@@ -2974,3 +2974,68 @@ a.remote-topic-question-links-label::after {
 		color: var(--text-0);
 	}
 }
+
+/* Topics waiting on others (D43, open; §3.31): out of the areas. `fold` (default): a 44px
+   "N waiting on others · who" row above "N paused". `section`: an open section, one line per topic.
+   `area`: at each area's end under a dim label. A waiting tile says on whom in its meta line. */
+.remote-topic-fold-detail {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.remote-topic-fold-detail::before {
+	content: "· ";
+}
+.remote-topic-closed-toggle:has(.remote-topic-fold-detail) {
+	max-width: calc(100% - 32px);
+}
+.remote-topic-waiting-count {
+	color: var(--text-2);
+	font-weight: 400;
+}
+.remote-topic-waiting-label {
+	margin: 12px 16px 6px;
+	padding: 0 4px;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
+.remote-topic-tile[data-compact="true"] {
+	display: flex;
+	align-items: baseline;
+	gap: 12px;
+	background: transparent;
+}
+@media (hover: hover) {
+	.remote-topic-tile[data-compact="true"]:hover {
+		background: var(--fill-subtle);
+	}
+}
+.remote-topic-tile[data-compact="true"][aria-current="true"] {
+	background: var(--fill-raised);
+}
+.remote-topic-tile[data-compact="true"] .remote-topic-tile-head {
+	flex: 1 1 auto;
+}
+.remote-topic-tile[data-compact="true"] .remote-topic-tile-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+	font-weight: 400;
+}
+.remote-topic-tile[data-compact="true"] .remote-topic-tile-turn {
+	display: none;
+}
+.remote-topic-tile[data-compact="true"] .remote-topic-tile-meta {
+	flex: 0 1 auto;
+	flex-wrap: nowrap;
+	max-width: 50%;
+	min-width: 0;
+}
+.remote-topic-tile[data-compact="true"] [data-meta="waiting"] {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
