@@ -48,8 +48,6 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Review fixtures only: the closed topics unfolded on first render. */
-	closedOnLoad?: boolean
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -556,7 +554,6 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-	closedOnLoad,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
@@ -566,7 +563,7 @@ export function TopicsColumn({
 	const { open: openTopics, closed } = useMemo(() => splitClosed(topics), [topics])
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
-	const [closedShown, setClosedShown] = useState(closedOnLoad === true)
+	const [closedShown, setClosedShown] = useState(false)
 	const openSummary = open === null ? undefined : topics.find(topic => topic.slug === open)
 	const close = () => {
 		const slug = open
