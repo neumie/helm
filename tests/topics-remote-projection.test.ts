@@ -76,7 +76,7 @@ function question(patch: Partial<TopicQuestion> = {}): TopicQuestion {
 
 function event(patch: Partial<TopicEvent> = {}): TopicEvent {
 	const id = patch.id ?? nextId++
-	return { id, topicId: 1, at: minutes(id), kind: 'note', text: `Event ${id}`, source: 'Jakub', ...patch }
+	return { id, topicId: 1, at: minutes(id), kind: 'note', text: `Event ${id}`, context: '', source: 'Jakub', ...patch }
 }
 
 function detail(s: TopicSummary, patch: Partial<Omit<TopicDetail, keyof TopicSummary>> = {}): TopicDetail {
@@ -248,20 +248,58 @@ test('detail: open questions only (oldest first), live data filtered, no link re
 				question({ id: 503, state: 'dropped' }),
 			],
 			decisions: [
-				{ id: 1, topicId: 1, text: 'Old', by: 'Jakub', at: minutes(300), source: '', createdAt: minutes(300) },
-				{ id: 2, topicId: 1, text: 'New', by: 'Jakub', at: minutes(3), source: 'call', createdAt: minutes(3) },
+				{
+					id: 1,
+					topicId: 1,
+					text: 'Old',
+					question: '',
+					questionId: null,
+					decidedBy: '',
+					by: 'Jakub',
+					at: minutes(300),
+					source: '',
+					createdAt: minutes(300),
+				},
+				{
+					id: 2,
+					topicId: 1,
+					text: 'New',
+					question: 'Which one?',
+					questionId: 7,
+					decidedBy: 'Jakub',
+					by: 'dispecer',
+					at: minutes(3),
+					source: 'call',
+					createdAt: minutes(3),
+				},
 			],
 			links: [
 				{ id: 1, topicId: 1, kind: 'doc', ref: '/Users/jakub/vault/secret.md', label: 'Spec', createdAt: minutes(5) },
 				{ id: 2, topicId: 1, kind: 'meeting', ref: 'https://meet.example/abc', label: 'Call', createdAt: minutes(5) },
 				{ id: 3, topicId: 1, kind: 'branch', ref: '*udrzba*', label: '', createdAt: minutes(5) },
 			],
-			events: [event({ id: 900, at: minutes(50) }), event({ id: 901, at: minutes(5), kind: 'decision' })],
+			events: [
+				event({ id: 900, at: minutes(50) }),
+				event({ id: 901, at: minutes(5), kind: 'decision', text: 'New', context: 'Which one?' }),
+			],
 		}),
 		NOW,
 	)
 	assert.ok(projected)
 	remoteTopicDetailSchema.parse(projected)
+	// The question and who decided ride along only when said, so an older host's strict schema still reads the rest.
+	assert.deepEqual(projected.decisions[0], {
+		text: 'New',
+		question: 'Which one?',
+		decidedBy: 'Jakub',
+		by: 'dispecer',
+		at: minutes(3),
+		source: 'call',
+	})
+	assert.ok(!('question' in (projected.decisions[1] ?? {})))
+	assert.ok(!('decidedBy' in (projected.decisions[1] ?? {})))
+	assert.equal(projected.events[0]?.context, 'Which one?')
+	assert.ok(!('context' in (projected.events[1] ?? {})))
 	assert.deepEqual(
 		projected.questions.map(q => [q.id, q.for]),
 		[

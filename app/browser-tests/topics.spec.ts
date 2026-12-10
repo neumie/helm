@@ -47,9 +47,10 @@ test('tiles are grouped by area with whose move it is and the live counts', asyn
 	await expect(udrzba.locator('.topics-tile-title')).toHaveText('Údržba & Servis')
 	await expect(udrzba.locator('.topics-tile-turn')).toHaveAttribute('data-turn', 'jakub')
 	await expect(udrzba.locator('.topics-tile-turn')).toContainText('You')
-	await expect(udrzba.locator('[data-attention="true"]')).toHaveText('? 3')
-	await expect(udrzba.locator('.topics-tile-meta')).toContainText('⎇ 2 ●')
-	await expect(udrzba.locator('.topics-tile-meta')).toContainText('□ 1')
+	// Counts in words, no glyphs to learn (D41 A).
+	await expect(udrzba.locator('[data-attention="true"]')).toHaveText('3 questions')
+	await expect(udrzba.locator('.topics-tile-meta [data-meta="worktrees"]')).toHaveText('2 worktrees, 1 agent working')
+	await expect(udrzba.locator('.topics-tile-meta [data-meta="tasks"]')).toHaveText('1 task')
 	// The column keeps its width: tiles never overflow it.
 	const column = await view.topics.boundingBox()
 	const tile = await udrzba.boundingBox()
@@ -122,7 +123,7 @@ test('Jakub answers a question; it leaves For you and lands in history', async (
 	await expect(view.page.locator('.topics-event').first()).toContainText('Nová barva jen pro semafor.')
 	const answers = await page.evaluate(() => window.__topicsFixture?.answers)
 	expect(answers).toEqual([{ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor.' }])
-	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] [data-attention="true"]')).toHaveText('? 2')
+	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] [data-attention="true"]')).toHaveText('2 questions')
 })
 
 test('an empty or unreachable list says so', async ({ page }) => {
@@ -151,7 +152,7 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	await page.goto(story('views-topics--markdown-history'))
 	const history = page.locator('.topics-page .topics-event-text')
 	await expect(history.locator('code').first()).toHaveText('feat/topics')
-	await expect(page.locator('.topics-decision-text strong')).toHaveText('databázi Helmu')
+	await expect(page.locator('.topics-decision .topic-qa-answer-text strong')).toHaveText('databázi Helmu')
 	const before = page.url()
 	await history.getByRole('link', { name: 'https://github.com/neumie/helm/pull/61' }).click()
 	await expect
@@ -238,7 +239,7 @@ test('paused and snoozed topics fold under "N paused"; Pause opens the snooze me
 	const toggle = paused.locator('.topics-closed-toggle')
 	await expect(toggle).toHaveText(/2 paused/)
 	// A question for Jakub waits on a paused topic: the fold says so.
-	await expect(toggle.locator('.topics-fold-attention')).toHaveText('? 1')
+	await expect(toggle.locator('.topics-fold-attention')).toHaveText('1 question')
 	await expect(view.topics.locator('.topics-tile[data-slug="web-jvs"]')).toHaveCount(0)
 	await toggle.click()
 	await expect(paused.locator('.topics-tile[data-slug="web-jvs"] .topics-tile-turn')).toHaveText(
@@ -279,4 +280,38 @@ test('paused and snoozed topics fold under "N paused"; Pause opens the snooze me
 	await expect.poll(() => page.evaluate(() => window.__topicsFixture?.snoozes.length)).toBe(2)
 	await view.page.getByRole('button', { name: 'Resume' }).click()
 	await expect(toggle).toHaveText(/2 paused/)
+})
+
+test('a decision shows the question it settles dim above it, and who decided via whom (D40 A)', async ({ page }) => {
+	const view = await open(page, 'views-topics--tiles')
+	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
+	const decisions = view.page.locator('.topics-decision')
+	const first = decisions.first()
+	await expect(first.locator('.topic-qa-question')).toHaveText(/Záložky R188/)
+	await expect(first.locator('.topic-qa-answer-text')).toHaveText('Ponechat všechno, jak je.')
+	await expect(first.locator('.topic-qa-footer')).toHaveText('Jakub · Today · via dispecer')
+	// The question sits above the decision, dimmer and smaller.
+	const question = await first.locator('.topic-qa-question').boundingBox()
+	const answer = await first.locator('.topic-qa-answer-text').boundingBox()
+	expect(question && answer && question.y + question.height <= answer.y + 0.5).toBe(true)
+	const colors = await first.evaluate(row => ({
+		question: getComputedStyle(row.querySelector('.topic-qa-question') as Element).color,
+		answer: getComputedStyle(row.querySelector('.topic-qa-answer-text') as Element).color,
+	}))
+	expect(colors.question).not.toBe(colors.answer)
+	// An older decision with no question is just its line.
+	const legacy = decisions.filter({ hasText: 'Sidesheet S1' })
+	await expect(legacy.locator('.topic-qa-question')).toHaveCount(0)
+	await expect(legacy.locator('.topic-qa-footer')).toHaveText(/^dispecer · .* · Jakub → agent$/)
+	// History: an answer carries its question as context.
+	await expect(view.page.locator('.topics-event').first().locator('.topic-qa-question')).toHaveText(/Záložky R188/)
+	await page.screenshot({ path: test.info().outputPath('topic-decisions.png') })
+})
+
+test('the working-agent indicator keeps a gap before "Agent"', async ({ page }) => {
+	const view = await open(page, 'views-topics--tiles')
+	const turn = view.topics.locator('.topics-tile[data-slug="helm-temata"] .topics-tile-turn')
+	const dots = await turn.locator('.topic-agent-indicator').boundingBox()
+	const word = await turn.locator('.topic-agent-text').boundingBox()
+	expect(dots && word && word.x - (dots.x + dots.width) >= 2).toBe(true)
 })

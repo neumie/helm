@@ -114,6 +114,10 @@ interface DecisionRow {
 	id: number
 	topic_id: number
 	text: string
+	/** Migration 53; '' for older rows. */
+	question: string
+	question_id: number | null
+	decided_by: string
 	by: string
 	at: string
 	source: string
@@ -135,6 +139,8 @@ interface EventRow {
 	at: string
 	kind: string
 	text: string
+	/** Migration 53; '' for older rows. */
+	context: string
 	source: string
 }
 
@@ -284,6 +290,9 @@ function toDecision(row: DecisionRow): TopicDecision {
 		id: row.id,
 		topicId: row.topic_id,
 		text: row.text,
+		question: row.question ?? '',
+		questionId: row.question_id ?? null,
+		decidedBy: row.decided_by ?? '',
 		by: row.by,
 		at: row.at,
 		source: row.source,
@@ -309,6 +318,7 @@ function toEvent(row: EventRow): TopicEvent {
 		at: row.at,
 		kind: (oneOf(TOPIC_EVENT_KINDS, row.kind) ? row.kind : 'note') as TopicEventKind,
 		text: row.text,
+		context: row.context ?? '',
 		source: row.source,
 	}
 }
@@ -704,7 +714,7 @@ export class TopicStore {
 					`UPDATE topic_questions SET state = 'answered', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
 				)
 				.run(answer, at, who, id)
-			this.insertEvent(row.topic_id, 'answer', `${gist(row.text)} → ${gist(answer)}`, who, at)
+			this.insertEvent(row.topic_id, 'answer', answer, who, at, row.text)
 			this.touch(row.topic_id, at)
 			this.resolved(row, 'topic.answer', answer, who, at)
 			return toQuestion(this.requireQuestion(id))
@@ -758,25 +768,42 @@ export class TopicStore {
 		if (text === '') throw new TopicInvalidError('The decision is empty')
 		const by = byOf(input.by)
 		const decidedAt = whenOf(input.at, at)
+		const given = cleanMultiline(input.questionText, TOPIC_LIMITS.question, TOPIC_LIMITS.questionLines)
 		return this.transaction(() => {
 			const topic = this.requireRow(ref)
+			let asked = given
+			let decidedBy = clean(input.decidedBy, TOPIC_LIMITS.by)
 			if (input.question !== undefined) {
 				const question = this.requireQuestion(input.question)
 				if (question.topic_id !== topic.id)
 					throw new TopicInvalidError(`Question ${input.question} is not in ${topic.slug}`)
+				// Whoever answered the question decided (Jakub in Helm), unless the caller said otherwise.
 				if (question.state === 'open') this.answer(question.id, text, by, now)
+				else if (!decidedBy && question.state === 'answered' && question.resolved_by) decidedBy = question.resolved_by
+				if (!asked) asked = question.text
 			}
+			// The writer deciding is said once: `decidedBy` only when someone else decided.
+			if (authorKey(decidedBy) === authorKey(by)) decidedBy = ''
+			const source = clean(input.source, TOPIC_LIMITS.source)
 			const info = this.db
-				.prepare('INSERT INTO topic_decisions (topic_id, text, by, at, source, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-				.run(topic.id, text, by, decidedAt, clean(input.source, TOPIC_LIMITS.source), at)
-			this.insertEvent(topic.id, 'decision', gist(text), by, decidedAt)
+				.prepare(
+					`INSERT INTO topic_decisions (topic_id, text, question, question_id, decided_by, by, at, source, created_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(topic.id, text, asked, input.question ?? null, decidedBy, by, decidedAt, source, at)
+			this.insertEvent(topic.id, 'decision', text, decidedBy || by, decidedAt, asked)
 			this.touch(topic.id, at)
 			this.emit('topic.decision', topic, {
 				at,
 				author: by,
 				text,
 				question: input.question ?? null,
-				detail: { decidedAt, source: clean(input.source, TOPIC_LIMITS.source) || null },
+				detail: {
+					decidedAt,
+					source: source || null,
+					questionText: asked || null,
+					decidedBy: decidedBy || null,
+				},
 			})
 			return toDecision(
 				this.db.prepare('SELECT * FROM topic_decisions WHERE id = ?').get(Number(info.lastInsertRowid)) as DecisionRow,
@@ -1100,14 +1127,25 @@ export class TopicStore {
 		this.db.prepare('UPDATE topics SET updated_at = ? WHERE id = ?').run(at, topicId)
 	}
 
-	private insertEvent(topicId: number, kind: TopicEventKind, text: string, source: string, at: string): number {
+	/** One history row; `context` is the question an answer or a decision replies to. */
+	private insertEvent(
+		topicId: number,
+		kind: TopicEventKind,
+		text: string,
+		source: string,
+		at: string,
+		context = '',
+	): number {
 		const info = this.db
-			.prepare('INSERT INTO topic_events (topic_id, at, kind, text, source, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+			.prepare(
+				'INSERT INTO topic_events (topic_id, at, kind, text, context, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+			)
 			.run(
 				topicId,
 				at,
 				kind,
 				cleanMultiline(text, TOPIC_LIMITS.eventText, TOPIC_LIMITS.eventLines) || kind,
+				cleanMultiline(context, TOPIC_LIMITS.question, TOPIC_LIMITS.questionLines),
 				clean(source, TOPIC_LIMITS.by),
 				new Date().toISOString(),
 			)

@@ -111,6 +111,66 @@ test('CLI and routes: add, set, ask, decide, link, log, ls, show', async () => {
 	})
 })
 
+test('CLI decisions: --question as text or id, --decided-by, answer --decide', async () => {
+	await withApp(async ({ cli, db }) => {
+		await cli(['add', 'jvs-casova-osa', '--title', 'Časová osa', '--by', 'dispecer'])
+		let r = await cli([
+			'decide',
+			'jvs-casova-osa',
+			'Osa pro všechny role',
+			'--question',
+			'Komu ukázat časovou osu?',
+			'--decided-by',
+			'Jakub',
+			'--by',
+			'dispecer',
+		])
+		assert.equal(r.code, 0, r.err)
+		const topic = db.topics.get('jvs-casova-osa')
+		assert.ok(topic)
+		let [decision] = db.topics.decisions(topic.id)
+		assert.equal(decision?.question, 'Komu ukázat časovou osu?')
+		assert.equal(decision?.decidedBy, 'Jakub')
+		assert.equal(decision?.by, 'dispecer')
+		// A question by id: the decision settles it and takes its text.
+		await cli(['ask', 'jvs-casova-osa', 'Výchozí zoom osy?', '--by', 'dispecer'])
+		const question = db.topics.questions(topic.id)[0]
+		assert.ok(question)
+		r = await cli(['decide', 'jvs-casova-osa', 'Úplně oddálená', '--question', `#${question.id}`, '--by', 'dispecer'])
+		assert.equal(r.code, 0, r.err)
+		;[decision] = db.topics.decisions(topic.id)
+		assert.equal(decision?.question, 'Výchozí zoom osy?')
+		assert.equal(decision?.questionId, question.id)
+		assert.equal(db.topics.question(question.id)?.state, 'answered')
+		// answer --decide: the answer and its decision in one write.
+		await cli(['ask', 'jvs-casova-osa', 'Kdo vidí etapy?', '--by', 'dispecer'])
+		const next = db.topics.questions(topic.id).find(item => item.state === 'open')
+		assert.ok(next)
+		r = await cli([
+			'answer',
+			'jvs-casova-osa',
+			String(next.id),
+			'Všichni',
+			'--decide',
+			'--decided-by',
+			'Jakub',
+			'--by',
+			'dispecer',
+		])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /answered; decision #\d+ recorded in jvs-casova-osa/)
+		;[decision] = db.topics.decisions(topic.id)
+		assert.equal(decision?.text, 'Všichni')
+		assert.equal(decision?.question, 'Kdo vidí etapy?')
+		assert.equal(decision?.decidedBy, 'Jakub')
+		r = await cli(['answer', 'jvs-casova-osa', String(next.id), 'x', '--decided-by', 'Jakub'])
+		assert.equal(r.code, 1)
+		// show: who decided via whom, and the question under the decision.
+		r = await cli(['show', 'jvs-casova-osa'])
+		assert.match(r.out, /Všichni · Jakub via dispecer\n {14}on: Kdo vidí etapy\? \(question #\d+\)/)
+	})
+})
+
 test('CLI errors: unknown topic 404, bad option, bad link, duplicate slug', async () => {
 	await withApp(async ({ cli }) => {
 		let r = await cli(['show', 'nope'])

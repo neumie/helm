@@ -13,6 +13,7 @@ import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
+import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
 import {
@@ -26,8 +27,10 @@ import {
 	age,
 	closedLabel,
 	dayLabel,
+	decisionMeta,
 	eventsByDay,
 	filterEvents,
+	foldQuestions,
 	latestEvents,
 	openQuestions,
 	pausedLabel,
@@ -36,11 +39,18 @@ import {
 	snoozeDay,
 	splitPaused,
 	tileCounts,
+	tileMetaParts,
 	timeLabel,
 	topicReferenceItems,
 	topicsByArea,
 	whenLabel,
 } from './model'
+import {
+	DEFAULT_TOPIC_PRESENTATION,
+	type TopicPresentation,
+	TopicPresentationContext,
+	useTopicPresentation,
+} from './presentation'
 import type { TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
 
@@ -56,6 +66,8 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** Proposals only (D40, D41): how decisions and tile counts read. Production uses the defaults. */
+	presentation?: TopicPresentation
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -86,6 +98,8 @@ function Tile({
 }: { topic: TopicSummary; now: number; selected: boolean; onOpen(): void }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
+	const { tileMeta } = useTopicPresentation()
+	const parts = tileMetaParts({ ...counts, working }, tileMeta)
 	return (
 		<button
 			type="button"
@@ -120,19 +134,11 @@ function Tile({
 			</span>
 			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
-				{counts.questions > 0 ? (
-					<span data-attention="true" title="Questions for you">
-						? {counts.questions}
+				{parts.map(part => (
+					<span key={part.key} data-meta={part.key} data-attention={part.attention ? 'true' : undefined}>
+						{part.text}
 					</span>
-				) : null}
-				{counts.worktrees > 0 ? (
-					<span title={working > 0 ? `${working} working` : 'Worktrees'}>
-						⎇ {counts.worktrees}
-						{working > 0 ? ' ●' : ''}
-					</span>
-				) : null}
-				{counts.prs > 0 ? <span title="Open pull requests">◇ {counts.prs}</span> : null}
-				{counts.tasks > 0 ? <span title="Tasks">□ {counts.tasks}</span> : null}
+				))}
 				<span className="topics-tile-age">{age(topic.updatedAt, now)}</span>
 			</span>
 		</button>
@@ -362,6 +368,7 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 }
 
 function EventRow({ event, when, links }: { event: TopicEvent; when: string; links: TopicLinks }) {
+	const { decision: style } = useTopicPresentation()
 	return (
 		<li className="topics-event" data-kind={event.kind}>
 			<span className="topics-event-time">{when}</span>
@@ -369,7 +376,10 @@ function EventRow({ event, when, links }: { event: TopicEvent; when: string; lin
 				{EVENT_GLYPH[event.kind]}
 			</span>
 			<div className="topics-event-text">
-				<TopicText text={event.text} className={MD} links={links} />
+				{/* An answer or a decision with its question (older daemons send no context). */}
+				<TopicQA style={style} question={event.context ?? ''} label={EVENT_WORD[event.kind]}>
+					<TopicText text={event.text} className={MD} links={links} />
+				</TopicQA>
 			</div>
 			<span className="topics-event-source">
 				{EVENT_WORD[event.kind]} · {event.source}
@@ -534,6 +544,7 @@ function TopicPage({
 	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
+	const presentation = useTopicPresentation()
 	const forYouSection =
 		forYou.length > 0 ? (
 			<Section key="for-you" title="For you" count={forYou.length} className="topics-for-you">
@@ -564,15 +575,15 @@ function TopicPage({
 				<ul className="topics-decisions">
 					{decisions.map(decision => (
 						<li key={decision.id} className="topics-decision">
-							<span className="topics-decision-mark" aria-hidden="true">
-								✓
-							</span>
-							<div className="topics-decision-text">
+							<TopicQA
+								style={presentation.decision}
+								question={decision.question ?? ''}
+								label="Decision"
+								mark="✓"
+								footer={decisionMeta(decision, dayLabel(decision.at, now))}
+							>
 								<TopicText text={decision.text} className={MD} links={links} />
-							</div>
-							<span className="topics-decision-meta">
-								{[dayLabel(decision.at, now), decision.by, decision.source].filter(Boolean).join(' · ')}
-							</span>
+							</TopicQA>
 						</li>
 					))}
 				</ul>
@@ -677,7 +688,15 @@ function TopicPage({
 	)
 }
 
-export function TopicsColumn({
+export function TopicsColumn({ presentation = DEFAULT_TOPIC_PRESENTATION, ...props }: TopicsColumnProps) {
+	return (
+		<TopicPresentationContext.Provider value={presentation}>
+			<TopicsColumnBody {...props} />
+		</TopicPresentationContext.Provider>
+	)
+}
+
+function TopicsColumnBody({
 	service,
 	onOpenSettings,
 	onSwitchColumn,
@@ -685,7 +704,7 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-}: TopicsColumnProps) {
+}: Omit<TopicsColumnProps, 'presentation'>) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
@@ -695,6 +714,7 @@ export function TopicsColumn({
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
 	// Paused and snoozed ones too, in their own "N paused" fold above it (§9 ruling 137).
+	const { tileMeta } = useTopicPresentation()
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
 	const tile = (topic: TopicSummary) => (
@@ -724,7 +744,7 @@ export function TopicsColumn({
 				{input.label}
 				{input.attention > 0 ? (
 					<span className="topics-fold-attention" data-attention="true">
-						? {input.attention}
+						{foldQuestions(input.attention, tileMeta)}
 					</span>
 				) : null}
 			</button>

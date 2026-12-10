@@ -11,7 +11,8 @@ import type {
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
-import { HISTORY_FILTERS } from '../topics/model.js'
+import { HISTORY_FILTERS, type TileMetaPart, tileMetaParts } from '../topics/model.js'
+import type { TopicTileMetaStyle } from '../topics/presentation.js'
 import { RemoteAccessError, RemoteTopicsError, type RemoteTransport } from './transport.js'
 
 // ---------- pure presentation rules ----------
@@ -95,34 +96,24 @@ export function remoteTopicHistory(
 	return days
 }
 
-/** The tile's dim count line ("? 3 · ⎇ 2 ● · ◇ 1 · □ 1"), each part with its words for a label. */
+/**
+ * The tile's count line ("4 questions · 1 agent working · 1 PR"), each part with its words for a label:
+ * the desktop's `tileMetaParts` on the phone's counts (D41; `style` only for the Proposals stories).
+ */
 export function remoteTopicCounts(
 	topic: Pick<RemoteTopicSummary, 'questions' | 'worktrees' | 'working' | 'pullRequests' | 'tasks'>,
-): { key: string; text: string; words: string; attention?: boolean }[] {
-	const parts: { key: string; text: string; words: string; attention?: boolean }[] = []
-	const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-	if (topic.questions > 0)
-		parts.push({
-			key: 'questions',
-			text: `? ${topic.questions}`,
-			words: plural(topic.questions, 'question for you', 'questions for you'),
-			attention: true,
-		})
-	if (topic.worktrees > 0)
-		parts.push({
-			key: 'worktrees',
-			text: `⎇ ${topic.worktrees}${topic.working > 0 ? ' ●' : ''}`,
-			words: `${plural(topic.worktrees, 'worktree', 'worktrees')}${topic.working > 0 ? `, ${topic.working} working` : ''}`,
-		})
-	if (topic.pullRequests > 0)
-		parts.push({
-			key: 'prs',
-			text: `◇ ${topic.pullRequests}`,
-			words: plural(topic.pullRequests, 'open pull request', 'open pull requests'),
-		})
-	if (topic.tasks > 0)
-		parts.push({ key: 'tasks', text: `□ ${topic.tasks}`, words: plural(topic.tasks, 'task', 'tasks') })
-	return parts
+	style?: TopicTileMetaStyle,
+): TileMetaPart[] {
+	return tileMetaParts(
+		{
+			questions: topic.questions,
+			worktrees: topic.worktrees,
+			working: topic.working,
+			prs: topic.pullRequests,
+			tasks: topic.tasks,
+		},
+		style,
+	)
 }
 
 // ---------- controller ----------

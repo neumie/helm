@@ -1448,4 +1448,17 @@ ALTER TABLE topic_questions ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE topics ADD COLUMN snoozed_until TEXT;
 `,
 	},
+	{
+		// A decision with what it settled (`helm topic decide SLUG "what holds" --question "…"|QID`): the
+		// question asked ('' = not said, as every older decision), the topic question it settles (NULL = none)
+		// and who decided ('' = whoever recorded it). History entries keep the question an answer or a
+		// decision replies to in `context` ('' for older rows, whose text reads "question → answer"). Additive.
+		version: 53,
+		sql: `
+ALTER TABLE topic_decisions ADD COLUMN question TEXT NOT NULL DEFAULT '';
+ALTER TABLE topic_decisions ADD COLUMN question_id INTEGER;
+ALTER TABLE topic_decisions ADD COLUMN decided_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE topic_events ADD COLUMN context TEXT NOT NULL DEFAULT '';
+`,
+	},
 ]

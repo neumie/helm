@@ -322,6 +322,50 @@ test('decisions: backdated, newest first; deciding a question answers it in the 
 	})
 })
 
+test('decisions keep the question apart: given text, the settled question, who decided', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'casova-osa', title: 'Časová osa' }, T0)
+		// Recorded by the dispatcher for Jakub, with the question as text.
+		const told = db.topics.decide(
+			'casova-osa',
+			{ text: 'Osa pro všechny role', questionText: 'Komu ukázat časovou osu?', decidedBy: 'Jakub', by: 'dispecer' },
+			at(1),
+		)
+		assert.equal(told.text, 'Osa pro všechny role')
+		assert.equal(told.question, 'Komu ukázat časovou osu?')
+		assert.equal(told.questionId, null)
+		assert.equal(told.decidedBy, 'Jakub')
+		assert.equal(told.by, 'dispecer')
+		// A question Jakub answered in Helm: the decision takes its text and Jakub as who decided.
+		const q = db.topics.ask('casova-osa', { text: 'Výchozí zoom osy?', for: 'jakub' }, at(2))
+		db.topics.answer(q.id, 'Úplně oddálená', 'Jakub', at(3))
+		const settled = db.topics.decide('casova-osa', { text: 'Zoom = oddálená', question: q.id, by: 'dispecer' }, at(4))
+		assert.equal(settled.question, 'Výchozí zoom osy?')
+		assert.equal(settled.questionId, q.id)
+		assert.equal(settled.decidedBy, 'Jakub')
+		// The writer deciding is said once; no question stays ''.
+		const own = db.topics.decide('casova-osa', { text: 'Bez otázky', decidedBy: 'Dispecer', by: 'dispecer' }, at(5))
+		assert.equal(own.decidedBy, '')
+		assert.equal(own.question, '')
+		// History: the answer and the decision carry the question as context, not inside their text.
+		const events = db.topics.events(topic.id)
+		const answer = events.find(event => event.kind === 'answer')
+		assert.equal(answer?.text, 'Úplně oddálená')
+		assert.equal(answer?.context, 'Výchozí zoom osy?')
+		const decision = events.find(event => event.kind === 'decision' && event.text === 'Osa pro všechny role')
+		assert.equal(decision?.context, 'Komu ukázat časovou osu?')
+		assert.equal(decision?.source, 'Jakub')
+		// The live event names the question and who decided.
+		const live = db.events.after(0).filter(event => event.kind === 'topic.decision')
+		assert.deepEqual(live[0]?.detail, {
+			decidedAt: told.at,
+			source: null,
+			questionText: 'Komu ukázat časovou osu?',
+			decidedBy: 'Jakub',
+		})
+	})
+})
+
 test('links: validated per kind, deduplicated, relabeled, unlinked; active links skip done topics', () => {
 	withDb(db => {
 		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
