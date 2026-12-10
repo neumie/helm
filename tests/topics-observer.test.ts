@@ -47,6 +47,7 @@ test('okenaWorktreesFromState: branch, repo, column name, working agent, PRs of 
 					],
 				},
 				terminal_agent_status: { t2: { lifecycle: 'working' } },
+				terminal_names: { t1: 'shell', t2: 'Údržba\u0007 agent', gone: 'closed pane' },
 			},
 			{ id: 'odd', name: 'odd', path: '/x', git_status: null },
 			'garbage',
@@ -65,6 +66,8 @@ test('okenaWorktreesFromState: branch, repo, column name, working agent, PRs of 
 		repo: 'crane',
 		column: 'Human',
 		working: true,
+		// The working agent's terminal, control characters dropped; never a pane gone from the layout.
+		agent: 'Údržba  agent',
 		pullRequests: ['https://github.com/contember/crane/pull/12'],
 	})
 	assert.deepEqual(okenaWorktreesFromState('default', null, COLUMNS), [])
@@ -84,6 +87,7 @@ test('tick: matched worktrees, PR state, tasks, history once, unavailable source
 				repo: 'crane',
 				column: 'Human',
 				working: false,
+				agent: '',
 				pullRequests: ['https://github.com/contember/crane/pull/12'],
 			},
 			{
@@ -93,6 +97,7 @@ test('tick: matched worktrees, PR state, tasks, history once, unavailable source
 				repo: 'crane',
 				column: 'Agent',
 				working: true,
+				agent: 'Other agent',
 				pullRequests: [],
 			},
 		]
@@ -152,5 +157,17 @@ test('tick: matched worktrees, PR state, tasks, history once, unavailable source
 		await down.tick()
 		assert.deepEqual(down.liveFor(topic).unavailable, ['Okena'])
 		assert.equal(down.observedAt(), T0.toISOString())
+		// …and the topic that follows a branch says agents are unknown instead of "Quiet".
+		assert.equal(
+			toTopicSummary(topic, db.topics.counts(topic.id), down.liveFor(topic)).turn.text,
+			'Agent state unavailable',
+		)
+		// A topic with no branch links does not depend on Okena: nothing unavailable, still Quiet.
+		const quiet = db.topics.get('quiet')
+		assert.ok(quiet)
+		db.topics.link('quiet', { kind: 'pr', ref: 'https://github.com/contember/crane/pull/99' }, T0)
+		await down.tick()
+		assert.ok(!down.liveFor(quiet).unavailable.includes('Okena'))
+		assert.equal(toTopicSummary(quiet, db.topics.counts(quiet.id), down.liveFor(quiet)).turn.text, 'Quiet')
 	})
 })

@@ -67,6 +67,7 @@ import {
 	REMOTE_TOPICS_PATHS,
 	type RemoteTopicAnswerRequest,
 	type RemoteTopicResponse,
+	type RemoteTopicStatusRequest,
 	type RemoteTopicsResponse,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_HEADER,
@@ -75,6 +76,7 @@ import {
 	TOPICS_REQUEST_TIMEOUT_MS,
 	remoteTopicAnswerRequestSchema,
 	remoteTopicResponseSchema,
+	remoteTopicStatusRequestSchema,
 	remoteTopicsResponseSchema,
 } from '../../../../src/remote/topics-protocol.js'
 import {
@@ -131,6 +133,8 @@ export interface RemoteTransport {
 		request: RemoteTopicAnswerRequest,
 		signal: AbortSignal,
 	): Promise<RemoteTopicResponse>
+	/** Closes, pauses or reopens a topic as Jakub (`from` = the status shown; 409 `stale` when it moved). */
+	setTopicStatus?(slug: string, request: RemoteTopicStatusRequest, signal: AbortSignal): Promise<RemoteTopicResponse>
 	access(signal: AbortSignal): Promise<RemoteAccessDocument>
 	directory(signal: AbortSignal): Promise<RemoteDirectory>
 	catalog(cursor: string | null, query: string, signal: AbortSignal): Promise<RemoteCatalogPage>
@@ -373,6 +377,22 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 			const value = await topicsRequest(REMOTE_TOPICS_PATHS.answer(slug, questionId), signal, TOPICS_DETAIL_BYTES, body)
 			const result = remoteTopicResponseSchema.safeParse(value)
 			// It reached the host and may have applied; an answer we cannot read is not a refusal.
+			if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.topic.slug !== slug)
+				throw new RemoteTopicsError(0, 'unknown')
+			return result.data
+		},
+		setTopicStatus: async (slug, input, signal) => {
+			if (!TOPIC_SLUG.test(slug)) throw new RemoteTopicsError(400, 'invalid')
+			let body: RemoteTopicStatusRequest
+			try {
+				body = remoteTopicStatusRequestSchema.parse(input)
+			} catch {
+				// Refused before anything was sent.
+				throw new RemoteTopicsError(400, 'invalid')
+			}
+			const value = await topicsRequest(REMOTE_TOPICS_PATHS.status(slug), signal, TOPICS_DETAIL_BYTES, body)
+			const result = remoteTopicResponseSchema.safeParse(value)
+			// It reached the host and may have applied; a result we cannot read is not a refusal.
 			if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.topic.slug !== slug)
 				throw new RemoteTopicsError(0, 'unknown')
 			return result.data

@@ -32,6 +32,7 @@ import {
 	type TopicTurn,
 	type TopicUpdate,
 	cleanTopicLinkRef,
+	topicStatusChange,
 } from './contract.js'
 
 export class TopicNotFoundError extends Error {
@@ -438,6 +439,8 @@ export class TopicStore {
 		const by = byOf(input.by)
 		return this.transaction(() => {
 			const row = this.requireRow(ref)
+			if (input.expectStatus !== undefined && row.status !== input.expectStatus)
+				throw new TopicConflictError(`Topic ${row.slug} is ${row.status} now, not ${input.expectStatus}`)
 			const next: TopicRow = { ...row }
 			const lines: [TopicEventKind, string][] = []
 			if (input.title !== undefined) {
@@ -455,9 +458,20 @@ export class TopicStore {
 					lines.push(['state', area ? `Area: ${area}` : 'Area cleared'])
 				}
 			}
+			let status: { from: TopicStatus; to: TopicStatus; text: string } | null = null
 			if (input.status !== undefined && input.status !== row.status) {
+				const from = row.status as TopicStatus
+				// Reopening counts against the open-topic bound like a new topic does.
+				if (from === 'done') {
+					const open = this.db.prepare("SELECT COUNT(*) AS n FROM topics WHERE status <> 'done'").get() as {
+						n: number
+					}
+					if (open.n >= TOPIC_LIMITS.openTopics)
+						throw new TopicLimitError(`Too many open topics (${TOPIC_LIMITS.openTopics}). Close some first.`)
+				}
 				next.status = input.status
-				lines.push(['state', `Status: ${input.status}`])
+				status = { from, to: input.status, text: topicStatusChange(from, input.status) }
+				lines.push(['state', status.text])
 			}
 			if (input.state !== undefined) {
 				const state = cleanMultiline(input.state, TOPIC_LIMITS.state, TOPIC_LIMITS.stateLines)
@@ -498,6 +512,8 @@ export class TopicStore {
 			for (const [kind, text] of lines) {
 				this.insertEvent(row.id, kind, text, by, at)
 				if (kind === 'next') this.emit('topic.next', next, { at, author: by, text: next.next, detail: { line: text } })
+				else if (status !== null && text === status.text)
+					this.emit('topic.status', next, { at, author: by, text, detail: { from: status.from, to: status.to } })
 				else this.emit('topic.state', next, { at, author: by, text })
 			}
 			return toTopic(this.requireRow(row.id))

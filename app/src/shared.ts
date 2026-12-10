@@ -476,6 +476,8 @@ export const TOPICS_IPC = {
 	answer: 'topics:answer',
 	/** invoke(url) → opens a pull request link of a topic in the browser. */
 	open: 'topics:open',
+	/** invoke(slug, status, from) → closes, pauses or reopens the topic as Jakub (409 when it moved). */
+	setStatus: 'topics:set-status',
 } as const
 
 export interface TopicsBridgeState {
@@ -498,6 +500,12 @@ export interface TopicsApi {
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicQuestion>>
 	/** Opens a GitHub pull request URL (main checks it is one). */
 	open(url: string): Promise<import('./shared-helm').HelmResult<true>>
+	/** Closes, pauses or reopens a topic as Jakub; `from` = the status shown (refused when it moved). */
+	setStatus(
+		slug: string,
+		status: import('./shared-helm').TopicStatus,
+		from: import('./shared-helm').TopicStatus,
+	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
 }
 
 export interface SignalsBridgeState {

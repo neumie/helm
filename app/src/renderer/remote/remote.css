@@ -2332,12 +2332,55 @@ body.remote-page {
 .remote-topic-tile-age {
 	margin-left: auto;
 }
+.remote-topic-tile[data-status="done"] .remote-topic-tile-title {
+	color: var(--text-1);
+}
+.remote-topic-tile[data-status="done"] .remote-topic-tile-meta [data-attention] {
+	color: inherit;
+}
+/* Closed topics (D35 A): one quiet 44px "N closed" row after the open areas; unfolds in place. */
+.remote-topic-closed {
+	margin-top: 12px;
+}
+.remote-topic-closed-toggle {
+	appearance: none;
+	border: 0;
+	min-height: 44px;
+	margin: 0 16px;
+	padding: 0 4px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	background: transparent;
+	color: var(--text-2);
+	font: inherit;
+	font-size: calc(13px * var(--ui-scale, 1));
+	cursor: pointer;
+	touch-action: manipulation;
+}
+.remote-topic-closed-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+	border-radius: var(--radius-sm);
+}
+.remote-topic-closed-chevron {
+	display: inline-flex;
+	transition: transform var(--motion-state) var(--ease-out);
+}
+.remote-topic-closed-chevron[data-open] {
+	transform: rotate(90deg);
+}
+/* Close / Pause / Resume / Reopen (D34): small quiet buttons under the turn line (A), a `…` menu in
+   the header (B) or a row at the end of the page (C). */
+.remote-topic-status-actions .btn {
+	min-height: 44px;
+}
 
 .remote-topic-page-header {
 	min-height: 56px;
 	padding: 6px 16px;
 	display: grid;
-	grid-template-columns: 44px minmax(0, 1fr);
+	grid-template-columns: 44px minmax(0, 1fr) auto;
 	align-items: center;
 	gap: 8px;
 	flex: 0 0 auto;
@@ -2363,9 +2406,46 @@ body.remote-page {
 	grid-template-columns: minmax(0, 1fr);
 	gap: 12px;
 }
+.remote-topic-turn-line {
+	margin: 0;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
 .remote-topic-turn {
 	margin: 0;
 	white-space: normal;
+}
+/* An agent on the topic (D36 A): its own line under the tile's title in --text-0, the shared
+   ActivityIndicator while it works, naming the terminal; "Agent state unavailable" stays dim. */
+.remote-topic-tile-agent,
+.remote-topic-tile-agent-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--text-0);
+	font-size: calc(13px * var(--ui-scale, 1));
+}
+.remote-topic-tile-agent-head {
+	max-width: 60%;
+	font-size: calc(12px * var(--ui-scale, 1));
+}
+.remote-topic-tile-agent .topic-agent-text,
+.remote-topic-tile-agent-head .topic-agent-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.remote-topic-tile-agent[data-agent="unknown"],
+.remote-topic-tile-agent-head[data-agent="unknown"] {
+	color: var(--text-2);
+}
+.remote-topic-turn[data-agent="working"] {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-0);
 }
 .remote-topic-views,
 .remote-topic-filters {

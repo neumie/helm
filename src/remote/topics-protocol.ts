@@ -28,6 +28,7 @@ export const DAEMON_TOPICS_PATHS = {
 	list: '/api/topics/remote',
 	topic: (slug: string) => `/api/topics/remote/${slug}`,
 	answer: (slug: string, questionId: number) => `/api/topics/remote/${slug}/questions/${questionId}/answer`,
+	status: (slug: string) => `/api/topics/remote/${slug}/status`,
 } as const
 
 /** Browser routes on the Remote host. */
@@ -35,6 +36,7 @@ export const REMOTE_TOPICS_PATHS = {
 	list: '/v1/topics',
 	topic: (slug: string) => `/v1/topics/${slug}`,
 	answer: (slug: string, questionId: number) => `/v1/topics/${slug}/questions/${questionId}/answer`,
+	status: (slug: string) => `/v1/topics/${slug}/status`,
 } as const
 
 /** Body caps. An answer is ≤2000 UTF-16 units, ≤6000 UTF-8 bytes plus JSON escaping. */
@@ -46,6 +48,8 @@ export const TOPICS_CACHE_MS = 3_000
 export const TOPICS_REQUEST_TIMEOUT_MS = 8_000
 /** Topics served in the list (not done; the daemon allows 200 open); `omitted` counts the rest. */
 export const TOPICS_LIST_MAX = 100
+/** Closed topics the list carries (newest first); `closedCount` counts them all. */
+export const TOPICS_CLOSED_MAX = 30
 /** Detail bounds: the phone reads the newest of each. */
 export const TOPICS_EVENTS_MAX = 150
 export const TOPICS_DECISIONS_MAX = 60
@@ -93,6 +97,13 @@ export const remoteTopicListSchema = z
 		omitted: count,
 		/** When Helm last looked at worktrees, pull requests and tasks; null before the first look. */
 		observedAt: iso.nullable(),
+		/**
+		 * Closed (done) topics, most recently closed first, at most TOPICS_CLOSED_MAX: the phone folds them
+		 * under "N closed" at the end of the list. Optional: older daemons send none.
+		 */
+		closed: z.array(remoteTopicSummarySchema).max(TOPICS_CLOSED_MAX).optional(),
+		/** Every closed topic, also those `closed` leaves out. */
+		closedCount: count.optional(),
 	})
 	.strict()
 export type RemoteTopicList = z.infer<typeof remoteTopicListSchema>
@@ -236,6 +247,22 @@ export const remoteTopicAnswerResultSchema = z.object({ topic: remoteTopicDetail
 /** Browser answer body: the daemon body plus the host epoch the phone read. */
 export const remoteTopicAnswerRequestSchema = daemonTopicAnswerSchema.extend({ hostEpoch: z.string().uuid() }).strict()
 export type RemoteTopicAnswerRequest = z.infer<typeof remoteTopicAnswerRequestSchema>
+
+/**
+ * Daemon status body: close, pause or reopen the topic as Jakub. `from` is the status the phone showed:
+ * the daemon refuses (409, `stale`) when the topic is no longer in it, so a tap never undoes a change
+ * made elsewhere meanwhile.
+ */
+export const daemonTopicStatusSchema = z
+	.object({ status: z.enum(TOPIC_STATUSES), from: z.enum(TOPIC_STATUSES) })
+	.strict()
+export type DaemonTopicStatus = z.infer<typeof daemonTopicStatusSchema>
+/** Daemon status result `data`: the topic after the change. */
+export const remoteTopicStatusResultSchema = z.object({ topic: remoteTopicDetailSchema }).strict()
+
+/** Browser status body: the daemon body plus the host epoch the phone read. */
+export const remoteTopicStatusRequestSchema = daemonTopicStatusSchema.extend({ hostEpoch: z.string().uuid() }).strict()
+export type RemoteTopicStatusRequest = z.infer<typeof remoteTopicStatusRequestSchema>
 
 /**
  * Remote write outcome words the phone shows. `stale` = the question is no longer open (answered or

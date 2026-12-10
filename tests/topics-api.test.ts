@@ -224,7 +224,7 @@ test('live source feeds the summary; a link change asks it to refresh', async ()
 			assert.equal(refreshed, 1)
 			const snapshot = await json<TopicsSnapshot>(await app.request('/api/topics'))
 			assert.equal(snapshot.observedAt, T0.toISOString())
-			assert.equal(snapshot.topics[0]?.turn.text, 'Agent working')
+			assert.equal(snapshot.topics[0]?.turn.text, 'Agent working · p6')
 		},
 		{
 			live: {

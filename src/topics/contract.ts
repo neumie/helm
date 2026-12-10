@@ -8,6 +8,19 @@ import { SIGNAL_TERMINAL_ID, SIGNAL_TOPIC_SLUG, signalAskLinkUrl } from '../sign
 export const TOPIC_STATUSES = ['active', 'paused', 'done'] as const
 export type TopicStatus = (typeof TOPIC_STATUSES)[number]
 
+/** A topic's status in the UI's words: a done topic reads "Closed". */
+export const TOPIC_STATUS_WORD: Record<TopicStatus, string> = { active: 'Active', paused: 'Paused', done: 'Closed' }
+
+/**
+ * The history line (and `topic.status` live event text) of a status change: "Topic closed",
+ * "Topic reopened", "Topic paused", "Topic resumed". Who did it is the entry's source.
+ */
+export function topicStatusChange(from: TopicStatus, to: TopicStatus): string {
+	if (to === 'done') return 'Topic closed'
+	if (from === 'done') return to === 'paused' ? 'Topic reopened, paused' : 'Topic reopened'
+	return to === 'paused' ? 'Topic paused' : 'Topic resumed'
+}
+
 /** Whose move it is in the whole topic. */
 export const TOPIC_TURNS = ['jakub', 'agent', 'others', 'idle'] as const
 export type TopicTurn = (typeof TOPIC_TURNS)[number]
@@ -196,6 +209,8 @@ export interface TopicWorktree {
 	columnTurn: TopicTurn | null
 	/** An agent in one of its terminals is working right now (Okena lifecycle). */
 	working: boolean
+	/** The name of the terminal its agent works in (Okena), '' when unknown. Older daemons omit it. */
+	agent?: string
 }
 
 export interface TopicPullRequest {
@@ -285,10 +300,16 @@ export function deriveTurn(input: {
 	questionsForOthers: number
 	waitingOn: string
 	asks: number
-	worktrees: readonly Pick<TopicWorktree, 'columnTurn' | 'working'>[]
+	worktrees: readonly (Pick<TopicWorktree, 'columnTurn' | 'working'> & Partial<Pick<TopicWorktree, 'agent' | 'name'>>)[]
+	/** The topic follows branches but Okena could not be read: never claim nobody works on it. */
+	agentsUnknown?: boolean
 }): TopicTurnView {
 	const mine = input.worktrees.filter(worktree => worktree.columnTurn === 'jakub').length
-	const agents = input.worktrees.filter(worktree => worktree.working || worktree.columnTurn === 'agent').length
+	const agentTrees = input.worktrees.filter(worktree => worktree.working || worktree.columnTurn === 'agent')
+	const agents = agentTrees.length
+	const working = agentTrees.filter(worktree => worktree.working).length
+	// A closed topic is nobody's move, whatever was set by hand while it was open.
+	if (input.status === 'done') return { turn: 'idle', text: 'Closed', manual: false }
 	if (input.override) {
 		const text =
 			input.override === 'jakub'
@@ -302,23 +323,31 @@ export function deriveTurn(input: {
 						: 'Quiet'
 		return { turn: input.override, text, manual: true }
 	}
-	if (input.status === 'done') return { turn: 'idle', text: 'Done', manual: false }
 	const you: string[] = []
 	if (input.questionsForJakub > 0) you.push(plural(input.questionsForJakub, 'question', 'questions'))
 	if (input.asks > 0) you.push(plural(input.asks, 'ask', 'asks'))
 	if (mine > 0) you.push(plural(mine, 'worktree', 'worktrees'))
 	if (you.length > 0) return { turn: 'jakub', text: `You: ${you.join(', ')}`, manual: false }
-	if (agents > 0)
-		return {
-			turn: 'agent',
-			text: agents === 1 ? 'Agent working' : `Agents working in ${agents} worktrees`,
-			manual: false,
-		}
+	if (agents > 0) {
+		// Who: the terminal the agent works in (Okena's name, e.g. "Helm akce témat"), else the worktree.
+		const only = agentTrees[0]
+		const who = agents === 1 && only ? (only.agent || only.name || '').trim() : ''
+		const text =
+			agents > 1
+				? working > 0
+					? `${plural(working, 'agent', 'agents')} working`
+					: `Agents in ${agents} worktrees`
+				: working > 0
+					? 'Agent working'
+					: "Agent's move"
+		return { turn: 'agent', text: who ? `${text} · ${who}` : text, manual: false }
+	}
 	if (input.questionsForOthers > 0 || input.waitingOn) {
 		const on = input.waitingOn ? `Waiting on ${input.waitingOn}` : 'Waiting'
 		const what = input.questionsForOthers > 0 ? `: ${plural(input.questionsForOthers, 'question', 'questions')}` : ''
 		return { turn: 'others', text: `${on}${what}`, manual: false }
 	}
+	if (input.agentsUnknown) return { turn: 'idle', text: 'Agent state unavailable', manual: false }
 	if (input.status === 'paused') return { turn: 'idle', text: 'Paused', manual: false }
 	return { turn: 'idle', text: 'Quiet', manual: false }
 }
@@ -415,6 +444,7 @@ export function toTopicSummary(topic: Topic, counts: TopicCounts, live: TopicLiv
 			waitingOn: topic.waitingOn,
 			asks: live.asks,
 			worktrees: live.worktrees,
+			agentsUnknown: live.unavailable.includes('Okena'),
 		}),
 	}
 }
@@ -460,6 +490,11 @@ export const topicUpdateSchema = z
 		waitingOn: line(TOPIC_LIMITS.waitingOn).optional(),
 		/** `auto` clears a hand-set turn. */
 		turn: z.enum([...TOPIC_TURNS, 'auto']).optional(),
+		/**
+		 * Change nothing (409) unless the topic is in this status now: Helm's Close/Pause/Reopen send the
+		 * status they showed, so a click never undoes a change made elsewhere meanwhile.
+		 */
+		expectStatus: z.enum(TOPIC_STATUSES).optional(),
 		by,
 	})
 	.strict()

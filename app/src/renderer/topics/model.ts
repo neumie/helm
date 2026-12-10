@@ -1,6 +1,14 @@
 // Pure presentation helpers for the Topics column (D29 B): turn words and glyphs, history glyphs and
 // filters, ages and day labels, grouping by area. No IO; tests import it directly.
-import type { TopicDetail, TopicEvent, TopicEventKind, TopicLink, TopicSummary, TopicTurn } from '../../shared-helm'
+import type {
+	TopicDetail,
+	TopicEvent,
+	TopicEventKind,
+	TopicLink,
+	TopicStatus,
+	TopicSummary,
+	TopicTurn,
+} from '../../shared-helm'
 
 export const TURN_WORD: Record<TopicTurn, string> = {
 	jakub: 'You',
@@ -209,3 +217,38 @@ export function topicReferenceItems(links: readonly TopicLink[]): TopicReference
 		}
 	return items
 }
+
+/** A topic's status in the UI's words (`TOPIC_STATUS_WORD` in src/topics/contract.ts). */
+export const STATUS_WORD: Record<TopicStatus, string> = { active: 'Active', paused: 'Paused', done: 'Closed' }
+
+export interface TopicStatusAction {
+	to: TopicStatus
+	label: string
+	/** What the button says while the change is on its way. */
+	busy: string
+}
+
+/**
+ * What Jakub can do with a topic's status, the first action first: an open topic closes or pauses,
+ * a paused one resumes or closes, a closed one reopens. The same as `helm topic set --status`.
+ */
+export function topicStatusActions(status: TopicStatus): readonly TopicStatusAction[] {
+	const close: TopicStatusAction = { to: 'done', label: 'Close topic', busy: 'Closing…' }
+	if (status === 'active') return [close, { to: 'paused', label: 'Pause', busy: 'Pausing…' }]
+	if (status === 'paused') return [{ to: 'active', label: 'Resume', busy: 'Resuming…' }, close]
+	return [{ to: 'active', label: 'Reopen', busy: 'Reopening…' }]
+}
+
+/** Open (active and paused) topics in the daemon's order, and closed ones most recently closed first. */
+export function splitClosed<T extends { status: TopicStatus; updatedAt: string; slug: string }>(
+	topics: readonly T[],
+): { open: T[]; closed: T[] } {
+	const open: T[] = []
+	const closed: T[] = []
+	for (const topic of topics) (topic.status === 'done' ? closed : open).push(topic)
+	closed.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.slug.localeCompare(b.slug))
+	return { open, closed }
+}
+
+/** "1 closed", "4 closed". */
+export const closedLabel = (count: number): string => `${count} closed`

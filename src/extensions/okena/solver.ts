@@ -9,7 +9,7 @@ import type { SolveParams, SolveResult, Solver } from '../../solver/solver.js'
 import { phaseError, taskCancelled } from '../../util/errors.js'
 import { log } from '../../util/logger.js'
 import { getCurrentBranch } from '../../worktree/manager.js'
-import { OkenaClient, okenaClientForProject } from './client.js'
+import { OkenaClient, okenaClientForProject, watchOkenaReturn } from './client.js'
 import { okenaTerminalName } from './terminal-name.js'
 import { OkenaWorktreeManager, okenaProfileOf } from './worktree.js'
 
@@ -234,8 +234,9 @@ export async function createOkenaSolver(_config: HelmConfig): Promise<Solver> {
 	if (!(await client.isAvailable())) {
 		log.warn(
 			'okena',
-			'Okena not reachable at startup — okena tasks/plan sessions will fail until it is. No fallback (solver.type=okena). Run `okena state` to check/refresh the CLI token.',
+			'Okena not reachable at startup — okena tasks/plan sessions will fail until it is. No fallback (solver.type=okena). Rechecked every 30 s; `okena state` shows its state.',
 		)
+		watchOkenaReturn(client, () => log.info('okena', 'Okena reachable again: okena tasks/plan sessions work now.'))
 	}
 	return new OkenaSolver(client)
 }

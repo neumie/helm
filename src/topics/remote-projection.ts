@@ -17,6 +17,7 @@ import {
 	type RemoteTopicQuestion,
 	type RemoteTopicReference,
 	type RemoteTopicSummary,
+	TOPICS_CLOSED_MAX,
 	TOPICS_DECISIONS_MAX,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_EVENTS_MAX,
@@ -116,13 +117,13 @@ function byTurnThenUpdate(a: TopicSummary, b: TopicSummary): number {
 }
 
 export interface RemoteTopicListInput {
-	/** Topics as the routes summarize them; done ones are left out here. */
+	/** Topics as the routes summarize them, done ones too (they go to `closed`). */
 	topics: readonly TopicSummary[]
 	observedAt: string | null
 	now: Date
 }
 
-/** `GET /api/topics/remote`: not-done topics, Jakub's move first, capped and counted. */
+/** `GET /api/topics/remote`: not-done topics, Jakub's move first, capped and counted; then the closed ones. */
 export function projectRemoteTopicList(input: RemoteTopicListInput): RemoteTopicList {
 	const generatedAt = input.now.toISOString()
 	const open = input.topics.filter(topic => topic.status !== 'done').sort(byTurnThenUpdate)
@@ -137,11 +138,27 @@ export function projectRemoteTopicList(input: RemoteTopicListInput): RemoteTopic
 		budget -= size
 		topics.push(projected)
 	}
+	// Closed topics after the open ones, most recently closed first, in what the budget leaves.
+	const done = input.topics
+		.filter(topic => topic.status === 'done')
+		.sort((a, b) => time(b.updatedAt) - time(a.updatedAt) || b.id - a.id)
+	const closed: RemoteTopicSummary[] = []
+	for (const topic of done) {
+		if (closed.length === TOPICS_CLOSED_MAX) break
+		const projected = projectRemoteTopicSummary(topic, generatedAt)
+		if (projected === null) continue
+		const size = bytes(projected) + 1
+		if (size > budget) continue
+		budget -= size
+		closed.push(projected)
+	}
 	const observedAt = input.observedAt
 	return {
 		generatedAt,
 		topics,
 		omitted: count(open.length - topics.length),
+		closed,
+		closedCount: count(done.length),
 		observedAt:
 			typeof observedAt === 'string' && observedAt.length > 0 && observedAt.length <= ISO_MAX ? observedAt : null,
 	}

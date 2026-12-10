@@ -172,3 +172,40 @@ test('references: a question shows its links under it; the topic shows Reference
 	expect(page.url()).toBe(before)
 	await page.screenshot({ path: test.info().outputPath('references.png') })
 })
+
+test('an agent at work is named on its tile; unreadable Okena is said, never "Quiet"', async ({ page }) => {
+	const view = await open(page, 'views-topics--tiles')
+	const helm = view.topics.locator('.topics-tile[data-slug="helm-temata"] .topics-tile-agent')
+	await expect(helm).toHaveText('Agent working · Helm Témata')
+	await expect(helm).toHaveAttribute('data-agent', 'working')
+	await expect(helm.locator('.activity-indicator')).toBeVisible()
+	const unknown = view.topics.locator('.topics-tile[data-slug="akce-temat"] .topics-tile-agent')
+	await expect(unknown).toHaveText(/Agent state unavailable/)
+	await expect(unknown).toHaveAttribute('data-agent', 'unknown')
+	await view.topics.locator('.topics-tile[data-slug="helm-temata"]').click()
+	await expect(view.page.locator('.topics-page-turn')).toHaveText('Agent working · Helm Témata')
+})
+
+test('closed topics fold under "N closed"; Close and Reopen on the topic page', async ({ page }) => {
+	const view = await open(page, 'views-topics--tiles')
+	const toggle = view.topics.locator('.topics-closed-toggle')
+	await expect(toggle).toHaveText(/2 closed/)
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+	await expect(view.topics.locator('.topics-tile[data-slug="remote-signals"]')).toHaveCount(0)
+	await toggle.click()
+	await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+	await expect(view.topics.locator('.topics-tile[data-slug="remote-signals"]')).toBeVisible()
+	await toggle.click()
+
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('button', { name: 'Pause' })).toBeVisible()
+	await view.page.getByRole('button', { name: 'Close topic' }).click()
+	await expect(view.page.getByRole('button', { name: 'Reopen' })).toBeVisible()
+	await expect(toggle).toHaveText(/3 closed/)
+	expect(await page.evaluate(() => window.__topicsFixture?.statusChanges.map(change => ({ ...change })))).toEqual([
+		{ slug: 'udrzba', status: 'done', from: 'active' },
+	])
+	await view.page.getByRole('button', { name: 'Reopen' }).click()
+	await expect(view.page.getByRole('button', { name: 'Close topic' })).toBeVisible()
+	await expect(toggle).toHaveText(/2 closed/)
+})

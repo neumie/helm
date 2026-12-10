@@ -129,6 +129,43 @@ test('an answer is admitted once, applies the returned page and refuses a second
 	assert.ok(!controller.detail('udrzba')?.questions.some(value => value.id === question.id))
 })
 
+test('a status change is sent with the status on screen, once, and applies the returned page', async () => {
+	const { controller, fixture } = await ready()
+	controller.setOpen('udrzba')
+	await setImmediate()
+	assert.equal(controller.detail('udrzba')?.status, 'active')
+	assert.equal(controller.setStatus('udrzba', 'active'), false, 'no change')
+	const sent = controller.setStatus('udrzba', 'done')
+	assert.notEqual(sent, false)
+	assert.equal(controller.setStatus('udrzba', 'paused'), false, 'one in flight')
+	assert.equal(controller.getSnapshot().statusChanges.get('udrzba')?.status, 'sending')
+	await sent
+	assert.deepEqual(
+		fixture.statusChanges.map(value => [value.slug, value.status, value.from]),
+		[['udrzba', 'done', 'active']],
+	)
+	assert.equal(controller.getSnapshot().statusChanges.size, 0)
+	assert.equal(controller.detail('udrzba')?.status, 'done')
+})
+
+test('an unknown status change is never retried; clearing it re-reads the page', async () => {
+	const { controller, transport } = await ready()
+	controller.setOpen('udrzba')
+	await setImmediate()
+	let calls = 0
+	transport.setTopicStatus = async () => {
+		calls++
+		throw new RemoteTopicsError(504, 'unknown')
+	}
+	const failure = await controller.setStatus('udrzba', 'paused')
+	assert.ok(failure && failure.status === 'unknown')
+	assert.equal(calls, 1)
+	assert.equal(controller.setStatus('udrzba', 'paused'), false, 'blocked until acknowledged')
+	controller.clearStatus('udrzba')
+	assert.equal(controller.getSnapshot().statusChanges.size, 0)
+	assert.equal(calls, 1)
+})
+
 test('an unknown answer is never retried; a stale one re-reads the page', async () => {
 	const { transport, controller, fixture } = await ready()
 	controller.setOpen('udrzba')

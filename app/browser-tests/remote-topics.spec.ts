@@ -207,3 +207,35 @@ test('references on a phone: question links under the question, the topic refere
 	await noHorizontalScroll(page)
 	await page.screenshot({ path: test.info().outputPath('references.png'), fullPage: true })
 })
+
+test('the phone names the working agent; closed topics fold; Close and Reopen from the page', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('tiles'))
+	const topics = page.getByRole('region', { name: 'Topics' })
+	const helm = topics.locator('[data-topic-tile="helm-temata"] .remote-topic-tile-agent')
+	await expect(helm).toHaveText('Agent working · Helm Témata')
+	await expect(helm.locator('.activity-indicator')).toBeVisible()
+	await expect(topics.locator('[data-topic-tile="akce-temat"] .remote-topic-tile-agent')).toHaveText(
+		/Agent state unavailable/,
+	)
+	const toggle = topics.locator('.remote-topic-closed-toggle')
+	await expect(toggle).toHaveText(/2 closed/)
+	await expect(topics.locator('[data-topic-tile="remote-signals"]')).toHaveCount(0)
+	await toggle.click()
+	await expect(topics.locator('[data-topic-tile="remote-signals"]')).toBeVisible()
+	await toggle.click()
+	await noHorizontalScroll(page)
+
+	await topics.locator('[data-topic-tile="udrzba"]').click()
+	const topic = topics.getByRole('region', { name: UDRZBA })
+	await topic.getByRole('button', { name: 'Close topic' }).click()
+	await expect(topic.getByRole('button', { name: 'Reopen' })).toBeVisible()
+	expect(
+		await page.evaluate(() =>
+			window.__remoteTopicsFixture?.statusChanges.map(change => [change.slug, change.status, change.from]),
+		),
+	).toEqual([['udrzba', 'done', 'active']])
+	await topic.getByRole('button', { name: 'Reopen' }).click()
+	await expect(topic.getByRole('button', { name: 'Pause' })).toBeVisible()
+	await noHorizontalScroll(page)
+})

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+	TOPICS_CLOSED_MAX,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_EVENTS_MAX,
 	TOPICS_LIST_BYTES,
@@ -175,6 +176,24 @@ test('list: done topics left out, Jakub first then newest update, counts like th
 		{ questions: 5, worktrees: 3, working: 1, pullRequests: 4, tasks: 1 },
 	)
 	assert.ok(!JSON.stringify(list).includes('secret-task-id'))
+	// Closed topics ride along separately, for the "N closed" fold.
+	assert.deepEqual(
+		list.closed?.map(t => t.slug),
+		['old'],
+	)
+	assert.equal(list.closedCount, 1)
+})
+
+test('list: closed topics newest first, capped at TOPICS_CLOSED_MAX, all of them counted', () => {
+	const closed = Array.from({ length: TOPICS_CLOSED_MAX + 5 }, (_, index) =>
+		summary(topic({ slug: `done-${index}`, status: 'done', updatedAt: minutes(index) })),
+	)
+	const list = projectRemoteTopicList({ topics: closed, observedAt: null, now: NOW })
+	remoteTopicListSchema.parse(list)
+	assert.equal(list.topics.length, 0)
+	assert.equal(list.closed?.length, TOPICS_CLOSED_MAX)
+	assert.equal(list.closedCount, TOPICS_CLOSED_MAX + 5)
+	assert.equal(list.closed?.[0]?.slug, 'done-0')
 })
 
 test('list: capped at TOPICS_LIST_MAX with omitted counted', () => {

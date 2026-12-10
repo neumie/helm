@@ -23,7 +23,7 @@ function harness(options: { readOnly?: boolean; fail?: boolean } = {}) {
 	const request: TopicsRequest = async <T>(method: 'GET' | 'POST', path: string, body?: unknown) => {
 		calls.push({ method, path, ...(body === undefined ? {} : { body }) })
 		if (options.fail) return { error: 'connect ECONNREFUSED' }
-		if (path === '/topics') return { data: { topics, observedAt: null } as T }
+		if (path === '/topics?all=1') return { data: { topics, observedAt: null } as T }
 		if (path.endsWith('/answer')) return { data: { id: 3, state: 'answered' } as T }
 		return { data: { slug: 'udrzba' } as T }
 	}
@@ -68,7 +68,7 @@ test('reads only while a window shows the column, and publishes only changes', a
 	await new Promise(done => setImmediate(done))
 	assert.deepEqual(
 		calls.map(call => call.path),
-		['/topics'],
+		['/topics?all=1'],
 	)
 	assert.equal(published.length, 1)
 	assert.equal(published[0]?.snapshot?.topics.length, 1)
@@ -86,6 +86,23 @@ test('reads only while a window shows the column, and publishes only changes', a
 	const before = calls.length
 	await main.refresh()
 	assert.equal(calls.length, before + 1, 'a direct refresh still reads once')
+})
+
+test('status changes are checked, sent with the status on screen, and refused by a read-only Helm', async () => {
+	const { main, calls } = harness()
+	assert.equal((await main.setStatus('../x', 'done', 'active')).status, 400)
+	assert.equal((await main.setStatus('udrzba', 'gone' as never, 'active')).status, 400)
+	assert.equal((await main.setStatus('udrzba', 'done', 'nope' as never)).status, 400)
+	assert.equal(calls.length, 0)
+	assert.ok((await main.setStatus('udrzba', 'done', 'active')).data)
+	assert.deepEqual(calls[0], {
+		method: 'POST',
+		path: '/topics/udrzba',
+		body: { status: 'done', expectStatus: 'active' },
+	})
+	const readOnly = harness({ readOnly: true })
+	assert.equal((await readOnly.main.setStatus('udrzba', 'done', 'active')).status, 403)
+	assert.equal(readOnly.calls.length, 0)
 })
 
 test('an unreachable daemon keeps the last snapshot and says so', async () => {

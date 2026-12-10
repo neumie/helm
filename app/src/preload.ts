@@ -52,6 +52,7 @@ import type {
 	SignalUpdate,
 	TopicDetail,
 	TopicQuestion,
+	TopicStatus,
 } from './shared-helm'
 
 // Captured synchronously at preload time so the renderer gets the URL without an async hop.
@@ -137,6 +138,7 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	detail: 'topics:detail',
 	answer: 'topics:answer',
 	open: 'topics:open',
+	setStatus: 'topics:set-status',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -436,6 +438,8 @@ const api: HelmApi = {
 		answer: (slug: string, questionId: number, text: string) =>
 			invokeHelm<TopicQuestion>(TOPICS_CHANNELS.answer, slug, questionId, text),
 		open: (url: string) => invokeHelm<true>(TOPICS_CHANNELS.open, url),
+		setStatus: (slug: string, status: TopicStatus, from: TopicStatus) =>
+			invokeHelm<TopicDetail>(TOPICS_CHANNELS.setStatus, slug, status, from),
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),

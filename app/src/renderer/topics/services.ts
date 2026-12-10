@@ -1,7 +1,7 @@
 // What the Topics column reads and does, as an injected service: production wraps the preload bridge
 // (window.helm.topics); stories and browser tests pass the in-memory fixture (topics-fixtures.ts).
 import type { TopicsApi, TopicsBridgeState } from '../../shared'
-import type { HelmResult, TopicDetail, TopicQuestion } from '../../shared-helm'
+import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus } from '../../shared-helm'
 
 export interface TopicsService {
 	getState(): TopicsBridgeState
@@ -11,6 +11,8 @@ export interface TopicsService {
 	detail(slug: string): Promise<HelmResult<TopicDetail>>
 	answer(slug: string, questionId: number, text: string): Promise<HelmResult<TopicQuestion>>
 	open(url: string): Promise<HelmResult<true>>
+	/** Close, pause or reopen as Jakub; `from` = the status shown (refused when it moved meanwhile). */
+	setStatus(slug: string, status: TopicStatus, from: TopicStatus): Promise<HelmResult<TopicDetail>>
 }
 
 const INITIAL: TopicsBridgeState = { snapshot: null, error: null, at: null }
@@ -41,6 +43,7 @@ export function createTopicsService(api: TopicsApi): TopicsService & { dispose()
 		detail: slug => api.detail(slug).catch(failure),
 		answer: (slug, id, text) => api.answer(slug, id, text).catch(failure),
 		open: url => api.open(url).catch(failure),
+		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
 		dispose: unsubscribe,
 	}
 }
