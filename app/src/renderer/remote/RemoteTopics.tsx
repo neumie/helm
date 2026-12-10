@@ -19,7 +19,7 @@ import {
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
-import { TopicAgentLabel, TopicAgentPlaceContext, showsAgent } from '../topics/TopicAgent.js'
+import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/TopicAgent.js'
 import { TopicActionsPlaceContext, TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
 import { STATUS_WORD, closedLabel, questionReferenceItems } from '../topics/model.js'
@@ -87,26 +87,14 @@ function Tile({
 }) {
 	const counts = remoteTopicCounts(topic)
 	const age = topicAge(topic.updatedAt, now)
-	const agentPlace = useContext(TopicAgentPlaceContext)
-	const showAgent = topic.status === 'active' && showsAgent(topic.turn, topic.turnText)
-	const agent = showAgent ? (
-		<TopicAgentLabel
-			turn={topic.turn}
-			text={topic.turnText}
-			working={topic.working > 0}
-			glyph={<TurnGlyph turn={topic.turn} />}
-			className={
-				agentPlace === 'line' ? 'remote-topic-tile-agent' : 'remote-topic-tile-turn remote-topic-tile-agent-head'
-			}
-		/>
-	) : null
+	const unknown = topic.status === 'active' && agentsUnknown(topic.turn, topic.turnText)
 	const label = [
 		topic.title,
-		showAgent
-			? topic.turnText
-			: topic.status === 'active'
-				? `${TOPIC_TURN_WORD[topic.turn]}'s move`
-				: STATUS_WORD[topic.status],
+		topic.status !== 'active'
+			? STATUS_WORD[topic.status]
+			: topic.turn === 'agent' || unknown
+				? topic.turnText
+				: `${TOPIC_TURN_WORD[topic.turn]}'s move`,
 		topic.next,
 		...counts.map(part => part.words),
 		`updated ${age === 'now' ? 'just now' : `${age} ago`}`,
@@ -127,21 +115,21 @@ function Tile({
 			>
 				<span className="remote-topic-tile-head">
 					<span className="remote-topic-tile-title">{topic.title}</span>
-					{agent && agentPlace === 'head' ? (
-						agent
-					) : agent ? null : (
+					{topic.status === 'active' ? (
+						<TopicAgentLabel
+							turn={topic.turn}
+							text={unknown ? AGENTS_UNKNOWN_WORD : TOPIC_TURN_WORD[topic.turn]}
+							title={topic.turnText}
+							working={topic.turn === 'agent' && topic.working > 0}
+							glyph={<TurnGlyph turn={topic.turn} />}
+							className="remote-topic-tile-turn"
+						/>
+					) : (
 						<span className="remote-topic-tile-turn" data-turn={topic.turn}>
-							{topic.status === 'active' ? (
-								<>
-									<TurnGlyph turn={topic.turn} /> {TOPIC_TURN_WORD[topic.turn]}
-								</>
-							) : (
-								STATUS_WORD[topic.status]
-							)}
+							{STATUS_WORD[topic.status]}
 						</span>
 					)}
 				</span>
-				{agent && agentPlace === 'line' ? agent : null}
 				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
 					{counts.map(part => (
@@ -626,9 +614,7 @@ function TopicPage({
 						<TopicAgentLabel
 							turn={turn}
 							text={turnText || TOPIC_TURN_WORD[turn]}
-							working={
-								(topic?.status ?? summary?.status) !== 'done' && (topic?.counts.working ?? summary?.working ?? 0) > 0
-							}
+							working={turn === 'agent' && (topic?.counts.working ?? summary?.working ?? 0) > 0}
 							glyph={<TurnGlyph turn={turn} />}
 							className="remote-topic-turn"
 						/>

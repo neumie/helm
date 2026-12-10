@@ -49,30 +49,6 @@ export const questionKey = (question: Question): string => (question.kind === 't
 
 export const DECISIONS: readonly DecisionGroup[] = [
 	{
-		decision: 'D36',
-		name: 'Agent na tématu',
-		intro:
-			'Téma, na kterém pracuje agent, ukazovalo „Quiet“. Teď dlaždice i hlavička říkají „Agent working · <terminál z Okeny>“ s běžícím indikátorem, a když Okena nejde přečíst, „Agent state unavailable“. Nasazená je varianta A.',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D36 Topic agent/Desktop',
-				decision: 'D36',
-				topic: 'Desktop: sloupec Témata',
-				question: 'Kde má být na dlaždici vidět, že na tématu pracuje agent?',
-				height: 760,
-			},
-			{
-				kind: 'stories',
-				title: 'Proposals/D36 Topic agent/Phone',
-				decision: 'D36',
-				topic: 'Telefon: Helm Remote',
-				question: 'A na telefonu? (obvykle stejně jako desktop)',
-				height: 760,
-			},
-		],
-	},
-	{
 		decision: 'D34',
 		name: 'Akce na tématu',
 		intro:

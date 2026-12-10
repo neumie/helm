@@ -173,14 +173,19 @@ test('references: a question shows its links under it; the topic shows Reference
 	await page.screenshot({ path: test.info().outputPath('references.png') })
 })
 
-test('an agent at work is named on its tile; unreadable Okena is said, never "Quiet"', async ({ page }) => {
+test('a tile says whose move in one short word in its title row; the page header names the agent', async ({ page }) => {
 	const view = await open(page, 'views-topics--tiles')
-	const helm = view.topics.locator('.topics-tile[data-slug="helm-temata"] .topics-tile-agent')
-	await expect(helm).toHaveText('Agent working · Helm Témata')
+	const helm = view.topics.locator('.topics-tile[data-slug="helm-temata"] .topics-tile-head .topics-tile-turn')
+	await expect(helm).toHaveText('Agent')
 	await expect(helm).toHaveAttribute('data-agent', 'working')
+	await expect(helm).toHaveAttribute('title', 'Agent working · Helm Témata')
 	await expect(helm.locator('.activity-indicator')).toBeVisible()
-	const unknown = view.topics.locator('.topics-tile[data-slug="akce-temat"] .topics-tile-agent')
-	await expect(unknown).toHaveText(/Agent state unavailable/)
+	// The same place as every other tile's word: never a line of its own under the title.
+	const udrzba = view.topics.locator('.topics-tile[data-slug="udrzba"] .topics-tile-head .topics-tile-turn')
+	const [a, b] = await Promise.all([helm.boundingBox(), udrzba.boundingBox()])
+	expect(Math.abs((a?.x ?? 0) + (a?.width ?? 0) - ((b?.x ?? 0) + (b?.width ?? 0)))).toBeLessThan(2)
+	const unknown = view.topics.locator('.topics-tile[data-slug="akce-temat"] .topics-tile-turn')
+	await expect(unknown).toHaveText(/Unknown/)
 	await expect(unknown).toHaveAttribute('data-agent', 'unknown')
 	await view.topics.locator('.topics-tile[data-slug="helm-temata"]').click()
 	await expect(view.page.locator('.topics-page-turn')).toHaveText('Agent working · Helm Témata')

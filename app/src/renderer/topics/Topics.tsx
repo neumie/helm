@@ -19,7 +19,7 @@ import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
-import { TopicAgentLabel, type TopicAgentPlace, TopicAgentPlaceContext, showsAgent } from './TopicAgent'
+import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
 import {
 	ClosedTopicsContext,
 	type ClosedTopicsView,
@@ -68,7 +68,6 @@ export interface TopicsColumnProps {
 		actionsPlace?: TopicActionsPlace
 		closedView?: ClosedTopicsView
 		closedShown?: boolean
-		agentPlace?: TopicAgentPlace
 	}
 }
 
@@ -100,18 +99,6 @@ function Tile({
 }: { topic: TopicSummary; now: number; selected: boolean; onOpen(): void }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
-	const agentPlace = useContext(TopicAgentPlaceContext)
-	// An agent on the topic (or agents unknown) is the tile's loudest fact, never a plain "Agent"/"Quiet".
-	const agent =
-		topic.status === 'active' && showsAgent(topic.turn.turn, topic.turn.text) ? (
-			<TopicAgentLabel
-				turn={topic.turn.turn}
-				text={topic.turn.text}
-				working={working > 0}
-				glyph={<TurnMark turn={topic.turn.turn} />}
-				className={agentPlace === 'line' ? 'topics-tile-agent' : 'topics-tile-turn topics-tile-agent-head'}
-			/>
-		) : null
 	return (
 		<button
 			type="button"
@@ -123,21 +110,21 @@ function Tile({
 		>
 			<span className="topics-tile-head">
 				<span className="topics-tile-title">{topic.title}</span>
-				{agent && agentPlace === 'head' ? (
-					agent
-				) : agent ? null : (
+				{topic.status === 'active' ? (
+					<TopicAgentLabel
+						turn={topic.turn.turn}
+						text={agentsUnknown(topic.turn.turn, topic.turn.text) ? AGENTS_UNKNOWN_WORD : TURN_WORD[topic.turn.turn]}
+						title={topic.turn.text}
+						working={topic.turn.turn === 'agent' && working > 0}
+						glyph={<TurnMark turn={topic.turn.turn} />}
+						className="topics-tile-turn"
+					/>
+				) : (
 					<span className="topics-tile-turn" data-turn={topic.turn.turn}>
-						{topic.status === 'active' ? (
-							<>
-								<TurnMark turn={topic.turn.turn} /> {TURN_WORD[topic.turn.turn]}
-							</>
-						) : (
-							STATUS_WORD[topic.status]
-						)}
+						{STATUS_WORD[topic.status]}
 					</span>
 				)}
 			</span>
-			{agent && agentPlace === 'line' ? agent : null}
 			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
 				{counts.questions > 0 ? (
@@ -485,7 +472,7 @@ function TopicPage({
 						<TopicAgentLabel
 							turn={view.turn.turn}
 							text={view.turn.text}
-							working={view.status !== 'done' && view.live.worktrees.some(worktree => worktree.working)}
+							working={view.turn.turn === 'agent' && view.live.worktrees.some(worktree => worktree.working)}
 							glyph={<TurnMark turn={view.turn.turn} />}
 							className="topics-page-turn"
 						/>
@@ -738,9 +725,7 @@ export function mountTopics(host: HTMLElement, props: TopicsColumnProps): Mounte
 		proposal ? (
 			<TopicActionsPlaceContext value={proposal.actionsPlace ?? 'header'}>
 				<ClosedTopicsContext value={proposal.closedView ?? 'fold'}>
-					<TopicAgentPlaceContext value={proposal.agentPlace ?? 'line'}>
-						<TopicsColumn {...props} />
-					</TopicAgentPlaceContext>
+					<TopicsColumn {...props} />
 				</ClosedTopicsContext>
 			</TopicActionsPlaceContext>
 		) : (

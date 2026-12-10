@@ -208,16 +208,17 @@ test('references on a phone: question links under the question, the topic refere
 	await page.screenshot({ path: test.info().outputPath('references.png'), fullPage: true })
 })
 
-test('the phone names the working agent; closed topics fold; Close and Reopen from the page', async ({ page }) => {
+test('the phone shows a working agent as one short word; closed topics fold; Close and Reopen from the page', async ({
+	page,
+}) => {
 	await page.setViewportSize(PHONE)
 	await page.goto(story('tiles'))
 	const topics = page.getByRole('region', { name: 'Topics' })
-	const helm = topics.locator('[data-topic-tile="helm-temata"] .remote-topic-tile-agent')
-	await expect(helm).toHaveText('Agent working · Helm Témata')
+	const helm = topics.locator('[data-topic-tile="helm-temata"] .remote-topic-tile-head .remote-topic-tile-turn')
+	await expect(helm).toHaveText('Agent')
+	await expect(helm).toHaveAttribute('title', 'Agent working · Helm Témata')
 	await expect(helm.locator('.activity-indicator')).toBeVisible()
-	await expect(topics.locator('[data-topic-tile="akce-temat"] .remote-topic-tile-agent')).toHaveText(
-		/Agent state unavailable/,
-	)
+	await expect(topics.locator('[data-topic-tile="akce-temat"] .remote-topic-tile-turn')).toHaveText(/Unknown/)
 	const toggle = topics.locator('.remote-topic-closed-toggle')
 	await expect(toggle).toHaveText(/2 closed/)
 	await expect(topics.locator('[data-topic-tile="remote-signals"]')).toHaveCount(0)

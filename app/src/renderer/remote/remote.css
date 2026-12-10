@@ -2415,37 +2415,17 @@ body.remote-page {
 	margin: 0;
 	white-space: normal;
 }
-/* An agent on the topic (D36 A): its own line under the tile's title in --text-0, the shared
-   ActivityIndicator while it works, naming the terminal; "Agent state unavailable" stays dim. */
-.remote-topic-tile-agent,
-.remote-topic-tile-agent-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-width: 0;
-	color: var(--text-0);
-	font-size: calc(13px * var(--ui-scale, 1));
-}
-.remote-topic-tile-agent-head {
-	max-width: 60%;
-	font-size: calc(12px * var(--ui-scale, 1));
-}
-.remote-topic-tile-agent .topic-agent-text,
-.remote-topic-tile-agent-head .topic-agent-text {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.remote-topic-tile-agent[data-agent="unknown"],
-.remote-topic-tile-agent-head[data-agent="unknown"] {
-	color: var(--text-2);
-}
+/* Whose move on a tile (§9 ruling 133): one short word at the right of the title row; the shared
+   ActivityIndicator stands in for the glyph while an agent works; the full text is the tooltip. */
+.remote-topic-tile-turn[data-agent="working"],
 .remote-topic-turn[data-agent="working"] {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
 	color: var(--text-0);
+}
+/* Inline, not a flex box: the label keeps its text baseline, so the title row never grows. */
+.remote-topic-tile-turn .topic-agent-indicator,
+.remote-topic-turn .topic-agent-indicator {
+	display: inline-grid;
+	vertical-align: middle;
 }
 .remote-topic-views,
 .remote-topic-filters {
