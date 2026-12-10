@@ -2438,10 +2438,14 @@ body.remote-page {
 	color: var(--text-0);
 }
 /* Inline, not a flex box: the label keeps its text baseline, so the title row never grows. */
+/* The dots take a glyph's width with a gap after them, so "Agent" never touches the indicator. */
 .remote-topic-tile-turn .topic-agent-indicator,
 .remote-topic-turn .topic-agent-indicator {
 	display: inline-grid;
 	vertical-align: middle;
+	width: 12px;
+	justify-content: center;
+	margin-inline-end: 2px;
 }
 .remote-topic-filters {
 	display: flex;
@@ -2706,12 +2710,10 @@ a.remote-topic-question-links-label::after {
 .remote-topic-events {
 	gap: 8px;
 }
-.remote-topic-questions > li > p,
-.remote-topic-decisions > li > p {
+.remote-topic-questions > li > p {
 	margin: 0;
 }
-.remote-topic-question,
-.remote-topic-decision {
+.remote-topic-question {
 	display: grid;
 	grid-template-columns: 20px minmax(0, 1fr);
 	color: var(--text-0);
@@ -2719,13 +2721,35 @@ a.remote-topic-question-links-label::after {
 	line-height: 1.45;
 	overflow-wrap: anywhere;
 }
-.remote-topic-question-glyph,
-.remote-topic-decision-glyph {
+.remote-topic-question-glyph {
 	display: inline-block;
 	width: 20px;
 }
-.remote-topic-decision-glyph {
-	color: var(--success);
+/* A decision with its question (D40, TopicQA.tsx; base rules in topics.css): the phone's 20px mark column,
+   what holds at 16px in full colour, the question and who decided as 12px dim lines. */
+.remote-topic-decision {
+	--topic-qa-mark: 20px;
+	overflow-wrap: anywhere;
+}
+.remote-topic-decision .topic-qa[data-mark="true"] {
+	column-gap: 0;
+}
+.remote-topic-decision .topic-qa-answer-text {
+	color: var(--text-0);
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.45;
+}
+.remote-topic-decision .topic-qa-mark {
+	text-align: left;
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.45;
+}
+.remote-topic-page-body .topic-qa-question,
+.remote-topic-page-body .topic-qa-footer,
+.remote-topic-page-body .topic-qa-label {
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+	line-height: 1.5;
 }
 .remote-topic-dim {
 	color: var(--text-2);

@@ -45,10 +45,12 @@ interface Seed {
 		askedBy?: string
 		links?: { url: string; label?: string }[]
 	}[]
-	decisions: { text: string; by: string; ago: number; source?: string }[]
+	/** `question`: what was being decided; `decidedBy`: who decided when not the writer (`by`). */
+	decisions: { text: string; by: string; ago: number; source?: string; question?: string; decidedBy?: string }[]
 	links: { kind: TopicLink['kind']; ref: string; label?: string }[]
 	live: Partial<TopicLive>
-	events: { kind: TopicEventKind; text: string; source: string; ago: number }[]
+	/** `context`: the question an answer or a decision replies to. */
+	events: { kind: TopicEventKind; text: string; source: string; ago: number; context?: string }[]
 }
 
 /** `helm topic show topics-vznik` on 2026-12-09: Markdown-ish lines an agent wrote with --state-file. */
@@ -122,7 +124,13 @@ const SEEDS: readonly Seed[] = [
 			},
 		],
 		decisions: [
-			{ text: 'Přiřadit servis taky jen lidi; blokující bod na stavbě má stejné pravidlo.', by: 'Jakub', ago: DAY },
+			{
+				text: 'Přiřadit servis taky jen lidi; blokující bod na stavbě má stejné pravidlo.',
+				question: 'Kdo se přiřazuje k servisu: jen lidi, nebo i party?',
+				by: 'dispecer',
+				decidedBy: 'Jakub',
+				ago: DAY,
+			},
 			{
 				text: 'Pracovníci se přiřazují na celou kontrolu, ne na body. Deník = pohled protokolu s PDF a tiskem.',
 				by: 'Jakub',
@@ -246,7 +254,40 @@ const SEEDS: readonly Seed[] = [
 				],
 			},
 		],
-		decisions: [{ text: 'W8: etapy jako podbarvení hlavní osy, název v úseku.', by: 'Jakub', ago: 2 * DAY }],
+		decisions: [
+			{
+				text: 'Ponechat všechno, jak je.',
+				question:
+					'Záložky R188: vadí, že Obchodní na 1280 px padá do „Více“, dvojí „Přehled“ a účetní bez vnitřní lišty?',
+				by: 'dispecer',
+				decidedBy: 'Jakub',
+				ago: 2 * HOUR,
+			},
+			{
+				text: 'Časovou osu vidí všechny role, ne jen admini.',
+				question: 'Komu ukázat časovou osu?',
+				by: 'dispecer',
+				decidedBy: 'Jakub',
+				ago: 3 * HOUR,
+			},
+			{
+				text: 'Taby projektu sjednotit: „Obchodní“ (Fakturace, Přijaté faktury, Ekonomika) + nový tab „Přehled“ se stejnou osou.',
+				question: 'Další krok po ose?',
+				by: 'dispecer',
+				decidedBy: 'Jakub',
+				ago: 4 * HOUR,
+				source: 'call s JVS',
+			},
+			{
+				text: 'Výchozí zoom osy = úplně oddálená.',
+				question: 'Jaký výchozí zoom osy?',
+				by: 'Jakub',
+				ago: 5 * HOUR,
+			},
+			// Recorded before decisions had a question: one line, the source as the agent wrote it.
+			{ text: 'Sidesheet S1; zasazení nechat, jak je.', by: 'dispecer', ago: DAY, source: 'Jakub → agent' },
+			{ text: 'W8: etapy jako podbarvení hlavní osy, název v úseku.', by: 'Jakub', ago: 2 * DAY },
+		],
 		links: [
 			{ kind: 'branch', ref: 'feat/project-timeline' },
 			{ kind: 'pr', ref: 'https://github.com/contember/crane-rental/pull/1051' },
@@ -274,8 +315,25 @@ const SEEDS: readonly Seed[] = [
 			],
 		},
 		events: [
+			{
+				kind: 'decision',
+				text: 'Ponechat všechno, jak je.',
+				context:
+					'Záložky R188: vadí, že Obchodní na 1280 px padá do „Více“, dvojí „Přehled“ a účetní bez vnitřní lišty?',
+				source: 'Jakub',
+				ago: 2 * HOUR,
+			},
+			{
+				kind: 'answer',
+				text: 'Všem rolím.',
+				context: 'Komu ukázat časovou osu?',
+				source: 'Jakub',
+				ago: 3 * HOUR,
+			},
 			{ kind: 'agent', text: '10 variant zasazení, top 3: V8, V4, V6.', source: 'timeline agent', ago: 20 * HOUR },
 			{ kind: 'decision', text: 'Sidesheet S1; zasazení nechat, jak je.', source: 'Jakub', ago: 23 * HOUR },
+			// Answered before history kept the question apart: one line "question → answer".
+			{ kind: 'answer', text: 'Etapy jako podbarvení? → Ano, W8.', source: 'Jakub', ago: 2 * DAY },
 		],
 	},
 	{
@@ -533,6 +591,9 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		id: topicId * 100 + at + 1,
 		topicId,
 		text: decision.text,
+		question: decision.question ?? '',
+		questionId: null,
+		decidedBy: decision.decidedBy ?? '',
 		by: decision.by,
 		at: iso(decision.ago),
 		source: decision.source ?? '',
@@ -552,6 +613,7 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		at: iso(event.ago),
 		kind: event.kind,
 		text: event.text,
+		context: event.context ?? '',
 		source: event.source,
 	}))
 	const live: TopicLive = {
@@ -671,7 +733,15 @@ export function createTopicsFixture({
 				if (!detail || !question || question.state !== 'open') return { error: 'Not an open question.', status: 409 }
 				const at = new Date().toISOString()
 				Object.assign(question, { state: 'answered', answer: text, resolvedAt: at, resolvedBy: 'Jakub' })
-				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'answer', text, source: 'Jakub' })
+				detail.events.unshift({
+					id: Date.now(),
+					topicId: detail.id,
+					at,
+					kind: 'answer',
+					text,
+					context: question.text,
+					source: 'Jakub',
+				})
 				detail.counts.questionsForJakub -= 1
 				detail.updatedAt = at
 				publish()
@@ -694,7 +764,15 @@ export function createTopicsFixture({
 					status === 'done'
 						? { turn: 'idle', text: 'Closed', manual: false }
 						: { ...detail.turn, text: detail.turn.text === 'Closed' ? 'Quiet' : detail.turn.text }
-				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'state', text, source: 'Jakub' })
+				detail.events.unshift({
+					id: Date.now(),
+					topicId: detail.id,
+					at,
+					kind: 'state',
+					text,
+					context: '',
+					source: 'Jakub',
+				})
 				detail.updatedAt = at
 				detail.snoozedUntil = null
 				publish()
@@ -711,7 +789,15 @@ export function createTopicsFixture({
 				detail.snoozedUntil = until
 				detail.turn = { turn: 'idle', text: until ? `Snoozed until ${snoozeDay(until)}` : 'Paused', manual: false }
 				const text = until ? `Topic snoozed until ${snoozeDay(until)}` : 'Topic paused'
-				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'state', text, source: 'Jakub' })
+				detail.events.unshift({
+					id: Date.now(),
+					topicId: detail.id,
+					at,
+					kind: 'state',
+					text,
+					context: '',
+					source: 'Jakub',
+				})
 				detail.updatedAt = at
 				publish()
 				return { data: structuredClone(detail) }

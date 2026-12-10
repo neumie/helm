@@ -227,8 +227,14 @@ function projectEvents(detail: TopicDetail, generatedAt: string): RemoteTopicEve
 			at: iso(event.at, generatedAt),
 			kind: event.kind,
 			text: text(event.text, TOPIC_LIMITS.eventText),
+			...optionalText('context', text(event.context, TOPIC_LIMITS.question)),
 			source: line(event.source, TOPIC_LIMITS.source),
 		}))
+}
+
+/** `{ [key]: value }` only when there is a value: older hosts' strict schemas know no such key. */
+function optionalText<K extends string>(key: K, value: string): Partial<Record<K, string>> {
+	return value ? ({ [key]: value } as Record<K, string>) : {}
 }
 
 /** `GET /api/topics/remote/:slug`: one topic's page, within `TOPICS_DETAIL_BYTES`. Null for a bad slug. */
@@ -248,6 +254,8 @@ export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): Remote
 			.slice(0, TOPICS_DECISIONS_MAX)
 			.map(decision => ({
 				text: text(decision.text, TOPIC_LIMITS.decision),
+				...optionalText('question', text(decision.question, TOPIC_LIMITS.question)),
+				...optionalText('decidedBy', line(decision.decidedBy, TOPIC_LIMITS.by)),
 				by: line(decision.by, TOPIC_LIMITS.by),
 				at: iso(decision.at, generatedAt),
 				source: line(decision.source, TOPIC_LIMITS.source),

@@ -90,13 +90,20 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 			})),
 		decisions: detail.decisions.map(decision => ({
 			text: decision.text,
+			...(decision.question ? { question: decision.question } : {}),
+			...(decision.decidedBy ? { decidedBy: decision.decidedBy } : {}),
 			by: decision.by,
 			at: decision.at,
 			source: decision.source,
 		})),
-		events: [...detail.events]
-			.reverse()
-			.map(event => ({ id: event.id, at: event.at, kind: event.kind, text: event.text, source: event.source })),
+		events: [...detail.events].reverse().map(event => ({
+			id: event.id,
+			at: event.at,
+			kind: event.kind,
+			text: event.text,
+			...(event.context ? { context: event.context } : {}),
+			source: event.source,
+		})),
 		worktrees: detail.live.worktrees.map(worktree => ({
 			name: worktree.name,
 			branch: worktree.branch,
@@ -213,6 +220,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 									kind: 'answer' as const,
 									at,
 									text: request.text,
+									context: question.text,
 									source: 'Jakub',
 								},
 							],
@@ -285,6 +293,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 								kind: 'state' as const,
 								at,
 								text,
+								context: '',
 								source: 'Jakub',
 							},
 						],

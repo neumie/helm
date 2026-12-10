@@ -6,15 +6,32 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 
 - **Nové téma**, když práce potrvá déle než pár dní nebo má víc větví, callů či otázek: `helm topic add <slug> --title "…" --area <klient>`. Slug je krátký a stálý (`udrzba`, `casova-osa`). Malé jednorázové úkoly téma nepotřebují.
 - **Po každém posunu** (agent dokončil fázi, padlo rozhodnutí, změnil se plán): `helm topic set <slug> --state "…"` a `helm topic next <slug> "…"`. Stav je 1–3 věty o tom, kde práce je teď, ne historie.
-- **Po callu nebo meetingu** (Wispr Flow): `helm topic log <slug> "co padlo" --meeting --at <čas callu>`, každé rozhodnutí zvlášť přes `helm topic decide <slug> "…" --at <datum> --source "call s JVS"`, nové otázky přes `ask`.
+- **Po callu nebo meetingu** (Wispr Flow): `helm topic log <slug> "co padlo" --meeting --at <čas callu>`, každé rozhodnutí zvlášť přes `helm topic decide <slug> "…" --question "…" --decided-by Jakub --at <datum> --source "call s JVS"`, nové otázky přes `ask`.
 - **Při spuštění agenta ve worktree** pro téma: `helm topic link <slug> branch "<glob větve>"` (stačí jednou na vzor). Helm pak sám ukazuje worktree, sloupec v Okeně, jestli agent pracuje, a PR.
 - **Úkol v ClientCare** patřící k tématu: `helm topic link <slug> task <id>`. **PR** mimo propojenou větev: `link <slug> pr <URL>`. **Dokument ve vaultu**: `link <slug> doc projects/…/x.md`.
 - **Hotovo**: `helm topic set <slug> --status done`. Pozastaveno: `--status paused`.
 
+## Rozhodnutí
+
+Rozhodnutí je krátká věta o tom, **co platí** (ne otázka a odpověď v jednom řádku). Otázka, na kterou odpovídá, jde zvlášť do `--question`; Helm ji ukáže šedě nad rozhodnutím na desktopu, v telefonu i v historii. Kdo rozhodl (obvykle Jakub) jde do `--decided-by`; ty zůstáváš zapisovatelem (`--by`) a Helm ukáže „Jakub · Today · via dispecer“. `--source` je jen odkud (call, schůzka), ne kdo komu.
+
+```
+helm topic decide jvs-casova-osa "Osa pro všechny role" \
+  --question "Komu ukázat časovou osu?" --decided-by Jakub
+helm topic decide udrzba "Žlutá jen pro semafor" --question 12      # otázka tématu podle čísla: zodpoví ji a převezme její text
+helm topic answer udrzba 12 "Jen pro semafor" --decide             # odpověď a rozhodnutí jedním zápisem
+helm topic decide udrzba "Pracovníci na celou kontrolu" --at 2026-12-04 --source "call s JVS" --decided-by Jakub
+```
+
+- `--question` s číslem (`12` nebo `#12`) je otázka tématu, s textem je to jen otázka pro kontext.
+- Odpověděl-li na otázku tématu Jakub v Helmu, `decide … --question <qid>` převezme Jakuba jako toho, kdo rozhodl, sám.
+- Nepiš `--source "Jakub → agent"`, to je šum; kdo rozhodl patří do `--decided-by`.
+- Starší rozhodnutí bez otázky zůstávají, jak jsou.
+
 ## Otázky
 
 - Otázka pro Jakuba: `helm topic ask <slug> "…" --source "P6"`. **Podklady k otázce** (Storybook, PR, galerie, dokument na webu) přidej přímo k ní: `--link <URL> [--link-label "Storybook: P6 semafor"]`, opakovatelně (max 8, jen http(s) bez hesla v adrese). Jakub je vidí přímo pod otázkou na desktopu i v telefonu a jdou i do Signals asku. Stejnou otázku s dalším `--link` zopakuj a odkazy se k ní přidají. Podklady k celému tématu: `helm topic link <slug> url <URL> --label "…"`, ty jsou nahoře na stránce tématu v „References“. URL napsaná přímo v textu otázky nebo stavu je klikací taky, ale s `--link` je vidět vždy a má popisek. Helm k ní sám založí ask v Signals (klíč `topic:<slug>:q<id>`), takže ji **nezakládej znovu přes `helm signal add`**. Jakubova odpověď v Signals, v Helmu nebo na telefonu otázku v tématu zodpoví a ask zavře. Odpověď si přečteš v `helm topic show <slug>`.
-- Otázka pro druhé (klient, kolega): `--for others`. Když přijde odpověď, zapiš ji: `helm topic answer <slug> <qid> "…"`. Když z ní plyne rozhodnutí, stačí `decide … --question <qid>`, otázku to rovnou zodpoví.
+- Otázka pro druhé (klient, kolega): `--for others`. Když přijde odpověď, zapiš ji: `helm topic answer <slug> <qid> "…"`. Když z ní plyne rozhodnutí, stačí `decide … --question <qid>` (nebo `answer … --decide`), otázku to rovnou zodpoví (viz Rozhodnutí).
 - Otázka, která přestala platit: `helm topic drop <slug> <qid> --reason "…"`.
 - Ask v Signals, který k tématu patří, ale není jeho otázkou: `helm signal add … --topic <slug>`.
 

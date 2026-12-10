@@ -52,10 +52,16 @@ Commands:
                            --link URL [--link-label T] (repeatable, up to 8):
                            what to look at first (a Storybook story, a spec),
                            shown under the question and on its Signals ask
-  answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask)
+  answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask);
+                           --decide also records the answer as a decision
   drop SLUG QID            Drop a question no longer relevant (--reason)
-  decide SLUG "TEXT"       Record a decision (--at 2026-12-04, --source
-                           "call", --question QID also answers that question)
+  decide SLUG "TEXT"       Record a decision: TEXT is what holds now, short.
+                           --question "…" what was being decided (shown dim
+                           above it); --question QID settles that topic
+                           question (answers it while open) and takes its
+                           text. --decided-by NAME when someone else decided
+                           (e.g. Jakub; you stay the writer). --at 2026-12-04,
+                           --source "call s JVS"
   link SLUG KIND REF       Link work: branch (glob, e.g. "*udrzba*"), pr (a
                            GitHub PR URL), task (ClientCare task id), meeting,
                            doc (a vault path), url; --label "P6"
@@ -83,6 +89,9 @@ Examples:
     --link "https://neubook.example.ts.net:6131/?path=/story/x" --link-label "Storybook: semafor"
   helm topic snooze udrzba 1w
   helm topic decide udrzba "Notifikace pryč z MVP" --at 2026-12-04 --source "call s JVS"
+  helm topic decide jvs-casova-osa "Osa pro všechny role" \
+    --question "Komu ukázat časovou osu?" --decided-by Jakub
+  helm topic decide udrzba "Žlutá jen pro semafor" --question 12
   helm topic log udrzba "Call s JVS: Maintenance Inventory" --meeting --at 2026-12-04T09:00
 `
 
@@ -152,12 +161,13 @@ const VALUE_OPTIONS = new Set([
 	'--reason',
 	'--at',
 	'--question',
+	'--decided-by',
 	'--label',
 	'--kind',
 	'--terminal',
 	'--until',
 ])
-const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--help', '-h'])
+const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--decide', '--help', '-h'])
 /** Repeatable: `--link URL` opens a reference, `--link-label T` names the one before it. */
 const LINK_OPTIONS = new Set(['--link', '--link-label'])
 
@@ -181,9 +191,9 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	next: new Set(['--json', '--by']),
 	snooze: new Set(['--json', '--by']),
 	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver', '--link', '--link-label']),
-	answer: new Set(['--json', '--by']),
+	answer: new Set(['--json', '--by', '--decide', '--decided-by']),
 	drop: new Set(['--json', '--by', '--reason']),
-	decide: new Set(['--json', '--by', '--at', '--source', '--question']),
+	decide: new Set(['--json', '--by', '--at', '--source', '--question', '--decided-by']),
 	link: new Set(['--json', '--by', '--label']),
 	unlink: new Set(['--json', '--by']),
 	log: new Set(['--json', '--by', '--kind', '--meeting', '--at']),
@@ -304,6 +314,15 @@ function questionLines(q: TopicQuestion): string[] {
 	return [line, ...links]
 }
 
+/** `  2026-12-10  what holds (source) · Jakub via dispecer`, the question under it. Older daemons send no question. */
+function decisionLines(d: TopicDecision): string[] {
+	const who = d.decidedBy ? ` · ${safe(d.decidedBy, 40)} via ${safe(d.by, 40)}` : ''
+	const line = `  ${day(d.at)}  ${safe(d.text, 200)}${d.source ? ` (${safe(d.source, 40)})` : ''}${who}`
+	return d.question
+		? [line, `              on: ${safe(d.question, 200)}${d.questionId ? ` (question #${d.questionId})` : ''}`]
+		: [line]
+}
+
 function showLines(topic: TopicDetail): string[] {
 	const lines = [
 		`${safe(topic.title, 120)}  (${topic.slug}, #${topic.id})`,
@@ -316,14 +335,7 @@ function showLines(topic: TopicDetail): string[] {
 	const open = topic.questions.filter(q => q.state === 'open')
 	const resolved = topic.questions.filter(q => q.state !== 'open')
 	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(questionLines))
-	if (topic.decisions.length)
-		lines.push(
-			'',
-			'DECISIONS',
-			...topic.decisions
-				.slice(0, 20)
-				.map((d: TopicDecision) => `  ${day(d.at)}  ${safe(d.text, 200)}${d.source ? ` (${safe(d.source, 40)})` : ''}`),
-		)
+	if (topic.decisions.length) lines.push('', 'DECISIONS', ...topic.decisions.slice(0, 20).flatMap(decisionLines))
 	if (topic.links.length)
 		lines.push(
 			'',
@@ -571,6 +583,23 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 			case 'answer': {
 				const slug = slugArg(parsed, 'answer')
 				const id = idArg(parsed, 2, 'question id')
+				if (parsed.values.has('--decided-by') && !parsed.flags.has('--decide'))
+					throw new UsageError('--decided-by goes with --decide')
+				if (parsed.flags.has('--decide')) {
+					// One write: the decision answers the open question with its text and takes the question.
+					const decision = await call<TopicDecision>(
+						'POST',
+						`${path(slug)}/decisions`,
+						compact({
+							text: textArg(parsed, 3, 'answer text'),
+							question: id,
+							decidedBy: parsed.values.get('--decided-by'),
+							by: await byValue(parsed, deps),
+						}),
+					)
+					await print(decision, [`Question #${id} answered; decision #${decision.id} recorded in ${slug}.`])
+					return 0
+				}
 				const question = await call<TopicQuestion>(
 					'POST',
 					`${path(slug)}/questions/${id}/answer`,
@@ -592,7 +621,10 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 			}
 			case 'decide': {
 				const slug = slugArg(parsed, 'decide')
-				const questionRaw = parsed.values.get('--question')
+				// --question: a topic question's id (12 or #12), else the question in words.
+				const questionRaw = parsed.values.get('--question')?.trim()
+				const questionId = questionRaw !== undefined && /^#?\d+$/.test(questionRaw)
+				if (questionRaw === '') throw new UsageError('--question: a question id or the question in words')
 				const decision = await call<TopicDecision>(
 					'POST',
 					`${path(slug)}/decisions`,
@@ -600,10 +632,11 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						text: textArg(parsed, 2, 'decision text'),
 						at: parsed.values.get('--at'),
 						source: parsed.values.get('--source'),
-						question:
-							questionRaw === undefined
-								? undefined
-								: idArg({ ...parsed, positional: ['', '', questionRaw] }, 2, '--question'),
+						question: questionId
+							? idArg({ ...parsed, positional: ['', '', questionRaw as string] }, 2, '--question')
+							: undefined,
+						questionText: questionId ? undefined : questionRaw,
+						decidedBy: parsed.values.get('--decided-by'),
 						by: await byValue(parsed, deps),
 					}),
 				)

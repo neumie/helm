@@ -124,7 +124,10 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## Decisions', '')
 		for (const decision of input.decisions) {
 			const source = decision.source ? ` (${line(decision.source)})` : ''
-			out.push(`- ${day(decision.at)}${source}: ${item(decision.text)}`)
+			const who = decision.decidedBy ? ` · ${line(decision.decidedBy)}` : ''
+			out.push(`- ${day(decision.at)}${source}${who}: ${item(decision.text)}`)
+			// Older decisions have no question.
+			if (decision.question) out.push(`  *Question:* ${line(decision.question)}`)
 		}
 		out.push('')
 	}
@@ -145,7 +148,8 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## History', '')
 		for (const event of input.events) {
 			const source = event.source ? ` · ${line(event.source)}` : ''
-			out.push(`- ${day(event.at)} ${event.kind}${source}: ${item(event.text)}`)
+			const context = event.context ? `${line(event.context)} → ` : ''
+			out.push(`- ${day(event.at)} ${event.kind}${source}: ${context}${item(event.text)}`)
 		}
 		out.push('')
 	}

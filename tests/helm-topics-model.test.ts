@@ -264,3 +264,48 @@ test('snooze: days and picked dates at 8:00 local; paused topics fold apart; wor
 	)
 	assert.equal(model.pausedLabel(2), '2 paused')
 })
+
+test('tileMetaParts: words without glyphs to learn (D41 default), actionable and glyph+word variants', () => {
+	const { tileMetaParts, foldQuestions } = modelModule as unknown as Model
+	const counts = { questions: 4, worktrees: 3, working: 1, prs: 1, tasks: 2 }
+	assert.deepEqual(
+		tileMetaParts(counts).map(part => part.text),
+		['4 questions', '3 worktrees, 1 agent working', '1 PR', '2 tasks'],
+	)
+	assert.equal(tileMetaParts(counts)[0]?.attention, true)
+	assert.equal(tileMetaParts(counts)[0]?.words, '4 questions for you')
+	// Every worktree's agent working says only that; none working says only the worktrees.
+	assert.deepEqual(
+		tileMetaParts({ questions: 1, worktrees: 2, working: 2, prs: 2, tasks: 1 }).map(part => part.text),
+		['1 question', '2 agents working', '2 PRs', '1 task'],
+	)
+	assert.deepEqual(
+		tileMetaParts({ questions: 0, worktrees: 1, working: 0, prs: 0, tasks: 0 }).map(part => part.text),
+		['1 worktree'],
+	)
+	assert.deepEqual(
+		tileMetaParts(counts, 'actionable').map(part => part.text),
+		['4 questions for you'],
+	)
+	assert.deepEqual(tileMetaParts({ ...counts, questions: 0 }, 'actionable'), [])
+	assert.deepEqual(
+		tileMetaParts(counts, 'glyph-words').map(part => part.text),
+		['? 4 questions', '⎇ 3 worktrees, 1 agent working', '◇ 1 PR', '□ 2 tasks'],
+	)
+	assert.equal(foldQuestions(1), '1 question')
+	assert.equal(foldQuestions(2, 'actionable'), '2 questions for you')
+})
+
+test('decisionMeta: who decided first, the writer as "via" only when someone else decided', () => {
+	const { decisionMeta } = modelModule as unknown as Model
+	assert.equal(
+		decisionMeta({ by: 'dispecer', decidedBy: 'Jakub', source: '' }, 'Today'),
+		'Jakub · Today · via dispecer',
+	)
+	assert.equal(
+		decisionMeta({ by: 'Jakub', decidedBy: '', source: 'call 4. 12.' }, 'Dec 4'),
+		'Jakub · Dec 4 · call 4. 12.',
+	)
+	// Older daemons and the phone's projection send no decidedBy.
+	assert.equal(decisionMeta({ by: 'dispecer', source: 'Jakub → agent' }, 'Today'), 'dispecer · Today · Jakub → agent')
+})

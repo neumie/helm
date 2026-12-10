@@ -1034,7 +1034,15 @@ export interface TopicQuestionDelivery {
 export interface TopicDecision {
 	id: number
 	topicId: number
+	/** What holds now: the decision itself, short. */
 	text: string
+	/** What was being decided, the question it answers ('' = not said, as every older decision). */
+	question: string
+	/** The topic question this decision settles, null when none. */
+	questionId: number | null
+	/** Who decided ("Jakub"); '' = whoever recorded it (`by`). */
+	decidedBy: string
+	/** Who recorded it. */
 	by: string
 	/** When it was decided (may be earlier than recorded). */
 	at: string
@@ -1058,6 +1066,8 @@ export interface TopicEvent {
 	at: string
 	kind: TopicEventKind
 	text: string
+	/** What an answer or a decision replies to: the question ('' when none; older answers read "question → answer"). */
+	context: string
 	/** Who or what: an agent's name, Jakub, Okena, GitHub, ClientCare. */
 	source: string
 }

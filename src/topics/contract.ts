@@ -198,7 +198,18 @@ export interface TopicQuestionDelivery {
 export interface TopicDecision {
 	id: number
 	topicId: number
+	/** What holds now: the decision itself, short. */
 	text: string
+	/**
+	 * What was being decided, the question it answers ('' = not said: every decision recorded before
+	 * migration 53). Taken from the topic question when `questionId` is set and nothing else was given.
+	 */
+	question: string
+	/** The topic question this decision settles, null when none. */
+	questionId: number | null
+	/** Who decided ("Jakub"); '' = whoever recorded it (`by`). */
+	decidedBy: string
+	/** Who recorded it (an agent's name, or Jakub when written in Helm). */
 	by: string
 	/** When it was decided (may be earlier than recorded). */
 	at: string
@@ -222,6 +233,11 @@ export interface TopicEvent {
 	at: string
 	kind: TopicEventKind
 	text: string
+	/**
+	 * What an answer or a decision replies to: the question ('' when none, and for every entry before
+	 * migration 53, whose answer text reads "question → answer"). Shown dim above the text.
+	 */
+	context: string
 	/** Who or what: an agent's name, Jakub, Okena, GitHub, ClientCare. */
 	source: string
 }
@@ -585,8 +601,15 @@ export const topicDecideSchema = z
 		text: z.string().trim().min(1).max(TOPIC_LIMITS.decision),
 		at: when,
 		source: line(TOPIC_LIMITS.source).optional(),
-		/** A question this decision settles (answered with the decision's text). */
+		/**
+		 * A topic question this decision settles: answered with the decision's text while open, and its
+		 * text becomes the decision's question unless `questionText` is given.
+		 */
 		question: z.number().int().positive().optional(),
+		/** What was being decided, in words (the question); shown dim above the decision. */
+		questionText: z.string().trim().min(1).max(TOPIC_LIMITS.question).optional(),
+		/** Who decided when not the writer ("Jakub", when an agent records his decision). */
+		decidedBy: z.string().trim().min(1).max(TOPIC_LIMITS.by).optional(),
 		by,
 	})
 	.strict()

@@ -31,7 +31,9 @@ Kinds:
   --status` and by Helm's Close / Pause / Reopen, author `Jakub`; a snooze (`helm topic snooze`, Helm's
   Pause menu) adds `until`, the ISO time it comes back, and its text is `Topic snoozed until Sat 13 Dec`;
   the return is author `helm`, text `Back from snooze…`, `detail` `{from: paused, to: active, reason:
-  snooze | question, until}`), `topic.link` (link/unlink),
+  snooze | question, until}`), `topic.decision` (`text` = what holds; `question` = the topic question it
+  settles or null; `detail` = `{decidedAt, source, questionText, decidedBy}`: what was decided, in words,
+  and who decided when not the author, each null when not said), `topic.link` (link/unlink),
   `topic.delivery` (how an answer reached the asking agent's terminal).
 - `signal.new`: a thread that needs Jakub (state `new`, owner `jakub`): created, new activity, a snooze
   ending. `signal.reply`: Jakub's reply to an agent ask (`terminal` = the ask's `--terminal`).
