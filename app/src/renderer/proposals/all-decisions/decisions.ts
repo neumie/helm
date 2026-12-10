@@ -47,4 +47,29 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = []
+export const DECISIONS: readonly DecisionGroup[] = [
+	{
+		decision: 'D37',
+		name: 'Stránka tématu',
+		intro:
+			'Hlavní je to, co čeká na tebe a co běží (dřív pravý pruh); historie jde dolů: 3 nejnovější záznamy a „Show all“, filtry až po rozbalení. Prázdné sekce se neukazují. Nasazená je varianta A.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D37 Topic page/Desktop',
+				decision: 'D37',
+				topic: 'Desktop: stránka tématu nad terminály',
+				question: 'Jak rozložit stránku tématu?',
+				height: 860,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D37 Topic page/Phone',
+				decision: 'D37',
+				topic: 'Telefon: Helm Remote',
+				question: 'A na telefonu? (jeden sloupec vždy; ploché sekce, nebo skupiny)',
+				height: 860,
+			},
+		],
+	},
+]

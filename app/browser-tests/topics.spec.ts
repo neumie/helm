@@ -71,17 +71,34 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
 		.toBeGreaterThanOrEqual(0)
 	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
-	// The topic's references come first beside the history, then For you (§9 ruling 132).
-	await expect(view.page.locator('.topics-page-side .topics-heading').nth(0)).toContainText('References')
-	await expect(view.page.locator('.topics-page-side .topics-heading').nth(1)).toContainText('For you')
+	// What waits on Jakub and what is live is the page, in this order, then History (D37 A).
+	await expect(view.page.locator('.topics-section > .topics-heading > span:first-child')).toHaveText([
+		'For you',
+		'References',
+		'Waiting on others',
+		'Live',
+		'Decisions',
+		'History',
+	])
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
 	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
-	// History filter: Decisions only.
-	await view.page.getByRole('tab', { name: 'Decisions' }).click()
-	await expect(view.page.locator('.topics-event')).toHaveCount(1)
-	await expect(view.page.locator('.topics-event')).toHaveAttribute('data-kind', 'decision')
+	// A worktree in Okena's Human column reads You, like the tile; Okena's column is its tooltip.
+	const human = view.page.locator('.topics-link[data-kind="worktree"] .topics-link-state').first()
+	await expect(human).toHaveText(/You$/)
+	await expect(human).toHaveAttribute('title', 'Okena: Human')
+	// History shows the newest three until Show all, which brings the filters: Decisions only.
+	const history = view.page.getByRole('region', { name: 'History' })
+	await expect(history.locator('.topics-event')).toHaveCount(3)
+	await expect(history.getByRole('tab')).toHaveCount(0)
+	await history.getByRole('button', { name: 'Show all 7' }).click()
+	await expect(history.locator('.topics-event')).toHaveCount(7)
+	await history.getByRole('tab', { name: 'Decisions' }).click()
+	await expect(history.locator('.topics-event')).toHaveCount(1)
+	await expect(history.locator('.topics-event')).toHaveAttribute('data-kind', 'decision')
+	await history.getByRole('button', { name: 'Show less' }).click()
+	await expect(history.locator('.topics-event')).toHaveCount(3)
 	await view.page.focus()
 	await page.keyboard.press('Escape')
 	await expect(view.page).toHaveCount(0)
@@ -143,22 +160,20 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	expect(page.url()).toBe(before)
 })
 
-test('references: a question shows its links under it; the topic shows References first beside the history, not in Live', async ({
+test('references: a question shows its links under it; the topic shows References after For you, not in Live', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--topic')
 	await expect(view.page).toBeVisible()
-	// The topic's material: the first section beside the history, before For you (D33 C, §9 ruling 132),
-	// web links clickable, documents as text.
-	const side = view.page.locator('.topics-page-side')
+	// The topic's material: its own section right after For you (D37), web links clickable, documents as text.
+	const side = view.page.locator('.topics-page-body')
 	const references = side.getByRole('list', { name: 'References' })
-	await expect(side.locator('.topics-heading').first()).toContainText('References')
 	await expect(references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()
 	await expect(references).toContainText('Údržba & Servis – specifikace')
 	await expect(references.getByRole('link', { name: 'Údržba & Servis – specifikace' })).toHaveCount(0)
 	const refs = await references.boundingBox()
-	const forYou = await side.locator('.topics-heading', { hasText: 'For you' }).boundingBox()
-	expect(refs && forYou && refs.y + refs.height <= forYou.y + 1).toBe(true)
+	const forYou = await side.getByRole('region', { name: 'For you' }).boundingBox()
+	expect(refs && forYou && forYou.y + forYou.height <= refs.y + 1).toBe(true)
 	await expect(view.page.locator('.topics-link[data-kind="doc"], .topics-link[data-kind="url"]')).toHaveCount(0)
 	// A question's references sit right under it in For you; a click goes to main and the page stays.
 	const question = view.page.locator('.topics-question', { hasText: 'Žlutá v semaforu' })

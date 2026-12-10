@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
-import { mountTopics } from '../topics/Topics'
+import { type TopicsColumnProps, mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
 import { type SignalsFlow, mountSignals } from './Signals'
 import type { DockService } from './services'
@@ -78,6 +78,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
+		/** Proposals only (D37). */
+		proposal?: TopicsColumnProps['proposal']
 	}
 }
 
@@ -243,6 +245,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
+								...(topics?.proposal ? { proposal: topics.proposal } : {}),
 							}),
 					}
 				: {}),

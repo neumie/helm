@@ -1,9 +1,19 @@
 // The Topics column (D29 B, design-system §3.31): a Signals | Topics switch in the column header, one
-// filled tile per topic grouped by area, and a topic page over the terminals (history on the left,
-// what waits on Jakub and what is live on the right). Reads through TopicsService; the writes are
+// filled tile per topic grouped by area, and a topic page over the terminals (what waits on Jakub and what
+// is live first, the newest three history entries at the bottom with Show all; open as D37, page-layout.ts).
+// Reads through TopicsService; the writes are
 // Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask) and
 // Close / Pause / Resume / Reopen (TopicStatusActions.tsx). Closed topics fold under "N closed".
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TopicDetail, TopicEvent, TopicQuestion, TopicStatus, TopicSummary } from '../../shared-helm'
 import { Btn } from '../button'
@@ -17,6 +27,7 @@ import {
 	EVENT_GLYPH,
 	EVENT_WORD,
 	HISTORY_FILTERS,
+	HISTORY_PREVIEW,
 	STATUS_WORD,
 	TURN_GLYPH,
 	TURN_WORD,
@@ -25,6 +36,7 @@ import {
 	dayLabel,
 	eventsByDay,
 	filterEvents,
+	latestEvents,
 	openQuestions,
 	questionReferenceItems,
 	splitClosed,
@@ -32,7 +44,9 @@ import {
 	timeLabel,
 	topicReferenceItems,
 	topicsByArea,
+	whenLabel,
 } from './model'
+import { type TopicPageLayout, TopicPageLayoutContext } from './page-layout'
 import type { TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
 
@@ -48,6 +62,8 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** Proposals only (D37): the topic page's layout; production uses the recommended default. */
+	proposal?: { pageLayout?: TopicPageLayout }
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -131,6 +147,20 @@ function Heading({ children, count }: { children: ReactNode; count?: number }) {
 			<span>{children}</span>
 			{count === undefined ? null : <span className="topics-heading-count">{count}</span>}
 		</h3>
+	)
+}
+
+function Section({
+	title,
+	count,
+	className,
+	children,
+}: { title: string; count?: number; className?: string; children: ReactNode }) {
+	return (
+		<section className={`topics-section${className ? ` ${className}` : ''}`} aria-label={title}>
+			<Heading count={count}>{title}</Heading>
+			{children}
+		</section>
 	)
 }
 
@@ -222,7 +252,6 @@ function QuestionList({
 	links: TopicLinks
 	onAnswer?(question: TopicQuestion, text: string): Promise<string | null>
 }) {
-	if (questions.length === 0) return <p className="topics-empty">None.</p>
 	return (
 		<ol className="topics-questions">
 			{questions.map(question => (
@@ -254,6 +283,36 @@ function QuestionList({
 	)
 }
 
+/**
+ * A worktree's Okena column in the tile's words (§9 ruling 133): `You` (Human, Jakub's move) and `Agent`
+ * with their glyphs, the ActivityIndicator while its agent works; the other columns by name, dim. The
+ * Okena column itself is the tooltip.
+ */
+function WorktreeState({ worktree }: { worktree: TopicDetail['live']['worktrees'][number] }) {
+	const turn = worktree.working ? 'agent' : worktree.columnTurn
+	const title = worktree.column ? `Okena: ${worktree.column}` : undefined
+	if (turn === 'jakub' || turn === 'agent')
+		return (
+			<TopicAgentLabel
+				turn={turn}
+				text={TURN_WORD[turn]}
+				title={title}
+				working={worktree.working}
+				glyph={<TurnMark turn={turn} />}
+				className="topics-link-state"
+			/>
+		)
+	return (
+		<span className="topics-link-state" title={title}>
+			{worktree.column ?? ''}
+		</span>
+	)
+}
+
+function liveCount(detail: TopicDetail): number {
+	return detail.live.worktrees.length + detail.live.pullRequests.length + detail.live.tasks.length
+}
+
 function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string): void }) {
 	const { worktrees, pullRequests, tasks } = detail.live
 	const rows: ReactNode[] = []
@@ -264,10 +323,7 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 					⎇
 				</span>
 				<span className="topics-link-label">{worktree.name}</span>
-				<span className="topics-link-state" data-attention={worktree.columnTurn === 'jakub' ? 'true' : undefined}>
-					{worktree.working ? '● ' : ''}
-					{worktree.column ?? ''}
-				</span>
+				<WorktreeState worktree={worktree} />
 				<span className="topics-link-detail">{[worktree.repo, worktree.branch].filter(Boolean).join(' · ')}</span>
 			</li>,
 		)
@@ -299,7 +355,7 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 		)
 	return (
 		<>
-			{rows.length === 0 ? <p className="topics-empty">Nothing live.</p> : <ul className="topics-links">{rows}</ul>}
+			{rows.length === 0 ? null : <ul className="topics-links">{rows}</ul>}
 			{detail.live.unavailable.length > 0 ? (
 				<p className="topics-empty">Not read: {detail.live.unavailable.join(', ')}</p>
 			) : null}
@@ -307,8 +363,25 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 	)
 }
 
+function EventRow({ event, when, links }: { event: TopicEvent; when: string; links: TopicLinks }) {
+	return (
+		<li className="topics-event" data-kind={event.kind}>
+			<span className="topics-event-time">{when}</span>
+			<span className="topics-event-glyph" title={EVENT_WORD[event.kind]} aria-hidden="true">
+				{EVENT_GLYPH[event.kind]}
+			</span>
+			<div className="topics-event-text">
+				<TopicText text={event.text} className={MD} links={links} />
+			</div>
+			<span className="topics-event-source">
+				{EVENT_WORD[event.kind]} · {event.source}
+			</span>
+		</li>
+	)
+}
+
 function Timeline({ events, now, links }: { events: readonly TopicEvent[]; now: number; links: TopicLinks }) {
-	if (events.length === 0) return <p className="topics-empty">Nothing yet.</p>
+	if (events.length === 0) return <p className="topics-empty">Nothing here yet.</p>
 	return (
 		<div className="topics-timeline">
 			{eventsByDay(events, now).map(group => (
@@ -316,18 +389,7 @@ function Timeline({ events, now, links }: { events: readonly TopicEvent[]; now: 
 					<div className="topics-day">{group.day}</div>
 					<ul className="topics-events">
 						{group.events.map(event => (
-							<li key={event.id} className="topics-event" data-kind={event.kind}>
-								<span className="topics-event-time">{timeLabel(event.at)}</span>
-								<span className="topics-event-glyph" title={EVENT_WORD[event.kind]} aria-hidden="true">
-									{EVENT_GLYPH[event.kind]}
-								</span>
-								<div className="topics-event-text">
-									<TopicText text={event.text} className={MD} links={links} />
-								</div>
-								<span className="topics-event-source">
-									{EVENT_WORD[event.kind]} · {event.source}
-								</span>
-							</li>
+							<EventRow key={event.id} event={event} when={timeLabel(event.at)} links={links} />
 						))}
 					</ul>
 				</div>
@@ -336,22 +398,78 @@ function Timeline({ events, now, links }: { events: readonly TopicEvent[]; now: 
 	)
 }
 
+/**
+ * The topic's history at the bottom of its page (D37): the newest three entries with when they happened, then
+ * Show all N, which unfolds every entry by day with the filters (All / Decisions / …). Show less folds it back.
+ */
+function History({ events, now, links }: { events: readonly TopicEvent[]; now: number; links: TopicLinks }) {
+	const [expanded, setExpanded] = useState(false)
+	const [filter, setFilter] = useState(0)
+	if (events.length === 0) return null
+	const more = events.length > HISTORY_PREVIEW
+	return (
+		<Section title="History" count={events.length} className="topics-history">
+			{expanded ? (
+				<>
+					<div className="topics-filter" role="tablist" aria-label="Show">
+						{HISTORY_FILTERS.map((item, index) => (
+							<button
+								key={item.label}
+								type="button"
+								role="tab"
+								aria-selected={index === filter}
+								className="column-switch-tab"
+								onClick={() => setFilter(index)}
+							>
+								{item.label}
+							</button>
+						))}
+					</div>
+					<Timeline events={filterEvents(events, filter)} now={now} links={links} />
+				</>
+			) : (
+				<ul className="topics-events topics-events-latest">
+					{latestEvents(events, HISTORY_PREVIEW).map(event => (
+						<EventRow key={event.id} event={event} when={whenLabel(event.at, now)} links={links} />
+					))}
+				</ul>
+			)}
+			{more ? (
+				<Btn
+					tone="ghost"
+					sm
+					className="topics-history-toggle"
+					ariaExpanded={expanded}
+					onClick={() => {
+						setExpanded(value => !value)
+						setFilter(0)
+					}}
+				>
+					{expanded ? 'Show less' : `Show all ${events.length}`}
+				</Btn>
+			) : null}
+		</Section>
+	)
+}
+
 function TopicPage({
 	summary,
 	service,
 	now,
 	mod,
+	layout,
 	onClose,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
+	layout: TopicPageLayout
 	onClose(): void
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
 	const [problem, setProblem] = useState<string | null>(null)
-	const [filter, setFilter] = useState(0)
+	const [scrolled, setScrolled] = useState(false)
 	const pageRef = useRef<HTMLElement>(null)
 	const slug = summary.slug
 	const updatedAt = summary.updatedAt
@@ -368,11 +486,10 @@ function TopicPage({
 	useEffect(() => {
 		void load()
 	}, [load, updatedAt, observedAt])
-	// A new topic starts unread, on All, with the keys in the page.
+	// A new topic starts unread, with the keys in the page.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once per opened topic (slug)
 	useEffect(() => {
 		setDetail(null)
-		setFilter(0)
 		pageRef.current?.focus({ preventScroll: true })
 	}, [slug])
 	const shown = detail?.slug === slug ? detail : null
@@ -411,16 +528,70 @@ function TopicPage({
 	)
 	// Links in topic text go to main like the pull request links (TopicsMain.open checks them again).
 	const links = useMemo<TopicLinks>(() => ({ open }), [open])
-	const events = shown ? filterEvents(shown.events, filter) : []
-	// Material to read before answering (web links, meetings, vault documents), never hidden in Live:
-	// the first section beside the history, before For you (D33 C, §9 ruling 132).
+	// What waits on Jakub and what is live is the page (D37): a section only when it has something. The
+	// topic's references (web links, meetings, vault documents) follow For you, as on the phone.
+	const forYou = shown ? openQuestions(shown, 'jakub') : []
+	const forOthers = shown ? openQuestions(shown, 'others') : []
 	const references = shown ? topicReferenceItems(shown.links) : []
+	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
+	const decisions = shown?.decisions ?? []
+	const forYouSection =
+		forYou.length > 0 ? (
+			<Section key="for-you" title="For you" count={forYou.length} className="topics-for-you">
+				<QuestionList questions={forYou} now={now} mod={mod} onAnswer={answer} links={links} />
+			</Section>
+		) : null
+	const referencesSection =
+		references.length > 0 ? (
+			<Section key="references" title="References" count={references.length}>
+				<TopicReferences items={references} className="topics-references-list" links={links} label="References" />
+			</Section>
+		) : null
+	const othersSection =
+		forOthers.length > 0 ? (
+			<Section key="others" title="Waiting on others" count={forOthers.length}>
+				<QuestionList questions={forOthers} now={now} mod={mod} links={links} />
+			</Section>
+		) : null
+	const liveSection =
+		shown && live ? (
+			<Section key="live" title="Live" count={liveCount(shown)}>
+				<LiveList detail={shown} onOpen={open} />
+			</Section>
+		) : null
+	const decisionsSection =
+		decisions.length > 0 ? (
+			<Section key="decisions" title="Decisions" count={decisions.length}>
+				<ul className="topics-decisions">
+					{decisions.map(decision => (
+						<li key={decision.id} className="topics-decision">
+							<span className="topics-decision-mark" aria-hidden="true">
+								✓
+							</span>
+							<div className="topics-decision-text">
+								<TopicText text={decision.text} className={MD} links={links} />
+							</div>
+							<span className="topics-decision-meta">
+								{[dayLabel(decision.at, now), decision.by, decision.source].filter(Boolean).join(' · ')}
+							</span>
+						</li>
+					))}
+				</ul>
+			</Section>
+		) : null
+	const rail = layout === 'rail' && (referencesSection !== null || liveSection !== null)
+	const empty = [forYouSection, referencesSection, othersSection, liveSection, decisionsSection].every(
+		section => section === null,
+	)
 	return (
 		<section
 			ref={pageRef}
 			className="topics-page"
+			data-layout={layout}
+			data-scrolled={scrolled ? 'true' : undefined}
 			aria-label={view.title}
 			tabIndex={-1}
+			onScroll={event => setScrolled(event.currentTarget.scrollTop > 0)}
 			onKeyDown={event => {
 				if (event.key !== 'Escape' || event.defaultPrevented) return
 				event.preventDefault()
@@ -428,14 +599,25 @@ function TopicPage({
 				onClose()
 			}}
 		>
-			<header className="topics-page-head">
-				<div className="topics-page-title">
+			<div className="topics-page-bar">
+				<div className="topics-page-bar-inner">
 					<Btn tone="quiet" sm onClick={onClose}>
 						Back
 					</Btn>
-					<h2>{view.title}</h2>
-					{view.area ? <span className="topics-dim">{view.area}</span> : null}
-					<span className="topics-page-turn-wrap">
+					<span className="topics-title-fill" />
+					<TopicStatusControls
+						status={view.status}
+						pending={pending}
+						problem={statusProblem}
+						onChange={to => void setStatus(to)}
+						className="topics-status-actions"
+					/>
+				</div>
+			</div>
+			<div className="topics-page-inner">
+				<header className="topics-page-head">
+					<h2 className="topics-page-name">{view.title}</h2>
+					<p className="topics-page-meta">
 						<TopicAgentLabel
 							turn={view.turn.turn}
 							text={view.turn.text}
@@ -446,102 +628,65 @@ function TopicPage({
 						{view.status === 'paused' && view.turn.text !== 'Paused' ? (
 							<span className="topics-dim"> · Paused</span>
 						) : null}
-					</span>
-					<TopicStatusControls
-						status={view.status}
-						pending={pending}
-						problem={statusProblem}
-						onChange={to => void setStatus(to)}
-						className="topics-status-actions"
-					/>
-				</div>
-				{view.state ? <TopicState text={view.state} className={MD} links={links} /> : null}
-				{view.next ? (
-					<div className="topics-next">
-						<span className="topics-next-label">Next</span>
-						<TopicText text={view.next} className={MD} links={links} />
-					</div>
-				) : null}
-				{view.waitingOn ? (
-					<p className="topics-next">
-						<span className="topics-next-label">Waiting on</span>
-						<span>{view.waitingOn}</span>
+						{view.area ? <span className="topics-dim"> · {view.area}</span> : null}
+					</p>
+					{view.state ? <TopicState text={view.state} className={MD} links={links} /> : null}
+					{view.next || view.waitingOn ? (
+						<dl className="topics-facts">
+							{view.next ? (
+								<div className="topics-next">
+									<dt className="topics-next-label">Next</dt>
+									<dd>
+										<TopicText text={view.next} className={MD} links={links} />
+									</dd>
+								</div>
+							) : null}
+							{view.waitingOn ? (
+								<div className="topics-next">
+									<dt className="topics-next-label">Waiting on</dt>
+									<dd>{view.waitingOn}</dd>
+								</div>
+							) : null}
+						</dl>
+					) : null}
+				</header>
+				{problem && !shown ? (
+					<p className="topics-page-problem" role="alert">
+						{problem}
 					</p>
 				) : null}
-			</header>
-			{problem && !shown ? (
-				<p className="topics-page-problem" role="alert">
-					{problem}
-				</p>
-			) : null}
-			{shown ? (
-				<div className="topics-page-cols">
-					<div className="topics-page-main">
-						<div className="topics-filter" role="tablist" aria-label="History">
-							{HISTORY_FILTERS.map((item, index) => (
-								<button
-									key={item.label}
-									type="button"
-									role="tab"
-									aria-selected={index === filter}
-									className="column-switch-tab"
-									onClick={() => setFilter(index)}
-								>
-									{item.label}
-								</button>
-							))}
-						</div>
-						<Timeline events={events} now={now} links={links} />
-					</div>
-					<div className="topics-page-side">
-						{references.length > 0 ? (
-							<>
-								<Heading count={references.length}>References</Heading>
-								<TopicReferences
-									items={references}
-									className="topics-references-list"
-									links={links}
-									label="References"
-								/>
-							</>
-						) : null}
-						<Heading count={openQuestions(shown, 'jakub').length}>For you</Heading>
-						<QuestionList
-							questions={openQuestions(shown, 'jakub')}
-							now={now}
-							mod={mod}
-							onAnswer={answer}
-							links={links}
-						/>
-						<Heading count={openQuestions(shown, 'others').length}>Waiting on others</Heading>
-						<QuestionList questions={openQuestions(shown, 'others')} now={now} mod={mod} links={links} />
-						<Heading>Live</Heading>
-						<LiveList detail={shown} onOpen={open} />
-						<Heading count={shown.decisions.length}>Decisions</Heading>
-						{shown.decisions.length === 0 ? (
-							<p className="topics-empty">None yet.</p>
+				{shown ? (
+					<>
+						{rail ? (
+							<div className="topics-page-body" data-rail="true">
+								<div className="topics-page-primary">
+									{forYouSection}
+									{othersSection}
+									{decisionsSection}
+								</div>
+								<div className="topics-page-rail">
+									{referencesSection}
+									{liveSection}
+								</div>
+							</div>
 						) : (
-							<ul className="topics-decisions">
-								{shown.decisions.map(decision => (
-									<li key={decision.id} className="topics-decision">
-										<span className="topics-decision-mark" aria-hidden="true">
-											✓
-										</span>
-										<div className="topics-decision-text">
-											<TopicText text={decision.text} className={MD} links={links} />
-										</div>
-										<span className="topics-decision-meta">
-											{[dayLabel(decision.at, now), decision.by, decision.source].filter(Boolean).join(' · ')}
-										</span>
-									</li>
-								))}
-							</ul>
+							<div className="topics-page-body">
+								{forYouSection}
+								{referencesSection}
+								{othersSection}
+								{liveSection}
+								{decisionsSection}
+							</div>
 						)}
-					</div>
-				</div>
-			) : problem ? null : (
-				<p className="topics-page-problem topics-dim">Reading…</p>
-			)}
+						{empty ? (
+							<p className="topics-page-quiet topics-dim">No open questions, nothing live and no decisions yet.</p>
+						) : null}
+						<History events={shown.events} now={now} links={links} />
+					</>
+				) : problem ? null : (
+					<p className="topics-page-problem topics-dim">Reading…</p>
+				)}
+			</div>
 		</section>
 	)
 }
@@ -554,7 +699,10 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
+	proposal,
 }: TopicsColumnProps) {
+	const contextLayout = useContext(TopicPageLayoutContext)
+	const pageLayout = proposal?.pageLayout ?? contextLayout
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
@@ -654,7 +802,15 @@ export function TopicsColumn({
 				) : null}
 			</div>
 			{openSummary ? (
-				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+				<TopicPage
+					key={openSummary.slug}
+					summary={openSummary}
+					service={service}
+					now={now}
+					mod={mod}
+					layout={pageLayout}
+					onClose={close}
+				/>
 			) : null}
 		</section>
 	)

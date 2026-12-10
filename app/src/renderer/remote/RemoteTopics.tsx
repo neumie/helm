@@ -1,19 +1,29 @@
 // The Topics destination of Helm Remote (docs/remote/topics-v1.md; D29 phone B): one filled tile per
-// topic grouped by area, a tile opens the topic as a pushed page with Back and an Overview / History
-// switch; from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
+// topic grouped by area, a tile opens the topic as a pushed page with Back: what waits on Jakub and what is
+// live first, the newest three history entries at the bottom with Show all (open as D37); from 800px the tiles are a 320px column and the open topic sits beside them, like Signals
 // (§9 ruling 126). Topic text is untrusted Markdown, rendered by the desktop's one component
 // (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+	type MutableRefObject,
+	type Ref,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/TopicAgent.js'
 import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
-import { STATUS_WORD, closedLabel, questionReferenceItems } from '../topics/model.js'
+import { HISTORY_PREVIEW, STATUS_WORD, closedLabel, latestEvents, questionReferenceItems } from '../topics/model.js'
+import { TopicPageLayoutContext } from '../topics/page-layout.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
@@ -325,6 +335,31 @@ function Answer({
 	)
 }
 
+/**
+ * A worktree's Okena column in the tile's words (§9 ruling 133): `You` while it sits in Human, `Agent` with the
+ * ActivityIndicator while its agent works; other columns by name. The Okena column is the tooltip.
+ */
+function RemoteWorktreeState({ worktree }: { worktree: RemoteTopicDetail['worktrees'][number] }) {
+	const title = worktree.column ? `Okena: ${worktree.column}` : undefined
+	if (worktree.working || worktree.attention) {
+		const turn = worktree.working ? 'agent' : 'jakub'
+		return (
+			<>
+				{' · '}
+				<TopicAgentLabel
+					turn={turn}
+					text={TOPIC_TURN_WORD[turn]}
+					title={title}
+					working={worktree.working}
+					glyph={<TurnGlyph turn={turn} />}
+					className="remote-topic-turn"
+				/>
+			</>
+		)
+	}
+	return worktree.column ? <span title={title}> · {worktree.column}</span> : null
+}
+
 function Overview({
 	topic,
 	state,
@@ -365,7 +400,9 @@ function Overview({
 			)}
 			{forYou.length > 0 && (
 				<section className="remote-topic-block" aria-label="For you">
-					<h3 className="remote-section-heading">For you</h3>
+					<h3 className="remote-section-heading">
+						For you <span className="remote-topic-count">{forYou.length}</span>
+					</h3>
 					<ul className="remote-topic-questions">
 						{forYou.map(question => (
 							<li key={question.id} data-question={question.id}>
@@ -393,13 +430,17 @@ function Overview({
 			)}
 			{references.length > 0 && (
 				<section className="remote-topic-block" aria-label="References">
-					<h3 className="remote-section-heading">References</h3>
+					<h3 className="remote-section-heading">
+						References <span className="remote-topic-count">{references.length}</span>
+					</h3>
 					<TopicReferences items={references} className="remote-topic-references" links="anchor" label="References" />
 				</section>
 			)}
 			{forOthers.length > 0 && (
 				<section className="remote-topic-block" aria-label="Waiting on others">
-					<h3 className="remote-section-heading">Waiting on others</h3>
+					<h3 className="remote-section-heading">
+						Waiting on others <span className="remote-topic-count">{forOthers.length}</span>
+					</h3>
 					<ul className="remote-topic-questions">
 						{forOthers.map(question => (
 							<li key={question.id}>
@@ -425,7 +466,9 @@ function Overview({
 			)}
 			{(live > 0 || topic.unavailable.length > 0) && (
 				<section className="remote-topic-block" aria-label="Live">
-					<h3 className="remote-section-heading">Live</h3>
+					<h3 className="remote-section-heading">
+						Live <span className="remote-topic-count">{live}</span>
+					</h3>
 					<ul className="remote-topic-live">
 						{topic.worktrees.map(worktree => (
 							<li key={`w:${worktree.repo}:${worktree.branch}`}>
@@ -437,10 +480,7 @@ function Overview({
 									<span className="remote-topic-dim">
 										{' '}
 										· {worktree.repo}
-										{worktree.column && (
-											<span data-attention={worktree.attention || undefined}> · {worktree.column}</span>
-										)}
-										{worktree.working ? ' · working' : ''}
+										<RemoteWorktreeState worktree={worktree} />
 									</span>
 								</span>
 							</li>
@@ -481,7 +521,9 @@ function Overview({
 			)}
 			{topic.decisions.length > 0 && (
 				<section className="remote-topic-block" aria-label="Decisions">
-					<h3 className="remote-section-heading">Decisions</h3>
+					<h3 className="remote-section-heading">
+						Decisions <span className="remote-topic-count">{topic.decisions.length}</span>
+					</h3>
 					<ul className="remote-topic-decisions">
 						{topic.decisions.map((decision, index) => (
 							<li key={`${decision.at}:${index}`}>
@@ -504,48 +546,90 @@ function Overview({
 	)
 }
 
-function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
-	const [filter, setFilter] = useState(0)
-	const days = remoteTopicHistory(topic.events, filter, now)
+function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]; when: string }) {
 	return (
-		<>
-			<fieldset className="remote-topic-filters" aria-label="Show">
-				{TOPIC_HISTORY_FILTERS.map((item, index) => (
-					<button
-						key={item.label}
-						type="button"
-						className="remote-topic-filter"
-						aria-pressed={filter === index}
-						onClick={() => setFilter(index)}
-					>
-						{item.label}
-					</button>
-				))}
-			</fieldset>
-			{days.length === 0 && <p className="remote-note">Nothing here yet.</p>}
-			{days.map(day => (
-				<section key={day.day} className="remote-topic-day" aria-label={day.day}>
-					<h3 className="remote-section-heading">{day.day}</h3>
-					<ul className="remote-topic-events">
-						{day.events.map(event => (
-							<li key={event.id}>
-								<span className="remote-topic-event-time">{topicClock(event.at)}</span>
-								<span className="remote-topic-event-glyph" aria-hidden="true">
-									{TOPIC_EVENT_GLYPH[event.kind]}
-								</span>
-								<div className="remote-topic-event-text">
-									<TopicText text={event.text} className={MD} links="anchor" />
-									<span className="remote-topic-dim">
-										{TOPIC_EVENT_WORD[event.kind]}
-										{event.source ? ` · ${event.source}` : ''}
-									</span>
-								</div>
-							</li>
+		<li>
+			<span className="remote-topic-event-time">{when}</span>
+			<span className="remote-topic-event-glyph" aria-hidden="true">
+				{TOPIC_EVENT_GLYPH[event.kind]}
+			</span>
+			<div className="remote-topic-event-text">
+				<TopicText text={event.text} className={MD} links="anchor" />
+				<span className="remote-topic-dim">
+					{TOPIC_EVENT_WORD[event.kind]}
+					{event.source ? ` · ${event.source}` : ''}
+				</span>
+			</div>
+		</li>
+	)
+}
+
+/**
+ * History at the bottom of the topic page (D37): the newest three entries with when they happened, then
+ * Show all N, which unfolds every day with the filters; Show less folds it back.
+ */
+function History({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
+	const [expanded, setExpanded] = useState(false)
+	const [filter, setFilter] = useState(0)
+	if (topic.events.length === 0) return null
+	const days = expanded ? remoteTopicHistory(topic.events, filter, now) : []
+	const when = (iso: string) => {
+		const day = topicDay(iso, now)
+		return day === 'Today' ? topicClock(iso) : day
+	}
+	return (
+		<section className="remote-topic-block remote-topic-history" aria-label="History">
+			<h3 className="remote-section-heading">
+				History <span className="remote-topic-count">{topic.events.length}</span>
+			</h3>
+			{expanded ? (
+				<>
+					<fieldset className="remote-topic-filters" aria-label="Show">
+						{TOPIC_HISTORY_FILTERS.map((item, index) => (
+							<button
+								key={item.label}
+								type="button"
+								className="remote-topic-filter"
+								aria-pressed={filter === index}
+								onClick={() => setFilter(index)}
+							>
+								{item.label}
+							</button>
 						))}
-					</ul>
-				</section>
-			))}
-		</>
+					</fieldset>
+					{days.length === 0 && <p className="remote-note">Nothing here yet.</p>}
+					{days.map(day => (
+						<section key={day.day} className="remote-topic-day" aria-label={day.day}>
+							<h4 className="remote-topic-day-heading">{day.day}</h4>
+							<ul className="remote-topic-events">
+								{day.events.map(event => (
+									<EventItem key={event.id} event={event} when={topicClock(event.at)} />
+								))}
+							</ul>
+						</section>
+					))}
+				</>
+			) : (
+				<ul className="remote-topic-events remote-topic-events-latest">
+					{latestEvents(topic.events, HISTORY_PREVIEW).map(event => (
+						<EventItem key={event.id} event={event} when={when(event.at)} />
+					))}
+				</ul>
+			)}
+			{topic.events.length > HISTORY_PREVIEW && (
+				<Btn
+					tone="ghost"
+					className="remote-topic-history-toggle"
+					ariaExpanded={expanded}
+					onClick={() => {
+						setExpanded(value => !value)
+						setFilter(0)
+					}}
+				>
+					{expanded ? 'Show less' : `Show all ${topic.events.length}`}
+				</Btn>
+			)}
+		</section>
 	)
 }
 
@@ -568,7 +652,7 @@ function TopicPage({
 	onBack: () => void
 	headingRef: Ref<HTMLHeadingElement>
 }) {
-	const [view, setView] = useState<'overview' | 'history'>('overview')
+	const layout = useContext(TopicPageLayoutContext)
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
 	const statusControls = topic ? (
 		<TopicStatusControls
@@ -586,7 +670,7 @@ function TopicPage({
 	const turn = topic?.turn ?? summary?.turn ?? 'idle'
 	const turnText = topic?.turnText ?? summary?.turnText ?? ''
 	return (
-		<section className="remote-topic-page" aria-label={title}>
+		<section className="remote-topic-page" data-layout={layout === 'grouped' ? 'grouped' : 'column'} aria-label={title}>
 			<header className="remote-topic-page-header">
 				<IconBtn className="remote-back" label="Back to topics" onClick={onBack}>
 					{GLYPH.back}
@@ -611,20 +695,6 @@ function TopicPage({
 						{topic?.area ? <span className="remote-topic-dim"> · {topic.area}</span> : null}
 					</p>
 					{statusControls}
-					<div className="remote-topic-views" role="tablist" aria-label="Topic">
-						{(['overview', 'history'] as const).map(item => (
-							<button
-								key={item}
-								type="button"
-								role="tab"
-								className="remote-topic-filter"
-								aria-selected={view === item}
-								onClick={() => setView(item)}
-							>
-								{item === 'overview' ? 'Overview' : 'History'}
-							</button>
-						))}
-					</div>
 					{error && (
 						<p className="remote-note remote-topic-error">
 							{error}{' '}
@@ -636,11 +706,10 @@ function TopicPage({
 						</p>
 					)}
 					{topic ? (
-						view === 'overview' ? (
+						<>
 							<Overview topic={topic} state={state} controller={controller} now={now} />
-						) : (
 							<History topic={topic} now={now} />
-						)
+						</>
 					) : (
 						!error && <p className="remote-note">Reading the topic…</p>
 					)}
