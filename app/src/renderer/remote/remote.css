@@ -34,7 +34,8 @@ body.remote-page {
 	min-height: 0;
 	display: grid;
 	grid-template-columns: 320px minmax(0, 1fr);
-	grid-template-rows: minmax(0, 1fr);
+	/* The second row is the bottom tab bar (§9 ruling 131); empty while it is hidden. */
+	grid-template-rows: minmax(0, 1fr) auto;
 	background: var(--pane);
 	color: var(--text-0);
 	font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif);
@@ -2490,22 +2491,19 @@ body.remote-page {
 	color: var(--text-0);
 	font-weight: 600;
 }
-/* The state (TopicState): a readable measure, folded like the desktop (D30). */
+/* The state (TopicState): a readable measure, folded like the desktop (D30 A, §9 ruling 129). */
 .remote-topic-md-state {
 	max-width: 66ch;
 	color: var(--text-0);
 	font-size: calc(16px * var(--ui-scale, 1));
 	line-height: 1.5;
 }
-.remote-topic-md-state[data-fold="lines"][data-folded="true"] .remote-topic-md-state-body {
+.remote-topic-md-state[data-folded="true"] .remote-topic-md-state-body {
 	max-height: 12em;
 	overflow: hidden;
 }
-.remote-topic-md-state[data-fold="lines"][data-folded="true"][data-overflows="true"] .remote-topic-md-state-body {
+.remote-topic-md-state[data-folded="true"][data-overflows="true"] .remote-topic-md-state-body {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
-}
-.remote-topic-md-state[data-fold="first"][data-folded="true"] .remote-topic-md > :not(:first-child) {
-	display: none;
 }
 .remote-topic-md-state .remote-topic-md-state-toggle {
 	margin: 4px 0 0 -8px;
@@ -2527,8 +2525,8 @@ body.remote-page {
 	color: var(--text-1);
 	overflow-wrap: anywhere;
 }
-/* References (D33): a question's `--link`s under its text, the topic's web references at the top
-   (section, default), in the facts (row) or after For you (side). Each link is a 44px touch row (the
+/* References (D33 C, §9 ruling 132): a question's `--link`s under its text, the topic's web references
+   in their own section after For you. Each link is a 44px touch row (the
    link's hit area stretches over the whole row), the label in the accent, the host dim; the whole
    address is the tooltip. A new tab, no opener/referrer. */
 .remote-topic-references,
@@ -2551,19 +2549,6 @@ body.remote-page {
 	min-height: 44px;
 	font-size: calc(13px * var(--ui-scale, 1));
 	line-height: 1.4;
-}
-.remote-topic-references[data-inline="true"] {
-	display: flex;
-	flex-wrap: wrap;
-	column-gap: 12px;
-}
-.remote-topic-references[data-inline="true"] .remote-topic-references-item {
-	gap: 4px;
-	min-height: 0;
-	font-size: inherit;
-}
-.remote-topic-references[data-inline="true"] .remote-topic-references-detail {
-	display: none;
 }
 .remote-topic-references-glyph,
 .remote-topic-question-links-glyph {
@@ -2752,39 +2737,40 @@ a.remote-topic-question-links-label::after {
 	}
 }
 
-/* ---------- D32 proposal only: bottom tab bar (RemoteTabBar.tsx; Proposals / D32 Remote tab bar) ---------- */
-/* A second grid row under every destination, so nothing scrolls under it and no content moves. */
-.remote-workspace[data-tab-bar] {
-	grid-template-rows: minmax(0, 1fr) auto;
-}
-.remote-workspace[data-tab-bar] .remote-usage {
+/* ---------- Bottom tab bar (RemoteTabBar.tsx; D32 B, §9 ruling 131) ---------- */
+/* A second grid row under every destination, so nothing scrolls under it and no content moves: the
+ * composer's frosted capsule, floating above the home indicator, the current section on a raised pill. */
+.remote-workspace .remote-usage {
 	padding-bottom: 8px;
 }
 .remote-tab-bar {
 	grid-row: 2;
 	grid-column: 1 / -1;
 	min-width: 0;
-	padding-bottom: env(safe-area-inset-bottom, 0px);
-	background: var(--chrome);
-	box-shadow: inset 0 1px 0 var(--hairline);
+	padding: 8px 16px max(8px, env(safe-area-inset-bottom, 0px));
 }
-/* A conversation keeps the whole phone for reading and its composer. */
-@media (max-width: 799px) {
-	.remote-workspace[data-open="true"][data-tab="sessions"] .remote-tab-bar {
-		display: none;
-	}
+/* A conversation keeps the whole height for reading and its composer, at every width. */
+.remote-workspace[data-open="true"][data-tab="sessions"] .remote-tab-bar {
+	display: none;
 }
 .remote-tab-bar-items {
+	position: relative;
 	display: grid;
 	grid-auto-flow: column;
 	grid-auto-columns: minmax(0, 1fr);
-	max-width: 800px;
+	max-width: 480px;
 	margin: 0 auto;
+	padding: 4px;
+	border-radius: var(--radius-capsule);
+	background: color-mix(in srgb, var(--chrome) 68%, transparent);
+	-webkit-backdrop-filter: blur(12px);
+	backdrop-filter: blur(12px);
+	box-shadow: inset 0 0 0 1px var(--hairline), inset 0 1px 0 var(--hairline-strong);
 }
 .remote-tab {
 	position: relative;
 	min-width: 0;
-	min-height: 52px;
+	min-height: 48px;
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -2792,6 +2778,7 @@ a.remote-topic-question-links-label::after {
 	gap: 4px;
 	padding: 6px 4px;
 	border: none;
+	border-radius: var(--radius-capsule);
 	background: transparent;
 	color: var(--text-2);
 	font: inherit;
@@ -2802,7 +2789,8 @@ a.remote-topic-question-links-label::after {
 	transition: color var(--motion-state) var(--ease-out), background-color var(--motion-state) var(--ease-out);
 }
 .remote-tab[aria-current="page"] {
-	color: var(--accent-text);
+	background: var(--fill-raised);
+	color: var(--text-0);
 }
 .remote-tab:focus-visible {
 	outline: 2px solid var(--accent);
@@ -2836,48 +2824,4 @@ a.remote-topic-question-links-label::after {
 	.remote-tab:hover {
 		color: var(--text-0);
 	}
-}
-
-/* capsule: the composer's frosted capsule, floating above the home indicator. */
-.remote-tab-bar[data-variant="capsule"] {
-	padding: 8px 16px max(8px, env(safe-area-inset-bottom, 0px));
-	background: transparent;
-	box-shadow: none;
-}
-.remote-tab-bar[data-variant="capsule"] .remote-tab-bar-items {
-	position: relative;
-	max-width: 480px;
-	padding: 4px;
-	border-radius: var(--radius-capsule);
-	background: color-mix(in srgb, var(--chrome) 68%, transparent);
-	-webkit-backdrop-filter: blur(12px);
-	backdrop-filter: blur(12px);
-	box-shadow: inset 0 0 0 1px var(--hairline), inset 0 1px 0 var(--hairline-strong);
-}
-.remote-tab-bar[data-variant="capsule"] .remote-tab {
-	min-height: 48px;
-	border-radius: var(--radius-capsule);
-}
-.remote-tab-bar[data-variant="capsule"] .remote-tab[aria-current="page"] {
-	background: var(--fill-raised);
-	color: var(--text-0);
-}
-
-/* text: words only, the selected one on a raised pill (the desktop column switch's tabs). */
-.remote-tab-bar[data-variant="text"] {
-	padding: 4px 8px max(4px, env(safe-area-inset-bottom, 0px));
-}
-.remote-tab-bar[data-variant="text"] .remote-tab {
-	min-height: 44px;
-	flex-direction: row;
-	gap: 6px;
-	border-radius: var(--radius-touch);
-	font-size: calc(13px * var(--ui-scale, 1));
-}
-.remote-tab-bar[data-variant="text"] .remote-tab[aria-current="page"] {
-	background: var(--fill-raised);
-	color: var(--text-0);
-}
-.remote-tab-bar[data-variant="text"] .remote-tab-count {
-	position: static;
 }

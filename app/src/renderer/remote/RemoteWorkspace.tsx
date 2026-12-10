@@ -32,7 +32,7 @@ import {
 } from './RemoteNavigationMenu.js'
 import { RemoteSessionMenu } from './RemoteSessionMenu.js'
 import { RemoteSignals, SIGNAL_HISTORY_KEY } from './RemoteSignals.js'
-import { RemoteTabBar, useRemoteTabBar } from './RemoteTabBar.js'
+import { RemoteTabBar } from './RemoteTabBar.js'
 import { RemoteTopics, TOPIC_HISTORY_KEY } from './RemoteTopics.js'
 import { RemoteUsagePanel } from './RemoteUsagePanel.js'
 import { RemoteHistoryController } from './history-controller.js'
@@ -292,8 +292,7 @@ function Workspace({
 	useEffect(() => {
 		if (!topicsAvailable && tabRef.current === 'topics') setTab('sessions')
 	}, [topicsAvailable])
-	// D32 proposal only: the bottom tab bar (null in production; see RemoteTabBar.tsx).
-	const tabBar = useRemoteTabBar()
+	// The bottom tab bar badges Topics where it is Jakub's move (D32 B, §9 ruling 131).
 	const topicsTurn = useMemo(
 		() => topics.state.response?.topics.filter(topic => topic.turn === 'jakub').length ?? 0,
 		[topics.state.response],
@@ -609,13 +608,7 @@ function Workspace({
 	}
 	return (
 		<RemoteSignalsCount.Provider value={signalsCount}>
-			<main
-				ref={workspaceRef}
-				className="remote-workspace"
-				data-open={!!session}
-				data-tab={tab}
-				data-tab-bar={tabBar ?? undefined}
-			>
+			<main ref={workspaceRef} className="remote-workspace" data-open={!!session} data-tab={tab}>
 				<aside
 					ref={directoryRef}
 					className="remote-directory"
@@ -812,16 +805,13 @@ function Workspace({
 							<p>Read and control the same Pi conversation without restarting its terminal.</p>
 						</section>
 					))}
-				{tabBar && (
-					<RemoteTabBar
-						variant={tabBar}
-						current={tab}
-						onSelect={chooseDestination}
-						signals={signalsAvailable}
-						topics={topicsAvailable}
-						topicsTurn={topicsTurn}
-					/>
-				)}
+				<RemoteTabBar
+					current={tab}
+					onSelect={chooseDestination}
+					signals={signalsAvailable}
+					topics={topicsAvailable}
+					topicsTurn={topicsTurn}
+				/>
 				{navigationOpen && (
 					<RemoteNavigationMenu
 						current={tab}

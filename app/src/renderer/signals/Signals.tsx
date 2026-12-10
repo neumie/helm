@@ -26,7 +26,6 @@ import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
-import { showToast } from '../toast'
 import { SignalsList } from './SignalsList'
 import {
 	type AgentMatch,
@@ -97,27 +96,7 @@ export interface SignalsColumnProps {
 	initialFlow?: SignalsFlow
 	/** Review fixtures only: the agent row whose detail is open on first render. */
 	initialDetail?: number
-	/** D27 proposal only (Proposals / D27 Quick answer feedback): see `AnswerFeedback`. */
-	answerFeedback?: AnswerFeedback
-	/** D31 proposal only (Proposals / D31 Topic questions in Signals): see `TopicQuestionsNote`. */
-	topicQuestions?: TopicQuestionsNote
 }
-
-/**
- * D27 (open, docs/plans/design-system/spec.md): how the detail panel shows an answer it sent. `note`
- * is today's: every quick answer goes busy, then a dim footer note and the row's receipt. `picked`
- * keeps the sent answer pressed with a receipt line under the answers; `answered` folds the answers
- * and the field into the answer given, with Answer again; `flash` flashes the pressed answer and
- * shows a toast. Jakub's pick keeps one and this prop goes.
- */
-export type AnswerFeedback = 'note' | 'picked' | 'answered' | 'flash'
-
-/**
- * D31 proposal only (Proposals / D31 Topic questions in Signals): Topic questions never list in
- * Signals; what Signals says about them. `hidden` (production): nothing. `line`: the closing line
- * adds `N in Topics`. `row`: one row above the sections, `N questions in Topics`. Both open Topics.
- */
-export type TopicQuestionsNote = 'hidden' | 'line' | 'row'
 
 /**
  * `send` (p), `new-agent` (n), `reply` (r on an agent ask), `links` (o on an ask with several links),
@@ -329,8 +308,6 @@ export function SignalsColumn({
 	initialSelected,
 	initialFlow = null,
 	initialDetail,
-	answerFeedback = 'note',
-	topicQuestions = 'hidden',
 }: SignalsColumnProps) {
 	const bridge = useSyncExternalStore(service.subscribe, service.getState)
 	const snapshot = useSyncExternalStore(dock.subscribe, dock.snapshot)
@@ -671,8 +648,6 @@ export function SignalsColumn({
 		const doc = column.ownerDocument
 		const dismiss = (event: PointerEvent): void => {
 			if (event.target instanceof Node && column.contains(event.target)) return
-			// A toast about this panel's answer (D27 flash) is read or dismissed, not a press away from it.
-			if (event.target instanceof Element && event.target.closest('#toasts')) return
 			setDetail(previous => (previous?.from === 'list' ? null : previous))
 		}
 		doc.addEventListener('pointerdown', dismiss, true)
@@ -730,7 +705,6 @@ export function SignalsColumn({
 				onRoute={route}
 				note={note}
 				apiRef={detailApi}
-				feedback={answerFeedback}
 				draft={answerDrafts.current.get(thread.id)}
 				onDraft={value => {
 					if (value) answerDrafts.current.set(thread.id, value)
@@ -763,28 +737,17 @@ export function SignalsColumn({
 	) : null
 	const topicCount = useMemo(() => topicQuestionCount(threads), [threads])
 	const openTopics = onSwitchColumn ? () => onSwitchColumn('topics') : undefined
+	// Topic questions never list here (D31 B, §9 ruling 130): the closing line counts them and opens Topics.
 	const topicsNote =
-		topicQuestions !== 'hidden' && topicCount > 0 && openTopics ? (
+		topicCount > 0 && openTopics ? (
 			<button
 				type="button"
-				className={`signals-list-btn signals-topics-${topicQuestions}`}
+				className="signals-list-btn signals-topics-line"
 				title="Questions for you live in their Topics"
 				onMouseDown={event => event.preventDefault()}
 				onClick={openTopics}
 			>
-				{topicQuestions === 'row' ? (
-					<>
-						<span className="signals-topics-glyph" aria-hidden="true">
-							?
-						</span>
-						{topicCount === 1 ? '1 question in Topics' : `${topicCount} questions in Topics`}
-						<span className="signals-topics-arrow" aria-hidden="true">
-							→
-						</span>
-					</>
-				) : (
-					`${topicCount} in Topics`
-				)}
+				{`${topicCount} in Topics`}
 			</button>
 		) : null
 	const doneLabel = `Done today ${allSections.doneToday}`
@@ -913,7 +876,6 @@ export function SignalsColumn({
 								done={doneButton}
 								filtered={filteredButton}
 								topics={topicsNote}
-								topicsPlace={topicQuestions === 'row' ? 'row' : 'line'}
 							/>
 						) : (
 							<p className="signals-placeholder">{bridge.error ?? 'Reading signals…'}</p>
@@ -2039,7 +2001,6 @@ function SignalDetail({
 	onRoute,
 	note: columnNote,
 	apiRef,
-	feedback,
 	draft,
 	onDraft,
 	onOpen,
@@ -2061,8 +2022,6 @@ function SignalDetail({
 	/** The column's own note (a reply's receipt lands there). */
 	note: string | null
 	apiRef: { current: DetailApi | null }
-	/** D27 proposal: how an answer sent from here shows (`note` today). */
-	feedback: AnswerFeedback
 	/** The unsent answer this thread's panel held when it last closed. */
 	draft: string | undefined
 	onDraft(value: string): void
@@ -2085,11 +2044,10 @@ function SignalDetail({
 		onDraft(value)
 	}
 	const [note, setNote] = useState<string | null>(null)
-	// D27: the answer this panel is sending, what became of the last one it sent, a flashed choice.
+	// The answer this panel is sending and what became of the last one it sent (D27 B, §9 ruling 128).
 	const [pending, setPending] = useState<string | null>(null)
 	const [outcome, setOutcome] = useState<AskReplyOutcome | null>(null)
 	const [again, setAgain] = useState(false)
-	const [flash, setFlash] = useState<{ index: number; at: number } | null>(null)
 	const focusField = useRef(false)
 	const field = useRef<HTMLTextAreaElement>(null)
 	const opening = useRef(false)
@@ -2102,13 +2060,12 @@ function SignalDetail({
 	}, [])
 	const facts = detailFacts(thread, snapshot, now)
 	const given = givenAnswer(thread, now, routing, pending, outcome)
-	// `answered`: the answers and the field fold into the answer given until Answer again (or `r`).
-	const folded = feedback === 'answered' && replyable && given !== null && !again
+	// The answers and the field fold into the answer given until Answer again (or `r`).
+	const folded = replyable && given !== null && !again
 	const digits = folded ? null : replyable ? detailDigits(thread) : thread.links.length > 0 ? 'links' : null
 	// Folding (or unfolding) unmounts the control that held the keys: hand them to what replaces it.
 	const givenRef = useRef<HTMLElement>(null)
 	useEffect(() => {
-		if (feedback !== 'answered') return
 		if (focusField.current && !folded) {
 			focusField.current = false
 			field.current?.focus({ preventScroll: true })
@@ -2117,13 +2074,13 @@ function SignalDetail({
 		const active = document.activeElement
 		const lost = active === null || active === document.body || !active.isConnected
 		if (folded && lost) givenRef.current?.focus({ preventScroll: true })
-	}, [feedback, folded])
+	}, [folded])
 	const answerAgain = (): void => {
 		focusField.current = true
 		setAgain(true)
 	}
 
-	const send = async (value: string, fromField: boolean, index?: number): Promise<void> => {
+	const send = async (value: string, fromField: boolean): Promise<void> => {
 		setNote(null)
 		const trimmed = value.trim()
 		// Only the send that set the answer in flight clears it: a refused second press leaves it.
@@ -2148,10 +2105,6 @@ function SignalDetail({
 		if (!result) return
 		setOutcome(result)
 		setAgain(false)
-		if (feedback === 'flash') {
-			if (index !== undefined) setFlash({ index, at: Date.now() })
-			showToast({ message: answerReceiptWords(result.how, result.agent), detail: `“${result.text}” · ${thread.title}` })
-		}
 	}
 	const openTextLink = useOpenTextLink(thread.id, service, text => {
 		if (alive.current) setNote(text)
@@ -2181,7 +2134,7 @@ function SignalDetail({
 		if (target.closest('textarea, input')) return false
 		const digit = Number(event.key)
 		if (event.key.length === 1 && Number.isInteger(digit) && digit >= 1 && digit <= PICK_MAX) {
-			if (digits === 'choices' && digit <= choices.length) void send(choices[digit - 1] ?? '', false, digit - 1)
+			if (digits === 'choices' && digit <= choices.length) void send(choices[digit - 1] ?? '', false)
 			else if (digits === 'links' && digit <= thread.links.length) void openLink(digit - 1)
 			else return false
 			return true
@@ -2206,47 +2159,30 @@ function SignalDetail({
 	useDetailApi(apiRef, key)
 
 	const age = formatAgo(now - Date.parse(thread.lastActivityAt))
-	// `picked` and `answered` say the receipt beside the answer, so the footer does not repeat it.
-	const besideAnswer = (feedback === 'picked' || feedback === 'answered') && given !== null
+	// The answer given says its receipt, so the footer does not repeat it.
+	const besideAnswer = given !== null
 	const status =
 		note ??
 		(routing ? routing.label : null) ??
 		(besideAnswer ? null : columnNote) ??
 		(replyable ? (folded ? null : where) : answer && !open ? 'Read and closed' : null)
 	const sending = routing !== null
-	const picked = feedback === 'picked' && given !== null ? given.text : null
 	const choiceButtons =
 		choices.length > 0 ? (
-			<fieldset
-				className="signals-detail-choices"
-				aria-label="Quick answers"
-				// `flash`: the pressed answer's flash ends (its animation, also the static one under reduced motion).
-				onAnimationEnd={feedback === 'flash' ? () => setFlash(null) : undefined}
-			>
-				{choices.map((choice, index) => {
-					const mine = picked !== null && choice === picked
-					const flashed = feedback === 'flash' && flash?.index === index
-					return (
-						<Btn
-							// biome-ignore lint/suspicious/noArrayIndexKey: quick answers are positional (1–6)
-							key={index}
-							sm
-							className={`signals-key signals-detail-choice${mine ? ` signals-detail-choice-${given?.phase}` : ''}${flashed ? ' signals-detail-choice-flash' : ''}`}
-							// `picked`: only the answer being sent shows busy; the others wait disabled.
-							busy={feedback === 'picked' ? sending && mine && given?.phase === 'sending' : sending}
-							disabled={feedback === 'picked' && sending && !mine}
-							ariaKeyShortcuts={String(index + 1)}
-							onClick={() => void send(choice, false, index)}
-						>
-							{mine && given?.phase === 'sent' ? (
-								<span className="signals-key-hint signals-detail-choice-check">✓</span>
-							) : (
-								<span className="signals-key-hint">{index + 1}</span>
-							)}{' '}
-							{choice}
-						</Btn>
-					)
-				})}
+			<fieldset className="signals-detail-choices" aria-label="Quick answers">
+				{choices.map((choice, index) => (
+					<Btn
+						// biome-ignore lint/suspicious/noArrayIndexKey: quick answers are positional (1–6)
+						key={index}
+						sm
+						className="signals-key signals-detail-choice"
+						busy={sending}
+						ariaKeyShortcuts={String(index + 1)}
+						onClick={() => void send(choice, false)}
+					>
+						<span className="signals-key-hint">{index + 1}</span> {choice}
+					</Btn>
+				))}
 			</fieldset>
 		) : null
 	return (
@@ -2311,7 +2247,6 @@ function SignalDetail({
 				) : (
 					choiceButtons
 				)}
-				{feedback === 'picked' && given ? <AnswerReceipt given={given} /> : null}
 				{replyable && !folded ? (
 					<label className="signals-prompt">
 						<span className="signals-field-label">Answer</span>
@@ -2367,7 +2302,7 @@ function SignalDetail({
 	)
 }
 
-/** D27: the answer an ask was given, as the detail panel shows it (`picked`, `answered`). */
+/** The answer an ask was given, as the detail panel shows it (D27 B, §9 ruling 128). */
 interface GivenAnswer {
 	text: string
 	/** `sending` while this panel's answer is in flight. */
@@ -2415,29 +2350,7 @@ function answerReceiptWords(how: AskReplyOutcome['how'] | null, agent: string | 
 
 const delivered = (how: GivenAnswer['how']): boolean => how === 'replied' || how === 'queued'
 
-/** D27 `picked`: one receipt line under the answers: `✓ Replied to signals-agent-asks · “Ano” · just now`. */
-function AnswerReceipt({ given }: { given: GivenAnswer }) {
-	const words =
-		given.phase === 'sending'
-			? `Sending “${given.text}”…`
-			: `${answerReceiptWords(given.how, given.agent)} · “${given.text}” · ${given.ago ?? ''}`
-	return (
-		<output
-			className="signals-detail-sent"
-			data-how={given.phase === 'sending' ? 'sending' : (given.how ?? undefined)}
-			title={words}
-		>
-			{given.phase === 'sent' && delivered(given.how) ? (
-				<span className="signals-receipt-mark" aria-hidden="true">
-					✓{' '}
-				</span>
-			) : null}
-			{words}
-		</output>
-	)
-}
-
-/** D27 `answered`: the answers and the field folded into the answer given, and Answer again. */
+/** The answers and the field folded into the answer given, and Answer again (D27 B, §9 ruling 128). */
 function AnswerGiven({
 	ref,
 	given,

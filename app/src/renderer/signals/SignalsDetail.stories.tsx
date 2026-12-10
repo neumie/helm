@@ -24,6 +24,13 @@ type Story = StoryObj<typeof SignalsWorkspace>
 /** The dispatcher's ask with quick answers, in the panel over the terminals. */
 export const Ask: Story = { name: 'Ask', args: { detail: 505 } }
 
+/**
+ * A quick answer pressed (D27 B, §9 ruling 128): 1.5 s after load “Ano” is pressed and the dock takes
+ * 0.7 s to type it in. The answers and the field fold into Your answer with its receipt (who it went
+ * to, when); Answer again (or `r`) brings them back. Reopening the panel still shows the answer given.
+ */
+export const AnswerGiven: Story = { name: 'Answer given', args: { detail: 505, autoAnswer: 1500, answerDelay: 700 } }
+
 /** An answer: no answer field; its Done button (or `d` from the list) closes it once read. */
 export const Answer: Story = { name: 'Answer', args: { detail: 601 } }
 
