@@ -1,7 +1,7 @@
 // Helm Remote's sections in a floating capsule at the bottom of the screen (D32 B, design-system §3.23,
 // §9 ruling 131), beside the navigation drawer, which keeps its section list. It reuses the drawer's
 // destinations, its Signals count and the same `chooseDestination`, so history entries, pushed pages and
-// deep links behave as from the drawer. Hidden while a phone conversation is open (remote.css).
+// deep links behave as from the drawer. Hidden while a conversation is open (remote.css).
 import { useContext } from 'react'
 import { iconElement } from '../icons/Icon.js'
 import { ICONS, type IconData } from '../icons/icons.js'

@@ -31,6 +31,15 @@ for (const variant of ['topics', 'high-contrast']) {
 	})
 }
 
+test('wide: the bar sits under the session list and hides once a conversation opens', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 844 })
+	await page.goto(story('sessions'))
+	const bar = page.getByRole('navigation', { name: 'Remote sections' })
+	await expect(bar).toBeVisible()
+	await page.locator('[data-session-key]').first().click()
+	await expect(bar).toBeHidden()
+})
+
 test('the bar is a floating capsule in its own row that never covers content', async ({ page }) => {
 	await page.setViewportSize(PHONE)
 	await page.goto('/iframe.html?id=views-helm-remote-topics--tiles&viewMode=story')

@@ -2749,11 +2749,9 @@ a.remote-topic-question-links-label::after {
 	min-width: 0;
 	padding: 8px 16px max(8px, env(safe-area-inset-bottom, 0px));
 }
-/* A conversation keeps the whole phone for reading and its composer. */
-@media (max-width: 799px) {
-	.remote-workspace[data-open="true"][data-tab="sessions"] .remote-tab-bar {
-		display: none;
-	}
+/* A conversation keeps the whole height for reading and its composer, at every width. */
+.remote-workspace[data-open="true"][data-tab="sessions"] .remote-tab-bar {
+	display: none;
 }
 .remote-tab-bar-items {
 	position: relative;
