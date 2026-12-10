@@ -297,6 +297,7 @@ test('topics waiting on others close their own area under a dim label and say on
 	await page.setViewportSize(PHONE)
 	await page.goto(story('tiles'))
 	const topics = page.getByRole('region', { name: 'Topics' })
+	await expect(topics.locator('section.remote-topic-closed')).toHaveCount(2)
 	await expect(topics.locator('section[aria-label="Topics waiting on others"]')).toHaveCount(0)
 	const order = await topics
 		.locator('section.remote-topic-closed')

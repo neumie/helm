@@ -431,6 +431,9 @@ export function createTerminalWorkspaceFixture(
 			for (const listener of ptyDataListeners) listener(id, data)
 		},
 		resize: () => {},
+		// No process table in a fixture: unknown, so the input-mode guard lets every report through. Browser tests
+		// replace it to play a shell or another program in front.
+		foreground: async () => null,
 		kill: id => {
 			for (const listener of ptyExitListeners) listener(id, 0)
 		},

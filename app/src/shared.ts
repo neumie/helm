@@ -47,7 +47,15 @@ export interface PtySpawnResult {
 	sessionId: string | null
 	/** Output already produced by a prestarted shell, replayed before live data. */
 	prelude?: string
+	/**
+	 * Restoring a session: `created` when dtach had to start a new shell under it (its master was gone, e.g. after
+	 * a reboot), `existing` when it attached to the live master. Absent for a new terminal.
+	 */
+	attached?: 'created' | 'existing'
 }
+
+/** Who has a terminal's foreground (main reads the process table): its shell itself, or another process group. */
+export type PtyForeground = { shell: boolean; pgid: number } | null
 
 /** Read-only eligibility for a controller-backed cross-profile terminal transfer. */
 export type TerminalTransferPreflight =
@@ -177,6 +185,8 @@ export interface PtyApi {
 	/** Binary strings preserve xterm's exact eight-bit packets; text stays UTF-8. */
 	write(id: number, data: string, binary?: boolean): void
 	resize(id: number, cols: number, rows: number): void
+	/** Who has the terminal's foreground now; null when unclear. Only the input-mode guard asks. */
+	foreground(id: number): Promise<PtyForeground>
 	/** Kills the pty AND its dtach session for real (explicit tab close). */
 	kill(id: number): void
 	onData(listener: (id: number, data: string) => void): () => void

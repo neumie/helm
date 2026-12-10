@@ -62,6 +62,8 @@ import * as sessions from './sessions'
 import {
 	AGENT_DOCK_IPC,
 	type PiAgentStatusIntegrationSnapshot,
+	type PtyForeground,
+	type PtySpawnResult,
 	SIGNALS_IPC,
 	TOPICS_IPC,
 	type TerminalPlacementCommitCommand,
@@ -84,6 +86,7 @@ import { SignalsAskResolver } from './signals-ask-resolver'
 import { SignalsMain, createSignalsDaemonRequest } from './signals-main'
 import { SignalsRemoteReplies } from './signals-remote-replies'
 import { isTabGroupColor } from './tab-group-colors'
+import { createForegroundProbe } from './terminal-foreground'
 import { TerminalPreferencesStore, type TerminalPreferencesUpdate } from './terminal-preferences'
 import { createTerminalTransferIpcGate } from './terminal-transfer-ipc-gate'
 import { TerminalTransferMainAdapter, type TerminalTransferProfileStorage } from './terminal-transfer-main'
@@ -2267,7 +2270,8 @@ function publishOrdinaryPty(
 	owningProfile: string,
 	support: SessionSupport | null,
 	prelude?: string,
-): { id: number; sessionId: string | null; prelude?: string } {
+	attached?: 'created' | 'existing',
+): PtySpawnResult {
 	const id = nextPtyId++
 	ptys.set(id, {
 		proc,
@@ -2307,10 +2311,10 @@ function publishOrdinaryPty(
 		if (!terminalTransferMain?.isSessionBusy(sessionId ?? ''))
 			sendToLiveRenderer(contents, 'pty:exit', id, exitCode, args.profileToken)
 	})
-	return prelude ? { id, sessionId, prelude } : { id, sessionId }
+	return { id, sessionId, ...(prelude ? { prelude } : {}), ...(attached ? { attached } : {}) }
 }
 
-ipcMain.handle('pty:spawn', (event, args: SpawnArgs) => {
+ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 	sessionIpcGate.require(args.profileToken)
 	if (!ordinarySessionAllowed(sessions.isValidSessionId(args.sessionId) ? args.sessionId : undefined))
 		throw new Error('Terminal transfer recovery is unresolved.')
@@ -2362,6 +2366,18 @@ ipcMain.handle('pty:spawn', (event, args: SpawnArgs) => {
 	let file = shell
 	let argv = process.platform === 'win32' ? [] : ['-l']
 	let sessionId: string | null = null
+	// A restored session whose master is gone (the Mac rebooted) gets a new shell under the old snapshot: the
+	// renderer must then turn off the input modes that snapshot replays (mouse tracking, focus reports), or xterm
+	// types every mouse move into the new shell and whatever it starts. Only a definite `dead` counts; an unclear
+	// probe keeps the restored modes, as for a live reattach.
+	let attached: 'created' | 'existing' | undefined
+	if (support && restoring) {
+		const probe = await sessions.probeSocket(sessions.socketPath(args.sessionId as string))
+		sessionIpcGate.require(args.profileToken)
+		if (sessionProfileId !== owningProfile || !ordinarySessionAllowed(args.sessionId as string))
+			throw new Error('The profile changed while the terminal was restoring.')
+		attached = probe === 'dead' ? 'created' : 'existing'
+	}
 	if (support) {
 		sessionId = restoring ? (args.sessionId as string) : sessions.newSessionId()
 		file = support.dtach
@@ -2379,7 +2395,18 @@ ipcMain.handle('pty:spawn', (event, args: SpawnArgs) => {
 		env: terminalEnv(sessionId, support),
 	})
 	if (!restoring) warmTerminals.ensure()
-	return publishOrdinaryPty(event, args, proc, sessionId, owningProfile, support)
+	return publishOrdinaryPty(event, args, proc, sessionId, owningProfile, support, undefined, attached)
+})
+
+// The input-mode guard's question (renderer/terminal-input-modes.ts): who has this terminal's foreground, its
+// shell or another process group. Read from the process table only; scheduled run-owned clients and anything
+// unclear answer null, and the guard then never guesses.
+const ptyForeground = createForegroundProbe()
+ipcMain.handle('pty:foreground', async (_event, id: unknown, profileToken: unknown): Promise<PtyForeground> => {
+	if (!sessionIpcGate.allows(profileToken) || typeof id !== 'number') return null
+	const entry = ptys.get(id)
+	if (!entry || entry.backing !== 'ordinary') return null
+	return ptyForeground(entry.proc.pid, entry.sessionId !== null)
 })
 
 ipcMain.on('pty:write', (_event, id: number, data: unknown, profileToken: unknown, binary: unknown = false) => {
