@@ -57,7 +57,8 @@ export const TOPIC_QUESTION_STATES = ['open', 'answered', 'dropped'] as const
 export type TopicQuestionState = (typeof TOPIC_QUESTION_STATES)[number]
 
 /**
- * A link from a topic to work Helm can follow: `branch` = a branch glob matched against Okena worktrees,
+ * A link from a topic to work Helm can follow: `branch` = a branch glob matched against Okena worktrees
+ * (`repo:glob` or `owner/repo:glob` limits it to one repository),
  * `pr` = a GitHub pull request URL, `task` = a ClientCare (provider) task id, `meeting` = a meeting a
  * dispatcher recorded (title + optional URL), `doc` = a file path (vault note, spec), `url` = any web link.
  */
@@ -416,6 +417,35 @@ export function columnTurn(column: string | null | undefined): TopicTurn | null 
 	return null
 }
 
+/**
+ * A `branch` link's parts: an optional repository and the branch glob. `crane-rental:chore/x` and
+ * `contember-external/crane-rental:*udrzba*` follow only that repository's worktrees; a ref with no `:`
+ * (git refuses `:` in branch names) follows the glob in every repository, as before.
+ */
+export function parseBranchLink(ref: string): { repo: string | null; glob: string } {
+	const colon = ref.indexOf(':')
+	return colon === -1 ? { repo: null, glob: ref } : { repo: ref.slice(0, colon), glob: ref.slice(colon + 1) }
+}
+
+/** A repository prefix of a `branch` link: a name or owner/name, `*`/`?` allowed. */
+const BRANCH_LINK_REPO = /^[A-Za-z0-9._*?-]{1,100}(\/[A-Za-z0-9._*?-]{1,100})?$/
+
+/**
+ * Whether a `branch` link follows a worktree: the glob matches its branch and, when the link names a
+ * repository, one of the worktree's repository names matches it (case-insensitive; a name with `/` is
+ * compared with `owner/repo` names only, one without with the plain names).
+ */
+export function branchLinkMatches(ref: string, worktree: { branch: string; repoNames?: readonly string[] }): boolean {
+	const { repo, glob } = parseBranchLink(ref)
+	if (!branchMatches(glob, worktree.branch)) return false
+	if (repo === null) return true
+	const want = repo.toLowerCase()
+	const owned = want.includes('/')
+	return (worktree.repoNames ?? []).some(
+		name => name.includes('/') === owned && branchMatches(want, name.toLowerCase()),
+	)
+}
+
 /** Match a branch glob (`*` = any run, `?` = one character; case-sensitive) against a branch. */
 export function branchMatches(glob: string, branch: string): boolean {
 	if (glob === '' || branch === '' || glob.length > 255 || branch.length > 255) return false
@@ -458,7 +488,8 @@ export function parsePullRequestUrl(url: string): { owner: string; repo: string;
 const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/
 
 /**
- * A link's ref as stored, or null when it is not one: `branch` a glob of branch characters plus `*`/`?`;
+ * A link's ref as stored, or null when it is not one: `branch` a glob of branch characters plus `*`/`?`,
+ * optionally after `repo:` or `owner/repo:` (parseBranchLink);
  * `pr` a github.com pull request URL; `task` a provider task id; `url` an absolute http(s) link without
  * credentials; `doc` and `meeting` one line of text (a path, a meeting title or link).
  */
@@ -468,8 +499,12 @@ export function cleanTopicLinkRef(kind: TopicLinkKind, ref: string): string | nu
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: a ref with controls is refused
 	if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return null
 	switch (kind) {
-		case 'branch':
-			return /^[A-Za-z0-9._/#+*?@-]{1,255}$/.test(value) && !value.includes('..') ? value : null
+		case 'branch': {
+			// `[repo:]glob`: an optional repository name or owner/name before one `:` (see parseBranchLink).
+			const { repo, glob } = parseBranchLink(value)
+			if (repo !== null && !BRANCH_LINK_REPO.test(repo)) return null
+			return /^[A-Za-z0-9._/#+*?@-]{1,255}$/.test(glob) && !value.includes('..') ? value : null
+		}
 		case 'pr':
 			return parsePullRequestUrl(value) ? value.replace(/\/$/, '') : null
 		case 'task':

@@ -72,4 +72,28 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D43',
+		name: 'Témata čekající na jiné',
+		intro:
+			'Téma, kde je na tahu někdo jiný (otázka pro druhé, „Waiting on …“, sloupec On hold), už není mezi aktivními: s tím nic moc neuděláš. Jakmile přijde odpověď nebo je tah zase na tobě či agentovi, vrátí se samo. Kde mají čekající témata v seznamu být? Nasazená je A, i na telefonu.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D43 Topics waiting/Desktop',
+				decision: 'D43',
+				topic: 'Desktop: sloupec Topics',
+				question: 'Sbalená složka, otevřená sekce, nebo na konci oblasti?',
+				height: 860,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D43 Topics waiting/Phone',
+				decision: 'D43',
+				topic: 'Telefon: Helm Remote',
+				question: 'A na telefonu stejně?',
+				height: 860,
+			},
+		],
+	},
 ]

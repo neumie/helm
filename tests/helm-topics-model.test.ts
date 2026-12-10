@@ -21,8 +21,14 @@ const {
 	tileCounts,
 	topicReferenceItems,
 	topicsByArea,
+	splitWaiting,
 	urlText,
+	waitingLabel,
+	waitingOn,
+	waitingWho,
+	waitingWords,
 } = modelModule as Model
+import { deriveTurn } from '../src/topics/contract.js'
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
 
@@ -264,4 +270,60 @@ test('decisionMeta: who decided first, the writer as "via" only when someone els
 	)
 	// Older daemons and the phone's projection send no decidedBy.
 	assert.equal(decisionMeta({ by: 'dispecer', source: 'Jakub → agent' }, 'Today'), 'dispecer · Today · Jakub → agent')
+})
+
+test('topics waiting on others: who from the daemon turn words, split apart, labels (D43)', () => {
+	// The words come from deriveTurn: the parse must follow them.
+	const base = {
+		override: null,
+		status: 'active' as const,
+		questionsForJakub: 0,
+		questionsForOthers: 0,
+		waitingOn: '',
+		asks: 0,
+		worktrees: [],
+	}
+	const words = (extra: Partial<typeof base> & { override?: 'others' | null }) => deriveTurn({ ...base, ...extra }).text
+	assert.deepEqual(waitingOn(words({ waitingOn: 'review' })), { who: 'review', questions: 0 })
+	assert.deepEqual(waitingOn(words({ waitingOn: 'JVS: Pavel', questionsForOthers: 2 })), {
+		who: 'JVS: Pavel',
+		questions: 2,
+	})
+	assert.deepEqual(waitingOn(words({ questionsForOthers: 1 })), { who: '', questions: 1 })
+	assert.deepEqual(waitingOn(words({ override: 'others' })), { who: '', questions: 0 })
+	assert.deepEqual(waitingOn(words({ override: 'others', waitingOn: 'Okena' })), { who: 'Okena', questions: 0 })
+	assert.deepEqual(waitingOn('You: 2 questions'), { who: '', questions: 0 })
+	assert.equal(waitingWords('Waiting on review'), 'Waiting on review')
+	assert.equal(waitingWords('Waiting on Okena upstream: 1 question'), 'Waiting on Okena upstream · 1 question')
+	assert.equal(waitingWords('Waiting: 3 questions'), 'Waiting on others · 3 questions')
+	assert.equal(waitingWords('Waiting on others'), 'Waiting on others')
+	assert.equal(waitingLabel(1), '1 waiting on others')
+	assert.equal(
+		waitingWho(['Waiting on review', 'Waiting: 1 question', 'Waiting on review: 1 question', 'Waiting on JVS']),
+		'review, JVS',
+	)
+	assert.equal(
+		waitingWho(['Waiting on a', 'Waiting on b', 'Waiting on c', 'Waiting on d', 'Waiting on e']),
+		'a, b, c +2',
+	)
+	assert.equal(waitingWho(['Waiting: 2 questions']), '')
+
+	// Only active topics whose move is someone else's; the daemon's order kept on both sides.
+	const topics = [
+		{ slug: 'a', status: 'active' as const, turn: 'jakub' as const },
+		{ slug: 'b', status: 'active' as const, turn: 'others' as const },
+		{ slug: 'c', status: 'active' as const, turn: 'agent' as const },
+		{ slug: 'd', status: 'paused' as const, turn: 'others' as const },
+		{ slug: 'e', status: 'active' as const, turn: 'others' as const },
+		{ slug: 'f', status: 'done' as const, turn: 'idle' as const },
+	]
+	const { active, waiting } = splitWaiting(topics, topic => topic.turn)
+	assert.deepEqual(
+		active.map(topic => topic.slug),
+		['a', 'c', 'd', 'f'],
+	)
+	assert.deepEqual(
+		waiting.map(topic => topic.slug),
+		['b', 'e'],
+	)
 })

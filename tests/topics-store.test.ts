@@ -7,10 +7,12 @@ import { DB } from '../src/db/client.js'
 import {
 	EMPTY_TOPIC_LIVE,
 	TOPIC_LIMITS,
+	branchLinkMatches,
 	branchMatches,
 	cleanTopicLinkRef,
 	columnTurn,
 	deriveTurn,
+	parseBranchLink,
 	toTopicSummary,
 } from '../src/topics/contract.js'
 import {
@@ -566,6 +568,50 @@ test('columnTurn and branchMatches', () => {
 	assert.equal(branchMatches('*a*a*a*a*a*a*b', 'a'.repeat(200)), false)
 	assert.equal(branchMatches('**', 'x'), true)
 	assert.equal(branchMatches('*-design', 'p6-design-design'), true)
+})
+
+test('branch links limited to a repository: repo:glob and owner/repo:glob', () => {
+	assert.deepEqual(parseBranchLink('chore/x'), { repo: null, glob: 'chore/x' })
+	assert.deepEqual(parseBranchLink('crane-rental:chore/x'), { repo: 'crane-rental', glob: 'chore/x' })
+	const jvs = {
+		branch: 'chore/update-packages-2026-12',
+		repoNames: ['JVS', 'crane-rental', 'contember-external/crane-rental'],
+	}
+	const psyon = {
+		branch: 'chore/update-packages-2026-12',
+		repoNames: ['Psyon', 'project-psyon', 'contember-external/project-psyon'],
+	}
+	const plain = 'chore/update-packages-2026-12'
+	// No prefix: every repository, as before.
+	assert.equal(branchLinkMatches(plain, jvs), true)
+	assert.equal(branchLinkMatches(plain, psyon), true)
+	assert.equal(branchLinkMatches(plain, { branch: plain }), true)
+	// The folder name, Okena's project name or owner/repo, case-insensitive.
+	assert.equal(branchLinkMatches(`crane-rental:${plain}`, jvs), true)
+	assert.equal(branchLinkMatches(`crane-rental:${plain}`, psyon), false)
+	assert.equal(branchLinkMatches(`jvs:${plain}`, jvs), true)
+	assert.equal(branchLinkMatches('contember-external/crane-rental:*update*', jvs), true)
+	assert.equal(branchLinkMatches('contember-external/crane-rental:*update*', psyon), false)
+	assert.equal(branchLinkMatches('Contember-External/Crane-Rental:chore/*', jvs), true)
+	// A name with / compares with owner/repo only; one without never with owner/repo.
+	assert.equal(branchLinkMatches('contember-external:*', jvs), false)
+	assert.equal(branchLinkMatches('*/crane-rental:*', jvs), true)
+	assert.equal(branchLinkMatches('crane-*:*', psyon), false)
+	// The branch glob still has to match; a worktree with no names never matches a prefix.
+	assert.equal(branchLinkMatches('crane-rental:feat/*', jvs), false)
+	assert.equal(branchLinkMatches(`crane-rental:${plain}`, { branch: plain }), false)
+	// Stored as written; a bad prefix or an empty glob is refused.
+	assert.equal(cleanTopicLinkRef('branch', ' crane-rental:chore/x '), 'crane-rental:chore/x')
+	assert.equal(
+		cleanTopicLinkRef('branch', 'contember-external/crane-rental:*udrzba*'),
+		'contember-external/crane-rental:*udrzba*',
+	)
+	assert.equal(cleanTopicLinkRef('branch', 'crane-rental:'), null)
+	assert.equal(cleanTopicLinkRef('branch', ':chore/x'), null)
+	assert.equal(cleanTopicLinkRef('branch', 'a/b/c:chore/x'), null)
+	assert.equal(cleanTopicLinkRef('branch', 'crane:chore:x'), null)
+	assert.equal(cleanTopicLinkRef('branch', 'cr ane:chore/x'), null)
+	assert.equal(cleanTopicLinkRef('branch', 'chore/*'), 'chore/*')
 })
 
 test('cleanTopicLinkRef per kind', () => {

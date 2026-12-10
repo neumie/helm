@@ -40,7 +40,7 @@ Výhody vaultu (čitelnost v Obsidianu, git historie, paměť dispatchera) dáv�
 
 | Zdroj | Co | Jak se páruje |
 |---|---|---|
-| Okena | worktrees, sloupec status boardu (Agent / Human / On hold / …), jestli agent pracuje | odkazy `branch` (glob) proti `git_status.branch`; sloupec z `projects[].status` + názvy sloupců ze `settings.json` profilu |
+| Okena | worktrees, sloupec status boardu (Agent / Human / On hold / …), jestli agent pracuje | odkazy `branch` (glob, volitelně `repo:glob` / `owner/repo:glob` omezený na repo podle složky, názvu projektu v Okeně nebo `origin`) proti `git_status.branch`; sloupec z `projects[].status` + názvy sloupců ze `settings.json` profilu |
 | GitHub | otevřené a mergnuté PR | odkazy `pr` (URL), stav přes `gh` (async, ohraničeně) |
 | ClientCare | název a stav úkolu | odkazy `task` (ID) přes aktivní `TaskProvider` |
 | Signals | otevřené asky | `signal_threads.topic` |

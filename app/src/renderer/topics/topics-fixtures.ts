@@ -381,7 +381,7 @@ const SEEDS: readonly Seed[] = [
 		next: 'Review a merge #1049; majory jen popsané.',
 		waitingOn: 'review',
 		turn: 'others',
-		turnText: 'Others: review',
+		turnText: 'Waiting on review',
 		updated: 6 * DAY,
 		questions: [],
 		decisions: [
@@ -565,6 +565,29 @@ const SEEDS: readonly Seed[] = [
 			{ kind: 'created', text: 'Topic created: Migrace faktur do nové Abry', source: 'dispecer', ago: 30 * DAY },
 		],
 	},
+	{
+		// A question for someone else (D43): the topic waits on Okena upstream, nothing for Jakub to do.
+		slug: 'okena-native-claude',
+		title: 'Okena pozná nativní Claude Code',
+		area: 'Helm',
+		state: 'Odpověď z docku do nativního Claude Code padá na 409: Okena porovnává jméno procesu s `claude`.',
+		next: 'Až upstream odpoví, přepnout dock zpět na Okena prompt.',
+		turn: 'others',
+		turnText: 'Waiting on Okena upstream: 1 question',
+		updated: 2 * DAY,
+		questions: [
+			{
+				text: 'Porovnávat i verzi binárky (`2.1.314`), nebo číst `argv[0]`?',
+				for: 'others',
+				source: 'issue v Okeně',
+				ago: 2 * DAY,
+			},
+		],
+		decisions: [],
+		links: [],
+		live: {},
+		events: [],
+	},
 ]
 
 function build(seed: Seed, index: number, now: number): TopicDetail {
@@ -675,6 +698,8 @@ export interface TopicsFixture {
 	snoozes: { slug: string; until: string | null; from: TopicStatus }[]
 	opened: string[]
 	visible: boolean[]
+	/** Browser tests only: the daemon now derives this turn for a topic (e.g. the others answered: Jakub's move). */
+	setTurn(slug: string, turn: TopicTurn, text: string): void
 }
 
 export interface TopicsFixtureOptions {
@@ -714,6 +739,12 @@ export function createTopicsFixture({
 		snoozes: [],
 		opened: [],
 		visible: [],
+		setTurn(slug, turn, text) {
+			const detail = details.find(item => item.slug === slug)
+			if (!detail) return
+			detail.turn = { turn, text, manual: false }
+			publish()
+		},
 		service: {
 			getState: () => state,
 			subscribe(listener) {

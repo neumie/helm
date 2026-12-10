@@ -343,3 +343,37 @@ test('the working-agent indicator keeps a gap before "Agent"', async ({ page }) 
 	const word = await turn.locator('.topic-agent-text').boundingBox()
 	expect(dots && word && word.x - (dots.x + dots.width) >= 2).toBe(true)
 })
+
+test('topics waiting on others fold apart above "N paused", say on whom, and come back when the turn changes (D43 A)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	const waiting = view.topics.locator('section[aria-label="Topics waiting on others"]')
+	const toggle = waiting.locator('.topics-closed-toggle')
+	await expect(toggle).toHaveText(/2 waiting on others/)
+	await expect(toggle.locator('.topics-fold-detail')).toHaveText('review, Okena upstream')
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+	// Out of the areas, above the paused fold; nothing of theirs on screen until unfolded.
+	await expect(view.topics.locator('.topics-tile[data-slug="balicky-jvs"]')).toHaveCount(0)
+	const order = await view.topics
+		.locator('section.topics-closed')
+		.evaluateAll(sections => sections.map(section => section.getAttribute('aria-label')))
+	expect(order).toEqual(['Topics waiting on others', 'Paused topics', 'Closed topics'])
+	await toggle.click()
+	const okena = waiting.locator('.topics-tile[data-slug="okena-native-claude"]')
+	await expect(okena.locator('[data-meta="waiting"]')).toHaveText('Waiting on Okena upstream · 1 question')
+	await expect(okena.locator('.topics-tile-turn')).toHaveAttribute('data-turn', 'others')
+	await expect(waiting.locator('.topics-tile[data-slug="balicky-jvs"] [data-meta="waiting"]')).toHaveText(
+		'Waiting on review',
+	)
+	// The others answered and it is Jakub's move again: back in its area, the fold shrinks.
+	await page.evaluate(() => window.__topicsFixture?.setTurn('okena-native-claude', 'jakub', 'You: 1 question'))
+	await expect(
+		view.topics.locator('section[aria-label="Helm"] .topics-tile[data-slug="okena-native-claude"]'),
+	).toBeVisible()
+	await expect(toggle).toHaveText(/1 waiting on others/)
+	await expect(toggle.locator('.topics-fold-detail')).toHaveText('review')
+	await page.evaluate(() => window.__topicsFixture?.setTurn('balicky-jvs', 'agent', "Agent's move"))
+	await expect(waiting).toHaveCount(0)
+	await expect(view.topics.locator('section[aria-label="JVS"] .topics-tile[data-slug="balicky-jvs"]')).toBeVisible()
+})

@@ -24,8 +24,14 @@ import {
 	questionReferenceItems,
 	questionsForYou,
 	snoozeDay,
+	splitWaiting,
+	waitingLabel,
+	waitingOn,
+	waitingWho,
+	waitingWords,
 } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
+import { useTopicWaitingLayout } from '../topics/waiting-layout.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
 	type RemoteTopicsController,
@@ -80,13 +86,23 @@ function Tile({
 	now,
 	open,
 	onOpen,
+	compact = false,
 }: {
 	topic: RemoteTopicSummary
 	now: number
 	open: boolean
 	onOpen: (slug: string) => void
+	/** One line, no next step (D43 `section`). */
+	compact?: boolean
 }) {
 	const questions = questionsForYou(topic.questions)
+	// A topic waiting on others says on whom (D43).
+	const waiting =
+		topic.status === 'active' && topic.turn === 'others'
+			? compact
+				? waitingOn(topic.turnText).who || 'others'
+				: waitingWords(topic.turnText)
+			: ''
 	const age = topicAge(topic.updatedAt, now)
 	const unknown = topic.status === 'active' && agentsUnknown(topic.turn, topic.turnText)
 	const label = [
@@ -99,6 +115,7 @@ function Tile({
 					? topic.turnText
 					: `${TOPIC_TURN_WORD[topic.turn]}'s move`,
 		topic.next,
+		waiting,
 		questions,
 		`updated ${age === 'now' ? 'just now' : `${age} ago`}`,
 	]
@@ -112,6 +129,7 @@ function Tile({
 				data-topic-tile={topic.slug}
 				data-turn={topic.turn}
 				data-status={topic.status === 'active' ? undefined : topic.status}
+				data-compact={compact ? 'true' : undefined}
 				aria-current={open ? 'true' : undefined}
 				aria-label={label}
 				onClick={() => onOpen(topic.slug)}
@@ -135,8 +153,9 @@ function Tile({
 						</span>
 					)}
 				</span>
-				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
+				{topic.next && !compact && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
+					{waiting && <span data-meta="waiting">{waiting}</span>}
 					{questions && (
 						<span data-meta="questions" data-attention="true">
 							{questions}
@@ -176,15 +195,20 @@ function TopicList({
 	onOpenNavigation: () => void
 }) {
 	const response = state.response
-	const active = response ? response.topics.filter(topic => topic.status !== 'paused') : []
+	const layout = useTopicWaitingLayout()
+	const listed = response ? response.topics.filter(topic => topic.status !== 'paused') : []
 	const paused = response ? response.topics.filter(topic => topic.status === 'paused') : []
-	const groups = remoteTopicsByArea(active)
+	// Topics waiting on others leave the areas (D43); the turn is live, so they come back by themselves.
+	const { active, waiting } = splitWaiting(listed, topic => topic.turn)
+	const groups = remoteTopicsByArea(layout === 'area' ? listed : active)
 	const closed = response?.closed ?? []
 	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
 	// Closed topics fold under "N closed" (§9 ruling 135); a closed topic that is open stays reachable.
 	// Paused and snoozed ones fold under "N paused" above it (§9 ruling 137); what waits on Jakub there shows on it.
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
+	const [waitingShown, setWaitingShown] = useState(false)
+	const waitingFor = waitingWho(waiting.map(topic => topic.turnText))
 	const pausedQuestions = paused.reduce((sum, topic) => sum + topic.questions, 0)
 	return (
 		<div className="remote-topics-list">
@@ -200,18 +224,75 @@ function TopicList({
 					{response && response.topics.length === 0 && (
 						<p className="remote-note remote-topic-status">No topics. The dispatcher adds them with helm topic add.</p>
 					)}
-					{groups.map(group => (
-						<section key={group.area} className="remote-topic-area" aria-label={group.area}>
-							<h3 className="remote-section-heading">{group.area}</h3>
+					{response && response.topics.length > 0 && layout !== 'area' && listed.length > 0 && active.length === 0 && (
+						<p className="remote-note remote-topic-status">Nothing waits on you or an agent.</p>
+					)}
+					{groups.map(group => {
+						const inArea =
+							layout === 'area'
+								? splitWaiting(group.topics, topic => topic.turn)
+								: { active: group.topics, waiting: [] }
+						return (
+							<section key={group.area} className="remote-topic-area" aria-label={group.area}>
+								<h3 className="remote-section-heading">{group.area}</h3>
+								<ul className="remote-topic-tiles">
+									{inArea.active.map(topic => (
+										<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+									))}
+								</ul>
+								{inArea.waiting.length > 0 && (
+									<>
+										<p className="remote-topic-waiting-label">Waiting on others</p>
+										<ul className="remote-topic-tiles" aria-label={`${group.area}: waiting on others`}>
+											{inArea.waiting.map(topic => (
+												<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+											))}
+										</ul>
+									</>
+								)}
+							</section>
+						)
+					})}
+					{layout === 'section' && waiting.length > 0 && (
+						<section className="remote-topic-area remote-topic-waiting" aria-label="Waiting on others">
+							<h3 className="remote-section-heading">
+								Waiting on others <span className="remote-topic-waiting-count">{waiting.length}</span>
+							</h3>
 							<ul className="remote-topic-tiles">
-								{group.topics.map(topic => (
-									<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+								{waiting.map(topic => (
+									<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} compact />
 								))}
 							</ul>
 						</section>
-					))}
+					)}
 					{response && response.omitted > 0 && (
 						<p className="remote-note remote-topic-status">{response.omitted} not shown. The rest are on your Mac.</p>
+					)}
+					{layout === 'fold' && waiting.length > 0 && (
+						<section
+							className="remote-topic-area remote-topic-closed remote-topic-waiting"
+							aria-label="Topics waiting on others"
+						>
+							<button
+								type="button"
+								className="remote-topic-closed-toggle"
+								aria-expanded={waitingShown}
+								onClick={() => setWaitingShown(shown => !shown)}
+							>
+								<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={waitingShown || undefined}>
+									{GLYPH.chevronRight}
+								</span>
+								{waitingLabel(waiting.length)}
+								{waitingFor && <span className="remote-topic-fold-detail">{waitingFor}</span>}
+							</button>
+							{waitingShown && (
+								<ul className="remote-topic-tiles">
+									{waiting.map(topic => (
+										<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+									))}
+								</ul>
+							)}
+						</section>
 					)}
 					{paused.length > 0 && (
 						<section className="remote-topic-area remote-topic-closed remote-topic-paused" aria-label="Paused topics">
