@@ -111,7 +111,7 @@ export function isTopicQuestionAsk(thread: Pick<SignalThread, 'source' | 'thread
 	return thread.source === 'agent' && thread.threadKey.startsWith(TOPIC_QUESTION_ASK_PREFIX)
 }
 
-/** Topic questions still waiting on Jakub, for the D31 "N questions in Topics" proposals. */
+/** Topic questions still waiting on Jakub: the closing line's `N in Topics` (D31 B, §9 ruling 130). */
 export function topicQuestionCount(threads: readonly SignalThread[]): number {
 	return threads.filter(thread => isTopicQuestionAsk(thread) && thread.state !== 'done').length
 }

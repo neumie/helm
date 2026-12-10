@@ -7,10 +7,9 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
-import type { TopicReferencesPlace, TopicStateFold } from '../topics/TopicText'
 import { mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
-import { type AnswerFeedback, type SignalsFlow, type TopicQuestionsNote, mountSignals } from './Signals'
+import { type SignalsFlow, mountSignals } from './Signals'
 import type { DockService } from './services'
 import {
 	ASK_TERMINAL_IDLE,
@@ -68,11 +67,7 @@ export interface SignalsWorkspaceProps {
 	terminalPrompt?: string
 	/** The column's width in px (`--left-width`); default the production 340. */
 	width?: number
-	/** D27 proposal only: how the detail panel shows a sent answer (see `AnswerFeedback`). */
-	answerFeedback?: AnswerFeedback
-	/** D31 proposal only: what Signals says about the Topic questions it hides (see `TopicQuestionsNote`). */
-	topicQuestions?: TopicQuestionsNote
-	/** D27 proposal only: this many ms after load, the open detail's first quick answer is pressed. */
+	/** Story only: this many ms after load, the open detail's first quick answer is pressed. */
 	autoAnswer?: number
 	/** Story only: the dock takes this many ms to type an answer in (the sending state shows meanwhile). */
 	answerDelay?: number
@@ -83,10 +78,6 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
-		/** Proposals D30 only: how a long state folds. */
-		stateFold?: TopicStateFold
-		/** Proposals D33 only: where the topic's references sit. */
-		referencesPlace?: TopicReferencesPlace
 	}
 }
 
@@ -200,8 +191,6 @@ export function SignalsWorkspace({
 	terminalPrompt,
 	width,
 	detail,
-	answerFeedback,
-	topicQuestions,
 	autoAnswer,
 	answerDelay,
 	topics,
@@ -254,8 +243,6 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
-								...(topics?.stateFold ? { stateFold: topics.stateFold } : {}),
-								...(topics?.referencesPlace ? { referencesPlace: topics.referencesPlace } : {}),
 							}),
 					}
 				: {}),
@@ -286,8 +273,6 @@ export function SignalsWorkspace({
 					mod: 'cmd',
 					initialFlow,
 					...(detail !== undefined ? { initialDetail: detail } : {}),
-					...(answerFeedback ? { answerFeedback } : {}),
-					...(topicQuestions ? { topicQuestions } : {}),
 				}),
 		})
 		const disposeShortcut = mountSignalsShortcut({
@@ -317,7 +302,7 @@ export function SignalsWorkspace({
 			if (window.__signalsFixture === fixture) window.__signalsFixture = undefined
 			if (topicsFixture && window.__topicsFixture === topicsFixture) window.__topicsFixture = undefined
 		}
-	}, [options, fixture, flow, terminalPrompt, width, detail, answerFeedback, autoAnswer, answerDelay, topics])
+	}, [options, fixture, flow, terminalPrompt, width, detail, autoAnswer, answerDelay, topics])
 
 	return (
 		<div ref={wrapRef} style={{ display: 'contents' }}>

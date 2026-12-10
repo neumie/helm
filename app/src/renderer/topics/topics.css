@@ -315,7 +315,7 @@
 }
 
 /* The state (TopicState): a readable measure, folded to eight lines with a fade and Show all when
- * longer (D30 · lines), or to its first block (D30 · first). */
+ * longer (D30 A, §9 ruling 129). */
 .topics-md-state {
 	max-width: 66ch;
 	font-size: var(--dock-prose-fs, calc(13px * var(--ui-scale)));
@@ -323,17 +323,13 @@
 	color: var(--text-0);
 }
 
-.topics-md-state[data-fold="lines"][data-folded="true"] .topics-md-state-body {
+.topics-md-state[data-folded="true"] .topics-md-state-body {
 	max-height: calc(8 * var(--dock-prose-lh, calc(20px * var(--ui-scale))));
 	overflow: hidden;
 }
 
-.topics-md-state[data-fold="lines"][data-folded="true"][data-overflows="true"] .topics-md-state-body {
+.topics-md-state[data-folded="true"][data-overflows="true"] .topics-md-state-body {
 	mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
-}
-
-.topics-md-state[data-fold="first"][data-folded="true"] .topics-md > :not(:first-child) {
-	display: none;
 }
 
 .topics-md-state .topics-md-state-toggle {
@@ -615,18 +611,10 @@
 	margin: 0 0 4px -8px;
 }
 
-/* References (D33): material to look at before answering. A question's `--link`s sit right under its
-   text; the topic's web links, meetings and vault documents sit at the top of the page (`section`, the
-   default), in the header beside Next (`row`) or first beside the history (`side`). Links take the
-   accent like links in topic text; a vault path or meeting title is plain text. */
-.topics-references {
-	padding: 16px 32px 0;
-}
-
-.topics-references .topics-heading {
-	margin-top: 0;
-}
-
+/* References (D33 C, §9 ruling 132): material to look at before answering. A question's `--link`s sit
+   right under its text; the topic's web links, meetings and vault documents are the first section beside
+   the history, before For you. Links take the accent like links in topic text; a vault path or meeting
+   title is plain text. */
 .topics-references-list,
 .topics-question-links {
 	min-width: 0;
@@ -640,12 +628,6 @@
 	padding: 2px 0;
 }
 
-.topics-references-list[data-inline="true"] {
-	display: flex;
-	flex-wrap: wrap;
-	column-gap: 16px;
-}
-
 .topics-references-list-item,
 .topics-question-links-item {
 	display: flex;
@@ -653,11 +635,6 @@
 	gap: 8px;
 	min-width: 0;
 	padding: 2px 0;
-}
-
-.topics-references-list[data-inline="true"] .topics-references-list-item {
-	gap: 4px;
-	padding: 0;
 }
 
 .topics-references-list-glyph,
@@ -669,10 +646,6 @@
 }
 
 .topics-question-links-glyph {
-	width: auto;
-}
-
-.topics-references-list[data-inline="true"] .topics-references-list-glyph {
 	width: auto;
 }
 
@@ -707,8 +680,4 @@ a.topics-question-links-label:focus-visible {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--dock-dim, var(--text-2));
-}
-
-.topics-references-list[data-inline="true"] .topics-references-list-detail {
-	display: none;
 }

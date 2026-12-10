@@ -187,6 +187,10 @@ test('references on a phone: question links under the question, the topic refere
 	await expect(references.getByRole('listitem')).toHaveCount(1)
 	await expect(references).not.toContainText('projects/jvs')
 	await expect(references).not.toContainText('Call s JVS')
+	// On the phone the References section follows For you (D33 C, §9 ruling 132).
+	const forYouBox = await topic.getByRole('region', { name: 'For you' }).boundingBox()
+	const referencesBox = await references.boundingBox()
+	expect(forYouBox && referencesBox && referencesBox.y >= forYouBox.y + forYouBox.height - 1).toBe(true)
 	const links = topic.getByRole('list', { name: 'Links for this question' }).first()
 	await expect(links.getByRole('link')).toHaveText(['Storybook: P6 semafor, varianty žluté', 'PR #1043 (náhled P6)'])
 	for (const link of await links.getByRole('link').all()) {

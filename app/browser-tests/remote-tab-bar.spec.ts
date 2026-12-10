@@ -1,11 +1,10 @@
-// D32 proposal (Proposals / D32 Remote tab bar): the bottom tab bar over the in-memory Signals and Topics
-// hosts. Fixture proof of the proposal only: production mounts no tab bar until a variant is picked.
+// Helm Remote's bottom tab bar (D32 B, §9 ruling 131) over the in-memory Signals and Topics hosts.
 import { expect, test } from '@playwright/test'
 
 const PHONE = { width: 414, height: 896 }
-const story = (id: string) => `/iframe.html?id=proposals-d32-remote-tab-bar--${id}&viewMode=story`
+const story = (id: string) => `/iframe.html?id=views-helm-remote-tab-bar--${id}&viewMode=story`
 
-for (const variant of ['bar', 'capsule', 'text']) {
+for (const variant of ['topics', 'high-contrast']) {
 	test(`${variant}: switches destinations, badges Signals and Topics, hides in a conversation`, async ({ page }) => {
 		await page.setViewportSize(PHONE)
 		await page.goto(story(variant))
@@ -32,9 +31,18 @@ for (const variant of ['bar', 'capsule', 'text']) {
 	})
 }
 
-test('production Remote has no tab bar', async ({ page }) => {
+test('the bar is a floating capsule that never covers content; the drawer keeps its sections', async ({ page }) => {
 	await page.setViewportSize(PHONE)
 	await page.goto('/iframe.html?id=views-helm-remote-topics--tiles&viewMode=story')
 	await expect(page.getByRole('region', { name: 'Topics' })).toBeVisible()
-	await expect(page.locator('.remote-tab-bar')).toHaveCount(0)
+	const bar = page.getByRole('navigation', { name: 'Remote sections' })
+	await expect(bar).toBeVisible()
+	const capsule = await bar.locator('.remote-tab-bar-items').boundingBox()
+	const barBox = await bar.boundingBox()
+	const topics = await page.getByRole('region', { name: 'Topics' }).boundingBox()
+	// Its own grid row: the Topics view ends where the bar begins, and the capsule is inset from the edges.
+	expect(barBox && topics && topics.y + topics.height <= barBox.y + 1).toBe(true)
+	expect(capsule && barBox && capsule.x > barBox.x && capsule.x + capsule.width < barBox.x + barBox.width).toBe(true)
+	expect(capsule && barBox && capsule.y + capsule.height <= barBox.y + barBox.height).toBe(true)
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })

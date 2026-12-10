@@ -220,25 +220,11 @@ test('an unsent answer survives the panel closing on a terminal click', async ({
 	await expect(view.detail.locator('.signals-answer-input')).toHaveValue('Ano, ale až zítra')
 })
 
-// D27 proposal variants (Proposals / D27 Quick answer feedback): the same production panel, a quick
-// answer pressed by the story 1.5 s after load, the dock typing it in 0.7 s.
-const d27 = (variant: string) => `proposals-d27-quick-answer-feedback-signals-detail--${variant}`
-
-test('D27 A (picked): the sent answer stays pressed with a receipt line under the answers', async ({ page }) => {
-	const view = await open(page, d27('picked'))
-	await expect(view.detail.locator('.signals-detail-choice-sending')).toHaveText(/Ano/)
-	await expect(view.detail.locator('.signals-detail-sent')).toHaveText(/Sending “Ano”/)
-	await expect(view.detail.locator('.signals-detail-choice-sent')).toHaveText(/Ano/)
-	await expect(view.detail.locator('.signals-detail-sent')).toHaveText(/Replied to .* · “Ano”/)
-	// A second answer goes the same way.
-	await page.keyboard.press('2')
-	await expect(view.detail.locator('.signals-detail-choice-sent')).toHaveText(/Ne/)
-})
-
-test('D27 B (answered): the answers fold into the answer given; Answer again unfolds with the keys in the field', async ({
+// D27 B (§9 ruling 128): a quick answer pressed by the story 1.5 s after load, the dock typing it in 0.7 s.
+test('a sent answer folds the answers into the answer given; Answer again unfolds with the keys in the field', async ({
 	page,
 }) => {
-	const view = await open(page, d27('answered'))
+	const view = await open(page, 'views-signals-detail--answer-given')
 	const given = view.detail.locator('.signals-detail-given')
 	await expect(given.locator('.signals-detail-given-receipt')).toHaveText(/Replied to/)
 	await expect(given.locator('.signals-detail-given-text')).toHaveText('Ano')
@@ -256,14 +242,4 @@ test('D27 B (answered): the answers fold into the answer given; Answer again unf
 	await page.keyboard.press('Meta+Enter')
 	await page.waitForTimeout(300)
 	expect((await calls(page))?.replies.length ?? 0).toBe(before)
-})
-
-test('D27 C (flash): the pressed answer flashes once and a toast says where it went', async ({ page }) => {
-	const view = await open(page, d27('flash'))
-	await expect(view.detail.locator('.signals-detail-choice-flash')).toHaveText(/Ano/)
-	await expect(page.locator('#toasts .toast')).toContainText('Replied to')
-	await expect(view.detail.locator('.signals-detail-choice-flash')).toHaveCount(0)
-	// The toast is outside the column but no press away from the panel.
-	await page.locator('#toasts .toast').first().click()
-	await expect(view.detail).toBeVisible()
 })

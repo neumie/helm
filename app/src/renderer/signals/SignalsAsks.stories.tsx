@@ -37,3 +37,9 @@ export const AnsweredInTerminal: Story = {
 	name: 'Ask answered in its terminal',
 	args: { terminalPrompt: 'B, s tím body řádkem. A pošli to do PR.' },
 }
+
+/**
+ * Topic questions for Jakub are read and answered in Topics, never listed here (D31 B, §9 ruling 130):
+ * the closing line says `4 in Topics` and a click opens the Topics column. Never counted in Needs you.
+ */
+export const TopicQuestions: Story = { name: 'Topic questions in Topics', args: { topics: { start: 'signals' } } }

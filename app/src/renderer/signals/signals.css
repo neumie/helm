@@ -867,35 +867,12 @@
 	font-variant-numeric: tabular-nums;
 }
 
-/* D27 proposal (Proposals / D27 Quick answer feedback; the pick keeps one look, the rest goes).
- * `picked`: the sent quick answer stays pressed (the raised fill, full text), its number turned into
- * the success check, with one receipt line under the answers at reading size. */
-.signals-detail-choice:is(.signals-detail-choice-sent, .signals-detail-choice-sending) {
-	background: var(--fill-raised);
-	color: var(--text-0);
-}
-
-.signals-detail-choice-check {
-	color: var(--success);
-}
-
-.signals-detail-sent {
-	display: block;
-	min-width: 0;
-	color: var(--text-1);
-	font-size: var(--dock-prose-fs);
-	line-height: var(--dock-prose-lh);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.signals-detail-sent:is([data-how="saved"], [data-how="undelivered"], [data-how="sending"]),
+/* A sent answer's receipt: dim while it is only saved or still sending. */
 .signals-detail-given-receipt:is([data-how="saved"], [data-how="undelivered"], [data-how="sending"]) {
 	color: var(--dock-dim);
 }
 
-/* `answered`: the answer given in place of the quick answers and the field, then Answer again. */
+/* The answer given in place of the quick answers and the field, then Answer again (D27 B, §9 ruling 128). */
 .signals-detail-given {
 	display: flex;
 	flex-direction: column;
@@ -917,35 +894,6 @@
 .signals-detail-given-receipt {
 	margin: 0 0 4px;
 	color: var(--text-1);
-}
-
-/* `flash`: the pressed answer takes the success tint once, the dock's arrival length; under reduced
- * motion the tint holds still for as long, then goes. */
-@media (prefers-reduced-motion: no-preference) {
-	.signals-detail-choice.signals-detail-choice-flash {
-		animation: signals-answer-flash var(--motion-arrival) var(--ease-out);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.signals-detail-choice.signals-detail-choice-flash {
-		animation: signals-answer-hold var(--motion-arrival) var(--ease-linear);
-	}
-}
-
-@keyframes signals-answer-flash {
-	from {
-		background: var(--success-soft);
-		color: var(--success);
-	}
-}
-
-@keyframes signals-answer-hold {
-	0%,
-	100% {
-		background: var(--success-soft);
-		color: var(--success);
-	}
 }
 
 .signals-detail-empty {
@@ -977,31 +925,7 @@
 	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-/* D31 proposal only (Proposals / D31 Topic questions in Signals): the note about the Topic questions
- * Signals does not list. `row`: one quiet row above the sections; `line`: in the closing line. */
-.signals-topics-row {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	width: 100%;
-	min-height: 44px;
-	padding: 0 16px;
-	color: var(--text-1);
-}
-
-.signals-topics-row:hover {
-	background: var(--fill-raised);
-}
-
-.signals-topics-glyph {
-	color: var(--warn);
-}
-
-.signals-topics-arrow {
-	margin-left: auto;
-	color: var(--dock-dim);
-}
-
+/* `N in Topics` in the closing line (D31 B, §9 ruling 130). */
 .signals-topics-line {
 	white-space: nowrap;
 }

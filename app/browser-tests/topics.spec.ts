@@ -141,21 +141,22 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	expect(page.url()).toBe(before)
 })
 
-test('references: a question shows its links under it; the topic shows References at the top, not in Live', async ({
+test('references: a question shows its links under it; the topic shows References first beside the history, not in Live', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--topic')
 	await expect(view.page).toBeVisible()
-	// The topic's material: its own section right under the header (D33 A), web links clickable, documents as text.
-	const references = view.page.getByRole('region', { name: 'References' })
-	await expect(references.getByRole('heading')).toContainText('References')
+	// The topic's material: the first section beside the history, before For you (D33 C, §9 ruling 132),
+	// web links clickable, documents as text.
+	const side = view.page.locator('.topics-page-side')
+	const references = side.getByRole('list', { name: 'References' })
+	await expect(side.locator('.topics-heading').first()).toContainText('References')
 	await expect(references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()
 	await expect(references).toContainText('Údržba & Servis – specifikace')
 	await expect(references.getByRole('link', { name: 'Údržba & Servis – specifikace' })).toHaveCount(0)
-	const head = await view.page.locator('.topics-page-head').boundingBox()
 	const refs = await references.boundingBox()
-	const columns = await view.page.locator('.topics-page-cols').boundingBox()
-	expect(head && refs && columns && refs.y >= head.y + head.height - 1 && refs.y < columns.y).toBe(true)
+	const forYou = await side.locator('.topics-heading', { hasText: 'For you' }).boundingBox()
+	expect(refs && forYou && refs.y + refs.height <= forYou.y + 1).toBe(true)
 	await expect(view.page.locator('.topics-link[data-kind="doc"], .topics-link[data-kind="url"]')).toHaveCount(0)
 	// A question's references sit right under it in For you; a click goes to main and the page stays.
 	const question = view.page.locator('.topics-question', { hasText: 'Žlutá v semaforu' })
@@ -169,13 +170,3 @@ test('references: a question shows its links under it; the topic shows Reference
 	expect(page.url()).toBe(before)
 	await page.screenshot({ path: test.info().outputPath('references.png') })
 })
-
-for (const place of ['section', 'row', 'side'])
-	test(`D33 ${place}: the topic's references are visible and clickable`, async ({ page }) => {
-		await page.setViewportSize({ width: 1400, height: 820 })
-		await page.goto(story(`proposals-d33-topic-references-desktop--${place}`))
-		const topicPage = page.locator('.topics-page')
-		await expect(topicPage).toBeVisible()
-		await expect(topicPage.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()
-		await page.screenshot({ path: test.info().outputPath(`d33-${place}.png`) })
-	})

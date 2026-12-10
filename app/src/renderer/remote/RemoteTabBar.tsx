@@ -1,21 +1,11 @@
-// D32 proposal only (Proposals / D32 Remote tab bar; docs/plans/design-system/spec.md § Open decisions):
-// Helm Remote's sections as a bar at the bottom of the phone instead of only in the navigation drawer.
-// Production renders no tab bar until Jakub picks a variant: the bar mounts only inside a story's
-// `RemoteTabBarProposal` provider. It reuses the drawer's destinations, its Signals count and the
-// same `chooseDestination`, so history entries, pushed pages and deep links behave as from the drawer.
-import { createContext, useContext } from 'react'
+// Helm Remote's sections in a floating capsule at the bottom of the screen (D32 B, design-system §3.23,
+// §9 ruling 131), beside the navigation drawer, which keeps its section list. It reuses the drawer's
+// destinations, its Signals count and the same `chooseDestination`, so history entries, pushed pages and
+// deep links behave as from the drawer. Hidden while a phone conversation is open (remote.css).
+import { useContext } from 'react'
 import { iconElement } from '../icons/Icon.js'
 import { ICONS, type IconData } from '../icons/icons.js'
 import { type RemoteDestination, RemoteSignalsCount } from './RemoteNavigationMenu.js'
-
-/** `bar`: full-width iOS-style bar; `capsule`: a floating capsule like the composer; `text`: words only. */
-export type RemoteTabBarVariant = 'bar' | 'capsule' | 'text'
-
-export const RemoteTabBarProposal = createContext<RemoteTabBarVariant | null>(null)
-
-export function useRemoteTabBar(): RemoteTabBarVariant | null {
-	return useContext(RemoteTabBarProposal)
-}
 
 const TABS: Record<RemoteDestination, { label: string; icon: IconData }> = {
 	sessions: { label: 'Sessions', icon: ICONS.remoteSessions },
@@ -27,14 +17,12 @@ const TABS: Record<RemoteDestination, { label: string; icon: IconData }> = {
 const badgeText = (count: number, more: boolean) => (count > 99 ? '99+' : more ? `${count}+` : String(count))
 
 export function RemoteTabBar({
-	variant,
 	current,
 	onSelect,
 	signals,
 	topics,
 	topicsTurn,
 }: {
-	variant: RemoteTabBarVariant
 	current: RemoteDestination
 	onSelect: (destination: RemoteDestination) => void
 	/** The host negotiated Signals / Topics (as the drawer: without it, no tab). */
@@ -68,7 +56,7 @@ export function RemoteTabBar({
 		return null
 	}
 	return (
-		<nav className="remote-tab-bar" data-variant={variant} aria-label="Remote sections">
+		<nav className="remote-tab-bar" aria-label="Remote sections">
 			<div className="remote-tab-bar-items">
 				{destinations.map(destination => {
 					const tab = TABS[destination]
@@ -82,11 +70,9 @@ export function RemoteTabBar({
 							aria-label={count ? `${tab.label}, ${count.label}` : undefined}
 							onClick={() => onSelect(destination)}
 						>
-							{variant !== 'text' && (
-								<span className="remote-tab-icon" aria-hidden="true">
-									{iconElement(tab.icon)}
-								</span>
-							)}
+							<span className="remote-tab-icon" aria-hidden="true">
+								{iconElement(tab.icon)}
+							</span>
 							<span className="remote-tab-label">{tab.label}</span>
 							{count && (
 								<span className="remote-tab-count" aria-hidden="true">
