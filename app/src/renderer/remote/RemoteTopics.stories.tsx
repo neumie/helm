@@ -25,7 +25,10 @@ function Harness({
 	empty = false,
 	stale = false,
 	unknown = false,
+	production = false,
 }: {
+	/** Mount as production does, with no destination: Remote opens on Topics when the host offers it. */
+	production?: boolean
 	destination?: RemoteDestination
 	topic?: string
 	readOnly?: boolean
@@ -42,7 +45,11 @@ function Harness({
 		return { fixture, topics }
 	})
 	useEffect(() => () => state.topics.dispose(), [state])
-	return <RemoteWorkspace transport={state.fixture.transport} initialDestination={destination} initialTopic={topic} />
+	return production ? (
+		<RemoteWorkspace transport={state.fixture.transport} />
+	) : (
+		<RemoteWorkspace transport={state.fixture.transport} initialDestination={destination} initialTopic={topic} />
+	)
 }
 
 const meta = {
@@ -69,6 +76,10 @@ export const Stale: Story = { args: { stale: true, topic: 'udrzba' } }
 export const Unknown: Story = { args: { unknown: true, topic: 'udrzba' } }
 /** No topics yet. */
 export const Empty: Story = { args: { empty: true } }
+/** As production mounts it: Remote opens on Topics, first in the drawer (Jakub 2026-12-09). */
+export const OpensOnTopics: Story = { args: { production: true } }
+/** As production mounts it on an older host without Topics: it opens on the live conversations. */
+export const OpensOnSessionsWithoutTopics: Story = { args: { production: true, unsupported: true } }
 /** An older host without Topics: no Topics item in the drawer. */
 export const Unsupported: Story = { args: { unsupported: true, destination: 'sessions' } }
 

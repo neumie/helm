@@ -2,14 +2,31 @@
 // filled tile per topic grouped by area, and a topic page over the terminals (history on the left,
 // what waits on Jakub and what is live on the right). Reads through TopicsService; the only write is
 // Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask).
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react'
 import { createRoot } from 'react-dom/client'
 import type { TopicDetail, TopicEvent, TopicQuestion, TopicSummary } from '../../shared-helm'
 import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
-import { TopicState, type TopicStateFold, TopicStateFoldContext, TopicText } from './TopicText'
+import {
+	TopicReferences,
+	TopicReferencesContext,
+	type TopicReferencesPlace,
+	TopicState,
+	type TopicStateFold,
+	TopicStateFoldContext,
+	TopicText,
+} from './TopicText'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -21,8 +38,10 @@ import {
 	eventsByDay,
 	filterEvents,
 	openQuestions,
+	questionReferenceItems,
 	tileCounts,
 	timeLabel,
+	topicReferenceItems,
 	topicsByArea,
 } from './model'
 import type { TopicsService } from './services'
@@ -42,6 +61,8 @@ export interface TopicsColumnProps {
 	initialOpen?: string
 	/** D30 Proposals only: how a long state folds (production uses the default). */
 	stateFold?: TopicStateFold
+	/** D33 Proposals only: where the topic's references sit (production uses the default). */
+	referencesPlace?: TopicReferencesPlace
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -215,6 +236,12 @@ function QuestionList({
 					<div className="topics-question-text">
 						<TopicText text={question.text} className={MD} links={links} />
 					</div>
+					<TopicReferences
+						items={questionReferenceItems(question.links)}
+						className="topics-question-links"
+						links={links}
+						label="Links for this question"
+					/>
 					<span className="topics-question-meta">
 						{[question.source, question.askedBy, age(question.askedAt, now)].filter(Boolean).join(' · ')}
 						{onAnswer ? (
@@ -232,7 +259,6 @@ function QuestionList({
 
 function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string): void }) {
 	const { worktrees, pullRequests, tasks } = detail.live
-	const other = detail.links.filter(link => link.kind === 'doc' || link.kind === 'meeting' || link.kind === 'url')
 	const rows: ReactNode[] = []
 	for (const worktree of worktrees)
 		rows.push(
@@ -272,16 +298,6 @@ function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string)
 				<span className="topics-link-label">{task.title}</span>
 				<span className="topics-link-state">{task.status}</span>
 				<span className="topics-link-detail">Task {task.id}</span>
-			</li>,
-		)
-	for (const link of other)
-		rows.push(
-			<li key={`l-${link.id}`} className="topics-link" data-kind={link.kind}>
-				<span className="topics-link-glyph" aria-hidden="true">
-					{link.kind === 'meeting' ? '◷' : '≡'}
-				</span>
-				<span className="topics-link-label">{link.label || link.ref}</span>
-				<span className="topics-link-detail">{link.label ? link.ref : link.kind}</span>
 			</li>,
 		)
 	return (
@@ -339,6 +355,7 @@ function TopicPage({
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
 	const [problem, setProblem] = useState<string | null>(null)
 	const [filter, setFilter] = useState(0)
+	const place = useContext(TopicReferencesContext)
 	const pageRef = useRef<HTMLElement>(null)
 	const slug = summary.slug
 	const updatedAt = summary.updatedAt
@@ -379,6 +396,17 @@ function TopicPage({
 	// Links in topic text go to main like the pull request links (TopicsMain.open checks them again).
 	const links = useMemo<TopicLinks>(() => ({ open }), [open])
 	const events = shown ? filterEvents(shown.events, filter) : []
+	// Material to read before answering (web links, meetings, vault documents), never hidden in Live.
+	const references = shown ? topicReferenceItems(shown.links) : []
+	const referenceList = (inline: boolean) => (
+		<TopicReferences
+			items={references}
+			className="topics-references-list"
+			links={links}
+			inline={inline}
+			label="References"
+		/>
+	)
 	return (
 		<section
 			ref={pageRef}
@@ -416,7 +444,19 @@ function TopicPage({
 						<span>{view.waitingOn}</span>
 					</p>
 				) : null}
+				{place === 'row' && references.length > 0 ? (
+					<div className="topics-next topics-references-row">
+						<span className="topics-next-label">References</span>
+						{referenceList(true)}
+					</div>
+				) : null}
 			</header>
+			{place === 'section' && references.length > 0 ? (
+				<section className="topics-references" aria-label="References">
+					<Heading count={references.length}>References</Heading>
+					{referenceList(false)}
+				</section>
+			) : null}
 			{problem && !shown ? (
 				<p className="topics-page-problem" role="alert">
 					{problem}
@@ -442,6 +482,12 @@ function TopicPage({
 						<Timeline events={events} now={now} links={links} />
 					</div>
 					<div className="topics-page-side">
+						{place === 'side' && references.length > 0 ? (
+							<>
+								<Heading count={references.length}>References</Heading>
+								{referenceList(false)}
+							</>
+						) : null}
 						<Heading count={openQuestions(shown, 'jakub').length}>For you</Heading>
 						<QuestionList
 							questions={openQuestions(shown, 'jakub')}
@@ -492,6 +538,7 @@ export function TopicsColumn({
 	now: clock = Date.now,
 	initialOpen,
 	stateFold = 'lines',
+	referencesPlace = 'section',
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
@@ -561,14 +608,16 @@ export function TopicsColumn({
 			</div>
 			{openSummary ? (
 				<TopicStateFoldContext value={stateFold}>
-					<TopicPage
-						key={openSummary.slug}
-						summary={openSummary}
-						service={service}
-						now={now}
-						mod={mod}
-						onClose={close}
-					/>
+					<TopicReferencesContext value={referencesPlace}>
+						<TopicPage
+							key={openSummary.slug}
+							summary={openSummary}
+							service={service}
+							now={now}
+							mod={mod}
+							onClose={close}
+						/>
+					</TopicReferencesContext>
 				</TopicStateFoldContext>
 			) : null}
 		</section>

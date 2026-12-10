@@ -69,6 +69,8 @@ export const TOPIC_LIMITS = {
 	decisionLines: 12,
 	linkRef: 2048,
 	linkLabel: 200,
+	/** References (`helm topic ask --link`) one question carries; also the Signals ask's link cap. */
+	questionLinks: 8,
 	eventText: 1000,
 	eventLines: 20,
 	/** Not-done topics; a new one beyond it is refused (a looping agent must not flood the list). */
@@ -122,6 +124,18 @@ export interface TopicQuestion {
 	terminal: string | null
 	/** How the answer reached that terminal; null when nothing is (or was) delivered. */
 	delivery: TopicQuestionDelivery | null
+	/**
+	 * What to look at before answering (`helm topic ask --link URL --link-label T`): Storybook stories,
+	 * a spec, a pull request. Credential-free http(s) URLs only (`signalAskLinkUrl`), shown under the
+	 * question and carried to its Signals ask; [] when none.
+	 */
+	links: TopicQuestionLink[]
+}
+
+/** One reference of a question: an http(s) URL and its one-line label ('' = show the URL). */
+export interface TopicQuestionLink {
+	url: string
+	label: string
 }
 
 /**
@@ -458,6 +472,18 @@ export const topicAskSchema = z
 		source: line(TOPIC_LIMITS.source).optional(),
 		/** The asking agent's Okena terminal (a UUID): Helm types the answer there. */
 		terminal: z.string().regex(SIGNAL_TERMINAL_ID, 'An Okena terminal id (a UUID)').optional(),
+		/** References shown under the question (and on its Signals ask); a repeat merges them. */
+		links: z
+			.array(
+				z
+					.object({
+						url: z.string().trim().min(1).max(TOPIC_LIMITS.linkRef),
+						label: line(TOPIC_LIMITS.linkLabel).optional(),
+					})
+					.strict(),
+			)
+			.max(TOPIC_LIMITS.questionLinks)
+			.optional(),
 		/**
 		 * The asking agent's Claude session (`--deliver`: `$CLAUDE_CODE_SESSION_ID`). The answer is typed only
 		 * while that session still runs in the terminal, never into another agent that took the pane over.

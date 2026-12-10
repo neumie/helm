@@ -3,6 +3,7 @@
 // he reads them in Topics), but the ask stays for the CLI and the answer path. Answering in either closes both:
 // a reply to the ask answers the question and closes the ask; answering or dropping the question in
 // Topics closes the ask. Closing the ask without a reply leaves the question open in its Topic.
+// The ask carries the question's references (`helm topic ask --link`) as its links.
 import { oneLine } from '../agent-dock/text.js'
 import type { DB } from '../db/client.js'
 import { SIGNAL_LIMITS, type SignalThread } from '../signals/contract.js'
@@ -39,6 +40,8 @@ export function fileQuestionAsk(db: DB, topic: Topic, question: TopicQuestion, n
 				body: body.slice(0, SIGNAL_LIMITS.askBody),
 				from: question.askedBy || 'agent',
 				topic: topic.slug,
+				// The question's references (Storybook stories, a spec): the same rule, the same cap.
+				links: question.links.map(link => link.url).slice(0, SIGNAL_LIMITS.askLinks),
 			},
 			now,
 		)
@@ -46,6 +49,32 @@ export function fileQuestionAsk(db: DB, topic: Topic, question: TopicQuestion, n
 		return thread
 	} catch {
 		return null
+	}
+}
+
+/**
+ * A question asked again with references: put the merged links on its existing ask and nothing else.
+ * Title, body and state stay as they are (a renamed topic must not renew a done ask or move a seen one
+ * back to new), so the store only refreshes the links in place.
+ */
+export function refreshQuestionAskLinks(db: DB, topic: Topic, question: TopicQuestion, now: Date): void {
+	if (question.signalId === null) return
+	const thread = db.signals.get(question.signalId)
+	if (!thread || thread.threadKey !== `agent:${topicQuestionAskKey(topic.slug, question.id)}`) return
+	try {
+		db.signals.upsertAsk(
+			{
+				key: topicQuestionAskKey(topic.slug, question.id),
+				title: thread.title,
+				...(thread.body !== null ? { body: thread.body } : {}),
+				from: question.askedBy || 'agent',
+				topic: topic.slug,
+				links: question.links.map(link => link.url).slice(0, SIGNAL_LIMITS.askLinks),
+			},
+			now,
+		)
+	} catch {
+		// Best effort, like filing: the question keeps its references in Topics either way.
 	}
 }
 

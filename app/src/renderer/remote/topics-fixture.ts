@@ -33,6 +33,8 @@ export interface TopicsFixtureAnswer {
 
 const EPOCH = '00000000-0000-4000-8000-0000000000aa'
 const PULL_REQUEST = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/
+/** The daemon serves only credential-free http(s) references (remote-projection.ts); fixtures are plain. */
+const WEB = /^https?:\/\/[^\s@]+$/
 
 function summary(detail: TopicDetail): RemoteTopicSummary {
 	const counts = tileCounts(detail)
@@ -82,6 +84,7 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 				source: question.source,
 				askedBy: question.askedBy,
 				askedAt: question.askedAt,
+				links: (question.links ?? []).filter(link => WEB.test(link.url)),
 			})),
 		decisions: detail.decisions.map(decision => ({
 			text: decision.text,
@@ -112,6 +115,9 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 			})),
 		tasks: detail.live.tasks.map(task => ({ title: task.title, status: task.status })),
 		unavailable: detail.live.unavailable,
+		references: detail.links
+			.filter(link => link.kind === 'url' && WEB.test(link.ref))
+			.map(link => ({ url: link.ref, label: link.label })),
 	}
 }
 

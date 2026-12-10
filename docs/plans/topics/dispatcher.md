@@ -13,7 +13,7 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 
 ## Otázky
 
-- Otázka pro Jakuba: `helm topic ask <slug> "…" --source "P6"`. Helm k ní sám založí ask v Signals (klíč `topic:<slug>:q<id>`), takže ji **nezakládej znovu přes `helm signal add`**. Jakubova odpověď v Signals, v Helmu nebo na telefonu otázku v tématu zodpoví a ask zavře. Odpověď si přečteš v `helm topic show <slug>`.
+- Otázka pro Jakuba: `helm topic ask <slug> "…" --source "P6"`. **Podklady k otázce** (Storybook, PR, galerie, dokument na webu) přidej přímo k ní: `--link <URL> [--link-label "Storybook: P6 semafor"]`, opakovatelně (max 8, jen http(s) bez hesla v adrese). Jakub je vidí přímo pod otázkou na desktopu i v telefonu a jdou i do Signals asku. Stejnou otázku s dalším `--link` zopakuj a odkazy se k ní přidají. Podklady k celému tématu: `helm topic link <slug> url <URL> --label "…"`, ty jsou nahoře na stránce tématu v „References“. URL napsaná přímo v textu otázky nebo stavu je klikací taky, ale s `--link` je vidět vždy a má popisek. Helm k ní sám založí ask v Signals (klíč `topic:<slug>:q<id>`), takže ji **nezakládej znovu přes `helm signal add`**. Jakubova odpověď v Signals, v Helmu nebo na telefonu otázku v tématu zodpoví a ask zavře. Odpověď si přečteš v `helm topic show <slug>`.
 - Otázka pro druhé (klient, kolega): `--for others`. Když přijde odpověď, zapiš ji: `helm topic answer <slug> <qid> "…"`. Když z ní plyne rozhodnutí, stačí `decide … --question <qid>`, otázku to rovnou zodpoví.
 - Otázka, která přestala platit: `helm topic drop <slug> <qid> --reason "…"`.
 - Ask v Signals, který k tématu patří, ale není jeho otázkou: `helm signal add … --topic <slug>`.

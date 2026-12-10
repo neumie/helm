@@ -614,3 +614,101 @@
 	gap: 4px;
 	margin: 0 0 4px -8px;
 }
+
+/* References (D33): material to look at before answering. A question's `--link`s sit right under its
+   text; the topic's web links, meetings and vault documents sit at the top of the page (`section`, the
+   default), in the header beside Next (`row`) or first beside the history (`side`). Links take the
+   accent like links in topic text; a vault path or meeting title is plain text. */
+.topics-references {
+	padding: 16px 32px 0;
+}
+
+.topics-references .topics-heading {
+	margin-top: 0;
+}
+
+.topics-references-list,
+.topics-question-links {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.topics-question-links {
+	grid-column: 2 / 4;
+	padding: 2px 0;
+}
+
+.topics-references-list[data-inline="true"] {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 16px;
+}
+
+.topics-references-list-item,
+.topics-question-links-item {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	padding: 2px 0;
+}
+
+.topics-references-list[data-inline="true"] .topics-references-list-item {
+	gap: 4px;
+	padding: 0;
+}
+
+.topics-references-list-glyph,
+.topics-question-links-glyph {
+	flex: none;
+	width: 16px;
+	text-align: center;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-question-links-glyph {
+	width: auto;
+}
+
+.topics-references-list[data-inline="true"] .topics-references-list-glyph {
+	width: auto;
+}
+
+.topics-references-list-label,
+.topics-question-links-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+
+a.topics-references-list-label,
+a.topics-question-links-label {
+	color: var(--accent-text);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+a.topics-references-list-label:focus-visible,
+a.topics-question-links-label:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+	border-radius: var(--radius-sm);
+}
+
+.topics-references-list-detail,
+.topics-question-links-detail {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-references-list[data-inline="true"] .topics-references-list-detail {
+	display: none;
+}

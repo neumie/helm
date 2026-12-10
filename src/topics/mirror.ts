@@ -81,6 +81,13 @@ function linkLine(link: TopicLink): string {
 	return `- ${link.kind}: ${ref}${label}`
 }
 
+/** A question's references as a nested list: an autolink each, the label escaped inert after it. */
+function questionLinkLines(question: TopicQuestion): string[] {
+	return (question.links ?? [])
+		.filter(link => /^https?:\/\//.test(link.url))
+		.map(link => `  - ${autolink(link.url)}${link.label ? ` (${line(link.label)})` : ''}`)
+}
+
 /** Pure: the file Helm writes for one topic. */
 export function renderTopicMirror(input: TopicMirrorInput): string {
 	const { topic } = input
@@ -109,6 +116,7 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		for (const question of open) {
 			const source = question.source ? ` (${line(question.source)})` : ''
 			out.push(`- [ ] #${question.id} for ${question.for}${source}: ${item(question.text)}`)
+			out.push(...questionLinkLines(question))
 		}
 		out.push('')
 	}
@@ -124,7 +132,7 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## Answered questions', '')
 		for (const question of resolved) {
 			const outcome = question.state === 'answered' ? `→ ${item(question.answer ?? '')}` : '(dropped)'
-			out.push(`- [x] #${question.id} ${item(question.text)}`, `  ${outcome}`)
+			out.push(`- [x] #${question.id} ${item(question.text)}`, `  ${outcome}`, ...questionLinkLines(question))
 		}
 		out.push('')
 	}

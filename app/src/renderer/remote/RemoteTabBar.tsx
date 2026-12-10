@@ -45,9 +45,10 @@ export function RemoteTabBar({
 }) {
 	const signalsCount = useContext(RemoteSignalsCount)
 	const destinations: readonly RemoteDestination[] = [
-		'sessions',
-		...(signals ? (['signals'] as const) : []),
+		// Jakub 2026-12-09: Topics first (the screen Remote opens on), Signals second.
 		...(topics ? (['topics'] as const) : []),
+		...(signals ? (['signals'] as const) : []),
+		'sessions',
 		'usage',
 	]
 	const badge = (destination: RemoteDestination) => {

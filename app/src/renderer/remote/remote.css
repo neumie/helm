@@ -2527,6 +2527,79 @@ body.remote-page {
 	color: var(--text-1);
 	overflow-wrap: anywhere;
 }
+/* References (D33): a question's `--link`s under its text, the topic's web references at the top
+   (section, default), in the facts (row) or after For you (side). Each link is a 44px touch row (the
+   link's hit area stretches over the whole row), the label in the accent, the host dim; the whole
+   address is the tooltip. A new tab, no opener/referrer. */
+.remote-topic-references,
+.remote-topic-question-links {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.remote-topic-question-links {
+	padding-left: 20px;
+}
+.remote-topic-references-item,
+.remote-topic-question-links-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 44px;
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.4;
+}
+.remote-topic-references[data-inline="true"] {
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 12px;
+}
+.remote-topic-references[data-inline="true"] .remote-topic-references-item {
+	gap: 4px;
+	min-height: 0;
+	font-size: inherit;
+}
+.remote-topic-references[data-inline="true"] .remote-topic-references-detail {
+	display: none;
+}
+.remote-topic-references-glyph,
+.remote-topic-question-links-glyph {
+	flex: none;
+	color: var(--text-2);
+}
+.remote-topic-references-label,
+.remote-topic-question-links-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+a.remote-topic-references-label,
+a.remote-topic-question-links-label {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+a.remote-topic-references-label::after,
+a.remote-topic-question-links-label::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+}
+.remote-topic-references-detail,
+.remote-topic-question-links-detail {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
 .remote-topic-block .remote-section-heading,
 .remote-topic-day .remote-section-heading {
 	padding: 8px 0 4px;
@@ -2539,6 +2612,8 @@ body.remote-page {
 	padding: 0;
 	list-style: none;
 	display: grid;
+	/* One shrinkable column: a long unbroken reference label must not widen the page past the phone. */
+	grid-template-columns: minmax(0, 1fr);
 	gap: 12px;
 }
 .remote-topic-live,

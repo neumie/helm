@@ -7,7 +7,7 @@
 // them to main (TopicsMain.open re-checks them), Remote opens a new tab with no opener or referrer.
 // Written with `createElement` so a node test renders exactly what ships.
 import { Lexer, type Token } from 'marked'
-import type { ReactNode } from 'react'
+import { type MouseEvent, type ReactNode, createElement } from 'react'
 import { type SafeMarkdownProfile, renderSafeMarkdown } from '../safe-markdown.js'
 
 /** Where a topic's links go: a new tab (Remote) or the desktop's browser handoff. */
@@ -39,6 +39,55 @@ export function topicMarkdownProfile(className: string, links: TopicLinks): Safe
 /** The text as Markdown elements in a `div` of `className`; null when it is empty. */
 export function topicMarkdown(text: string, className: string, links: TopicLinks): ReactNode {
 	return text.trim() === '' ? null : renderSafeMarkdown(text, topicMarkdownProfile(className, links))
+}
+
+/**
+ * A reference's href (a question's `--link`, the topic's web links), else null: an absolute http(s) URL
+ * with no credentials. The daemon stored only those (`signalAskLinkUrl`); desktop main and the Remote
+ * schemas check again. Never `javascript:`, `file:`, relative paths or a `user:pass@` URL.
+ */
+export function topicReferenceHref(value: string): string | null {
+	try {
+		const url = new URL(value)
+		if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password && url.hostname)
+			return url.href
+	} catch {
+		/* Not a URL: shown as text. */
+	}
+	return null
+}
+
+/**
+ * A reference as a link the same way topic text links are (safe-markdown.ts): a new tab with no opener
+ * or referrer (Remote), or handed to `open` and never followed (desktop). With `text` or no safe href,
+ * the children alone.
+ */
+export function topicReferenceLink(
+	url: string,
+	links: TopicLinks,
+	children: ReactNode,
+	props: { className?: string; title?: string } = {},
+): ReactNode {
+	const href = topicReferenceHref(url)
+	if (href === null || links === 'text') return createElement('span', props, children)
+	if (links === 'anchor')
+		return createElement('a', { ...props, href, target: '_blank', rel: 'noopener noreferrer' }, children)
+	const { open } = links
+	return createElement(
+		'a',
+		{
+			...props,
+			href,
+			draggable: false,
+			// The renderer never follows it: no navigation, no new window (middle click).
+			onClick: (event: MouseEvent) => {
+				event.preventDefault()
+				open(href)
+			},
+			onAuxClick: (event: MouseEvent) => event.preventDefault(),
+		},
+		children,
+	)
 }
 
 const PLAIN_MAX = 2000

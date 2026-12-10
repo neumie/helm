@@ -5,11 +5,21 @@
 // (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering goes through the one `RemoteTopicsController` admission.
-import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+	type MutableRefObject,
+	type Ref,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
-import { TopicState, TopicText } from '../topics/TopicText.js'
+import { TopicReferences, TopicReferencesContext, TopicState, TopicText } from '../topics/TopicText.js'
+import { questionReferenceItems } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
@@ -287,10 +297,20 @@ function Overview({
 	const forYou = topic.questions.filter(question => question.for === 'jakub')
 	const forOthers = topic.questions.filter(question => question.for === 'others')
 	const live = topic.worktrees.length + topic.pullRequests.length + topic.tasks.length
+	const place = useContext(TopicReferencesContext)
+	// The topic's web references (older daemons send none): material to read before answering.
+	const references = questionReferenceItems(topic.references)
+	const referenceBlock = (
+		<section className="remote-topic-block" aria-label="References">
+			<h3 className="remote-section-heading">References</h3>
+			<TopicReferences items={references} className="remote-topic-references" links="anchor" label="References" />
+		</section>
+	)
+	const referenceRow = place === 'row' && references.length > 0
 	return (
 		<>
 			{topic.state && <TopicState text={topic.state} className={MD} links="anchor" compactToggle={false} />}
-			{(topic.next || topic.waitingOn) && (
+			{(topic.next || topic.waitingOn || referenceRow) && (
 				<dl className="remote-topic-facts">
 					{topic.next && (
 						<>
@@ -306,8 +326,23 @@ function Overview({
 							<dd>{topic.waitingOn}</dd>
 						</>
 					)}
+					{referenceRow && (
+						<>
+							<dt>References</dt>
+							<dd>
+								<TopicReferences
+									items={references}
+									className="remote-topic-references"
+									links="anchor"
+									inline
+									label="References"
+								/>
+							</dd>
+						</>
+					)}
 				</dl>
 			)}
+			{place === 'section' && references.length > 0 && referenceBlock}
 			{forYou.length > 0 && (
 				<section className="remote-topic-block" aria-label="For you">
 					<h3 className="remote-section-heading">For you</h3>
@@ -320,6 +355,12 @@ function Overview({
 									</span>
 									<TopicText text={question.text} className={MD} links="anchor" />
 								</div>
+								<TopicReferences
+									items={questionReferenceItems(question.links)}
+									className="remote-topic-question-links"
+									links="anchor"
+									label="Links for this question"
+								/>
 								<p className="remote-topic-dim">
 									{question.askedBy} · {topicAge(question.askedAt, now)}
 									{question.source ? ` · ${question.source}` : ''}
@@ -330,6 +371,7 @@ function Overview({
 					</ul>
 				</section>
 			)}
+			{place === 'side' && references.length > 0 && referenceBlock}
 			{forOthers.length > 0 && (
 				<section className="remote-topic-block" aria-label="Waiting on others">
 					<h3 className="remote-section-heading">Waiting on others</h3>
@@ -342,6 +384,12 @@ function Overview({
 									</span>
 									<TopicText text={question.text} className={MD} links="anchor" />
 								</div>
+								<TopicReferences
+									items={questionReferenceItems(question.links)}
+									className="remote-topic-question-links"
+									links="anchor"
+									label="Links for this question"
+								/>
 								<p className="remote-topic-dim">
 									{question.source || question.askedBy} · {topicAge(question.askedAt, now)}
 								</p>

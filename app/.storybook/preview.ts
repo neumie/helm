@@ -26,6 +26,7 @@ const preview: Preview = {
 						'D30 Topic state fold',
 						'D31 Topic questions in Signals',
 						'D32 Remote tab bar',
+						'D33 Topic references',
 					],
 					'Views',
 					['Sidebar', 'Terminal workspace', 'Run context editor'],

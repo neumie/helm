@@ -1432,4 +1432,12 @@ ALTER TABLE topic_questions ADD COLUMN delivery_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_topic_questions_delivery ON topic_questions(delivery_state);
 `,
 	},
+	{
+		// A Topic question's references (`helm topic ask --link URL --link-label T`): a JSON array of
+		// `{url,label}`, credential-free http(s) only, at most 8 (TopicStore.ask). Additive.
+		version: 51,
+		sql: `
+ALTER TABLE topic_questions ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
+`,
+	},
 ]

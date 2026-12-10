@@ -54,11 +54,19 @@ the topic (`helm topic show`) and the closed Signals ask.
   working. Detail: open questions only, oldest first (over the cap, Jakub's are kept first);
   decisions and history newest first, capped; worktrees with `attention` when their Okena column
   means Jakub's move (`columnTurn`); pull requests only with a plain
-  `https://github.com/<owner>/<repo>/pull/<n>` URL; tasks as title + status only. Never served:
-  doc, meeting, branch and url link refs, task ids/URLs, Signals ids, Okena ids, resolved
-  questions and their answers. Every string is clipped to its schema bound; a list row that would
-  not fit `TOPICS_LIST_BYTES` is left out and counted, a detail over `TOPICS_DETAIL_BYTES` drops
-  its oldest history first, then its oldest decisions.
+  `https://github.com/<owner>/<repo>/pull/<n>` URL; tasks as title + status only. References
+  (D33, protocol 70): each open question's `links` (`helm topic ask --link`) and the topic's
+  `references` (its `url` links only), each `{url, label}`
+  and only when the URL passes `signalAskLinkUrl` unchanged (credential-free absolute http(s), the
+  shown host is the real one). Never served: doc paths, meetings (titles or share links), branch globs, task
+  ids/URLs, Signals ids, Okena ids, resolved questions and their answers. Every string is clipped
+  to its schema bound (a URL is never clipped: one over `TOPICS_URL_MAX` is left out); a list row
+  that would not fit `TOPICS_LIST_BYTES` is left out and counted, a detail over
+  `TOPICS_DETAIL_BYTES` drops its oldest history first, then its oldest decisions, then the
+  topic's references, then question links (newest question first), then questions.
+- **Rollout.** `links` and `references` are optional on the wire, so a new host reads an older
+  daemon. An older host's strict schema rejects a newer daemon's detail that carries them: deploy
+  the daemon and the Remote host together, then refresh the browser.
 
 ### 2. Remote host → phone: `/v1/topics*`
 
@@ -85,10 +93,10 @@ the topic (`helm topic show`) and the closed Signals ask.
 
 Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Code: `app/src/renderer/remote/RemoteTopics.tsx` (view), `topics-controller.ts` (reads and answers), `transport.ts` (`topics`, `topic`, `answerTopic`, the `X-Helm-Topics` negotiation and byte caps).
 
-- **Destination.** Topics is a drawer item after Signals, shown only while the host negotiates Topics (an older host, a 404 or a device without a read grant has none). It adds no navigation count: questions for Jakub already show in Signals.
+- **Destination.** Topics is the first drawer item and the screen Remote opens on (Jakub 2026-12-09; Signals second, then Sessions and Usage), shown only while the host negotiates Topics (an older host, a 404 or a device without a read grant has none). It adds no navigation count: questions for Jakub already show in Signals.
 - **Reads.** `RemoteTopicsController` reads the list once to learn whether the host has Topics, then every 5 s only while the destination is shown and the page is visible. Reads never overlap and are fenced by a generation. An open topic's page is read when it opens and again when the list's `updatedAt` or `observedAt` moves. 401/403 end access; a failed read keeps the last list with a stale note.
 - **Tiles.** One filled tile per topic, grouped by area (Other last): title, whose move, next step, counts, age.
-- **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, For you (with Answer), Waiting on others, Live (pull requests), Decisions. Topic text (state, Next, questions, answers, decisions, history) is Markdown through the shared safe renderer: no raw HTML or images, links only credential-free http(s) and plain `mailto:`, opened as new-tab anchors with `noopener noreferrer`; a long state folds to eight lines with Show all (design §3.31 Text, D30). The wire is unchanged: the host still sends the text as written (line breaks kept), the browser renders it. History: the desktop's filters, grouped by day.
+- **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, References (D33 A), For you (with Answer, each question's references under it as new-tab links), Waiting on others, Live (pull requests), Decisions. Topic text (state, Next, questions, answers, decisions, history) is Markdown through the shared safe renderer: no raw HTML or images, links only credential-free http(s) and plain `mailto:`, opened as new-tab anchors with `noopener noreferrer`; a long state folds to eight lines with Show all (design §3.31 Text, D30). The wire is unchanged: the host still sends the text as written (line breaks kept), the browser renders it. History: the desktop's filters, grouped by day.
 - **Answers.** Admitted synchronously, one per question; empty or over `TOPIC_LIMITS.answer` is refused before sending. Stale refusals re-read the page. An unknown outcome shows `Not confirmed` and is never sent again by itself; once Jakub has checked, `Answer again` clears it and re-reads the topic. Read-only devices get no Answer.
 - **Proof.** `tests/remote-topics-controller.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts`, stories **Views / Helm Remote / Topics**. Fixture proof, not a physical phone.
 

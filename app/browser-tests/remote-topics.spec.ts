@@ -25,7 +25,7 @@ test('the drawer offers Topics; tiles group by area and carry whose move', async
 	await page.goto(story('tiles').replace('tiles', 'tiles&args=destination:sessions'))
 	await page.locator('.remote-navigation-trigger:visible').click()
 	const items = page.getByRole('dialog', { name: 'Navigation' }).getByRole('navigation', { name: 'Remote sections' })
-	await expect(items.getByRole('button')).toHaveText(['Sessions', 'Topics', 'Usage'])
+	await expect(items.getByRole('button')).toHaveText(['Topics', 'Sessions', 'Usage'])
 	await items.getByRole('button', { name: 'Topics' }).click()
 	const topics = page.getByRole('region', { name: 'Topics' })
 	await expect(topics.getByRole('heading', { name: 'Topics' })).toBeVisible()
@@ -50,7 +50,7 @@ test('a tile pushes the topic; Overview and History; Back returns to the tile', 
 	await expect(topic.getByRole('heading', { name: UDRZBA })).toBeFocused()
 	// The tiles leave the screen on a phone.
 	await expect(topics.locator('.remote-topics-list')).toBeHidden()
-	await expect(topic.getByRole('region', { name: 'For you' }).locator('li')).toHaveCount(3)
+	await expect(topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li')).toHaveCount(3)
 	await expect(topic.getByRole('region', { name: 'Waiting on others' })).toBeVisible()
 	await expect(topic.getByRole('region', { name: 'Decisions' })).toBeVisible()
 	await topic.getByRole('tab', { name: 'History' }).click()
@@ -71,7 +71,7 @@ test('answering a question sends it once and the question leaves For you', async
 	await page.goto(story('topic'))
 	const topic = page.getByRole('region', { name: UDRZBA })
 	const forYou = topic.getByRole('region', { name: 'For you' })
-	await expect(forYou.locator('li')).toHaveCount(3)
+	await expect(forYou.locator('.remote-topic-questions > li')).toHaveCount(3)
 	await page.screenshot({ path: test.info().outputPath('topic-overview.png') })
 	const first = forYou.locator('[data-question="101"]')
 	await first.getByRole('button', { name: 'Answer' }).click()
@@ -79,7 +79,7 @@ test('answering a question sends it once and the question leaves For you', async
 	await expect(field).toBeFocused()
 	await field.fill('Nová barva jen pro semafor')
 	await field.press('Meta+Enter')
-	await expect(forYou.locator('li')).toHaveCount(2)
+	await expect(forYou.locator('.remote-topic-questions > li')).toHaveCount(2)
 	const sent = await answers(page)
 	expect(sent).toHaveLength(1)
 	expect(sent[0]).toMatchObject({ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor' })
@@ -92,7 +92,7 @@ test('a stale answer says so; an unknown one is never retried', async ({ page })
 	await forYou.locator('[data-question="101"]').getByRole('button', { name: 'Answer' }).click()
 	await forYou.getByRole('textbox', { name: 'Your answer' }).fill('a')
 	await forYou.getByRole('button', { name: 'Send' }).click()
-	await expect(forYou.locator('li')).toHaveCount(2)
+	await expect(forYou.locator('.remote-topic-questions > li')).toHaveCount(2)
 	await page.goto(story('unknown'))
 	forYou = page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'For you' })
 	const first = forYou.locator('[data-question="101"]')
@@ -113,7 +113,7 @@ test('read-only devices get no Answer; from 800px the tiles stay beside the topi
 	await page.setViewportSize(PHONE)
 	await page.goto(story('read-only'))
 	const topic = page.getByRole('region', { name: UDRZBA })
-	await expect(topic.getByRole('region', { name: 'For you' }).locator('li')).toHaveCount(3)
+	await expect(topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li')).toHaveCount(3)
 	await expect(topic.getByRole('button', { name: 'Answer' })).toHaveCount(0)
 	await page.setViewportSize(DESKTOP)
 	await page.goto(story('tiles'))
@@ -158,4 +158,48 @@ test('a long Markdown state folds on a phone; Show all is a touch target; no sid
 	await expect(anchor).toHaveAttribute('target', '_blank')
 	await expect(anchor).toHaveAttribute('rel', 'noopener noreferrer')
 	await noHorizontalScroll(page)
+})
+
+test('Remote opens on Topics, first in the drawer; without Topics it opens on the conversations', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('opens-on-topics'))
+	await expect(page.getByRole('region', { name: 'Topics' }).getByRole('heading', { name: 'Topics' })).toBeVisible()
+	await page.locator('.remote-navigation-trigger:visible').click()
+	const items = page.getByRole('dialog', { name: 'Navigation' }).getByRole('navigation', { name: 'Remote sections' })
+	await expect(items.getByRole('button')).toHaveText(['Topics', 'Sessions', 'Usage'])
+	await expect(items.getByRole('button', { name: 'Topics' })).toHaveAttribute('aria-current', 'page')
+	await page.goto(story('opens-on-sessions-without-topics'))
+	await expect(page.getByPlaceholder('Search live conversations')).toBeVisible()
+	await expect(page.getByRole('region', { name: 'Topics' })).toHaveCount(0)
+})
+
+test('references on a phone: question links under the question, the topic references as new-tab links', async ({
+	page,
+}) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('topic'))
+	const topic = page.getByRole('region', { name: 'Topics' }).getByRole('region', { name: UDRZBA })
+	const references = topic.getByRole('region', { name: 'References' })
+	const all = references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })
+	await expect(all).toHaveAttribute('target', '_blank')
+	await expect(all).toHaveAttribute('rel', 'noopener noreferrer')
+	// Never a vault path or a meeting on the phone.
+	await expect(references.getByRole('listitem')).toHaveCount(1)
+	await expect(references).not.toContainText('projects/jvs')
+	await expect(references).not.toContainText('Call s JVS')
+	const links = topic.getByRole('list', { name: 'Links for this question' }).first()
+	await expect(links.getByRole('link')).toHaveText(['Storybook: P6 semafor, varianty žluté', 'PR #1043 (náhled P6)'])
+	for (const link of await links.getByRole('link').all()) {
+		await link.scrollIntoViewIfNeeded()
+		const box = await link.locator('xpath=..').boundingBox()
+		expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+		// The whole row is the link's hit area, not only the underlined label.
+		const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('a')?.textContent ?? null, {
+			x: (box?.x ?? 0) + (box?.width ?? 0) - 4,
+			y: (box?.y ?? 0) + 4,
+		})
+		expect(hit).toBe(await link.textContent())
+	}
+	await noHorizontalScroll(page)
+	await page.screenshot({ path: test.info().outputPath('references.png'), fullPage: true })
 })

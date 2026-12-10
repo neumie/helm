@@ -119,4 +119,28 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D33',
+		name: 'Podklady v tématu',
+		intro:
+			'Otázka v tématu teď nese podklady (helm topic ask --link URL --link-label T): odkazy jsou přímo pod otázkou ve „For you“, klikací, a jdou i do Signals asku. Odkazy tématu (helm topic link … url, schůzky, dokumenty) už nejsou schované v „Live“. Kam s nimi na stránce tématu?',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D33 Topic references/Desktop',
+				decision: 'D33',
+				topic: 'Desktop: stránka tématu nad terminály',
+				question: 'Kde mají být podklady tématu?',
+				height: 760,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D33 Topic references/Phone',
+				decision: 'D33',
+				topic: 'Telefon: Helm Remote',
+				question: 'A na telefonu? (obvykle stejně jako desktop)',
+				height: 760,
+			},
+		],
+	},
 ]

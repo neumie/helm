@@ -4,11 +4,13 @@
 // Pure zod + constants. The daemon builds `RemoteTopicList`/`RemoteTopicDetail` from its store and
 // the observer (`src/topics/remote-projection.ts`), the Remote host re-validates every byte it reads
 // from the daemon with these schemas before caching or serving, and the browser validates them again.
-// No field carries a link ref that is not a GitHub pull request (no doc paths, meeting URLs), a
+// No field carries a link ref that is not a GitHub pull request or a credential-free http(s) reference
+// (a question's `links`, the topic's `references`: never doc paths, branch globs or task ids), a
 // Signals id, an Okena id or a path: the phone sees only what it shows. Every string is plain
 // untrusted text.
 
 import { z } from 'zod'
+import { signalAskLinkUrl } from '../signals/contract.js'
 import {
 	TOPIC_EVENT_KINDS,
 	TOPIC_LIMITS,
@@ -50,6 +52,8 @@ export const TOPICS_DECISIONS_MAX = 60
 export const TOPICS_QUESTIONS_MAX = 60
 export const TOPICS_LIVE_MAX = 30
 export const TOPICS_TEXT_MAX = 300
+/** A reference's URL on the wire (the stored cap is 2048: longer ones are left out, never cut). */
+export const TOPICS_URL_MAX = 2048
 
 const iso = z.string().min(1).max(40)
 const line = (max: number) => z.string().max(max)
@@ -93,6 +97,21 @@ export const remoteTopicListSchema = z
 	.strict()
 export type RemoteTopicList = z.infer<typeof remoteTopicListSchema>
 
+/**
+ * A reference the phone may open in a new tab: a credential-free absolute http(s) URL that passes the
+ * Signals ask rule exactly (checked again here and in the browser), and its one-line label.
+ */
+export const remoteTopicReferenceSchema = z
+	.object({
+		url: z
+			.string()
+			.max(TOPICS_URL_MAX)
+			.refine(value => signalAskLinkUrl(value) === value, 'A credential-free http(s) URL'),
+		label: line(TOPIC_LIMITS.linkLabel),
+	})
+	.strict()
+export type RemoteTopicReference = z.infer<typeof remoteTopicReferenceSchema>
+
 export const remoteTopicQuestionSchema = z
 	.object({
 		id: z.number().int().positive(),
@@ -101,6 +120,8 @@ export const remoteTopicQuestionSchema = z
 		source: line(TOPIC_LIMITS.source),
 		askedBy: line(TOPIC_LIMITS.by),
 		askedAt: iso,
+		/** What to look at before answering (`helm topic ask --link`). Optional: older daemons send none. */
+		links: z.array(remoteTopicReferenceSchema).max(TOPIC_LIMITS.questionLinks).optional(),
 	})
 	.strict()
 export type RemoteTopicQuestion = z.infer<typeof remoteTopicQuestionSchema>
@@ -182,6 +203,11 @@ export const remoteTopicDetailSchema = z
 		tasks: z.array(remoteTopicTaskSchema).max(TOPICS_LIVE_MAX),
 		/** Sources Helm could not read this time ("Okena", "GitHub"). */
 		unavailable: z.array(line(40)).max(8),
+		/**
+		 * The topic's web references (`helm topic link … url`, a meeting link): shown at the top of the
+		 * page. Optional: older daemons send none.
+		 */
+		references: z.array(remoteTopicReferenceSchema).max(TOPICS_LIVE_MAX).optional(),
 	})
 	.strict()
 export type RemoteTopicDetail = z.infer<typeof remoteTopicDetailSchema>

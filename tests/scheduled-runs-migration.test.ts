@@ -91,6 +91,7 @@ test('migration 30 preserves populated v29 runs with null adoption state', () =>
 			ALTER TABLE topic_questions DROP COLUMN delivery_attempts;
 			ALTER TABLE topic_questions DROP COLUMN delivery_next_at;
 			ALTER TABLE topic_questions DROP COLUMN delivery_at;
+			ALTER TABLE topic_questions DROP COLUMN links;
 		`)
 		v29.prepare('DELETE FROM schema_version WHERE version >= 30').run()
 		v29.close()

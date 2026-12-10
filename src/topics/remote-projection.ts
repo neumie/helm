@@ -2,7 +2,8 @@
 // src/remote/topics-protocol.ts. Pure: no store, no clock of its own. docs/remote/topics-v1.md.
 //
 // Drops everything the phone does not show and must not hold: link refs other than GitHub pull
-// requests (doc paths, meeting URLs, branch globs, plain URLs are never served), task ids and URLs,
+// requests and credential-free http(s) references (a question's `links` and the topic's `url` links;
+// meetings, doc paths, branch globs and task ids are never served), task ids and URLs,
 // Signals ids, hand-set turn flags and resolved questions. Every string is re-bounded to its schema
 // bound (with an ellipsis) so the schemas always accept the result, and the serialized result stays
 // under the host's byte caps: a topic that would not fit the list is left out and counted, a detail
@@ -14,6 +15,7 @@ import {
 	type RemoteTopicEvent,
 	type RemoteTopicList,
 	type RemoteTopicQuestion,
+	type RemoteTopicReference,
 	type RemoteTopicSummary,
 	TOPICS_DECISIONS_MAX,
 	TOPICS_DETAIL_BYTES,
@@ -23,13 +25,17 @@ import {
 	TOPICS_LIVE_MAX,
 	TOPICS_QUESTIONS_MAX,
 	TOPICS_TEXT_MAX,
+	TOPICS_URL_MAX,
 } from '../remote/topics-protocol.js'
+import { signalAskLinkUrl } from '../signals/contract.js'
 import {
 	TOPIC_EVENT_KINDS,
 	TOPIC_LIMITS,
 	TOPIC_SLUG,
 	type TopicDetail,
+	type TopicLink,
 	type TopicLive,
+	type TopicQuestionLink,
 	type TopicSummary,
 	columnTurn,
 } from './contract.js'
@@ -141,6 +147,34 @@ export function projectRemoteTopicList(input: RemoteTopicListInput): RemoteTopic
 	}
 }
 
+/** A web reference the phone may open, or null: the URL must pass the Signals ask rule unchanged. */
+function reference(url: string, label: string): RemoteTopicReference | null {
+	if (url.length > TOPICS_URL_MAX || signalAskLinkUrl(url) !== url) return null
+	return { url, label: line(label, TOPIC_LIMITS.linkLabel) }
+}
+
+function questionReferences(links: readonly TopicQuestionLink[] | undefined): RemoteTopicReference[] {
+	const out: RemoteTopicReference[] = []
+	for (const link of links ?? []) {
+		if (out.length === TOPIC_LIMITS.questionLinks) break
+		const projected = reference(link.url, link.label)
+		if (projected) out.push(projected)
+	}
+	return out
+}
+
+/** The topic's web references: its `url` links only (meeting share links and doc paths stay on the desktop). */
+export function topicReferences(links: readonly TopicLink[]): RemoteTopicReference[] {
+	const out: RemoteTopicReference[] = []
+	for (const link of links) {
+		if (out.length === TOPICS_LIVE_MAX) break
+		if (link.kind !== 'url') continue
+		const projected = reference(link.ref, link.label)
+		if (projected) out.push(projected)
+	}
+	return out
+}
+
 function projectQuestions(detail: TopicDetail, generatedAt: string): RemoteTopicQuestion[] {
 	const open = detail.questions.filter(question => question.state === 'open' && positive(question.id))
 	// Over the cap, Jakub's own questions are kept first (they are the ones he can answer here).
@@ -159,6 +193,7 @@ function projectQuestions(detail: TopicDetail, generatedAt: string): RemoteTopic
 			source: line(question.source, TOPIC_LIMITS.source),
 			askedBy: line(question.askedBy, TOPIC_LIMITS.by),
 			askedAt: iso(question.askedAt, generatedAt),
+			links: questionReferences(question.links),
 		}))
 }
 
@@ -225,14 +260,18 @@ export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): Remote
 			.map(source => line(source, UNAVAILABLE_TEXT))
 			.filter(source => source !== '')
 			.slice(0, UNAVAILABLE_MAX),
+		references: topicReferences(detail.links),
 	}
-	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the newest
-	// questions (open questions are what the page is for).
-	// Each array entry costs its own bytes plus at most one comma.
+	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the topic's last
+	// references and the newest questions' references, then the newest questions (open questions are
+	// what the page is for). Each array entry costs its own bytes plus at most one comma.
 	const budget = TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES
 	let size = bytes(projected)
-	for (const list of [projected.events, projected.decisions, projected.questions] as unknown[][]) {
+	const references = projected.references ?? []
+	const questionLinks = [...projected.questions].reverse().map(question => question.links ?? [])
+	for (const list of [projected.events, projected.decisions, references, ...questionLinks] as unknown[][]) {
 		while (size > budget && list.length > 0) size -= bytes(list.pop()) + 1
 	}
+	while (size > budget && projected.questions.length > 0) size -= bytes(projected.questions.pop()) + 1
 	return projected
 }

@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3'
 import { boundText, oneLine } from '../agent-dock/text.js'
 import { type LiveEventKind, authorKey } from '../events/contract.js'
 import type { LiveEventInput, LiveEventStore } from '../events/store.js'
+import { signalAskLinkUrl } from '../signals/contract.js'
 import {
 	TOPIC_EVENT_KINDS,
 	TOPIC_LIMITS,
@@ -25,6 +26,7 @@ import {
 	type TopicLog,
 	type TopicQuestion,
 	type TopicQuestionFor,
+	type TopicQuestionLink,
 	type TopicQuestionState,
 	type TopicStatus,
 	type TopicTurn,
@@ -97,6 +99,8 @@ interface QuestionRow {
 	delivery_attempts: number
 	delivery_next_at: string | null
 	delivery_at: string | null
+	/** JSON `[{url,label}]` (migration 51). */
+	links: string | null
 }
 
 interface DecisionRow {
@@ -158,6 +162,55 @@ function cleanMultiline(value: string | undefined | null, max: number, maxLines:
 	return boundText(kept.join('\n'), max).trim()
 }
 
+/**
+ * A question's references as asked: each URL credential-free http(s) (`signalAskLinkUrl`, the Signals
+ * ask's rule, so the ask carries them unchanged), each label one clean line; a repeated URL keeps one
+ * entry (a later non-empty label wins), at most TOPIC_LIMITS.questionLinks. A bad URL is refused.
+ */
+function questionLinks(
+	input: readonly { url: string; label?: string | undefined }[] | undefined,
+	existing: readonly TopicQuestionLink[] = [],
+): TopicQuestionLink[] {
+	const links = existing.map(link => ({ ...link }))
+	for (const entry of input ?? []) {
+		const url = signalAskLinkUrl(entry.url.trim())
+		if (url === null)
+			throw new TopicInvalidError(`Not a web link (credential-free http or https): ${oneLine(entry.url, 80)}`)
+		const label = clean(entry.label, TOPIC_LIMITS.linkLabel)
+		const same = links.find(link => link.url === url)
+		if (same) {
+			if (label) same.label = label
+			continue
+		}
+		if (links.length >= TOPIC_LIMITS.questionLinks)
+			throw new TopicLimitError(`At most ${TOPIC_LIMITS.questionLinks} links per question`)
+		links.push({ url, label })
+	}
+	return links
+}
+
+/** Stored references read back; anything that does not pass the ask rule again is dropped, never shown. */
+function storedQuestionLinks(raw: string | null | undefined): TopicQuestionLink[] {
+	if (!raw || raw === '[]') return []
+	let parsed: unknown
+	try {
+		parsed = JSON.parse(raw)
+	} catch {
+		return []
+	}
+	if (!Array.isArray(parsed)) return []
+	const links: TopicQuestionLink[] = []
+	for (const entry of parsed) {
+		if (links.length >= TOPIC_LIMITS.questionLinks) break
+		if (!entry || typeof entry !== 'object') continue
+		const url = signalAskLinkUrl((entry as { url?: unknown }).url)
+		if (url === null || links.some(link => link.url === url)) continue
+		const label = (entry as { label?: unknown }).label
+		links.push({ url, label: typeof label === 'string' ? clean(label, TOPIC_LIMITS.linkLabel) : '' })
+	}
+	return links
+}
+
 function byOf(value: string | undefined): string {
 	return clean(value, TOPIC_LIMITS.by) || TOPIC_DEFAULT_BY
 }
@@ -214,6 +267,7 @@ function toQuestion(row: QuestionRow): TopicQuestion {
 						attempts: row.delivery_attempts ?? 0,
 						at: row.delivery_at ?? null,
 					},
+		links: storedQuestionLinks(row.links),
 	}
 }
 
@@ -466,15 +520,35 @@ export class TopicStore {
 			const duplicate = this.db
 				.prepare("SELECT * FROM topic_questions WHERE topic_id = ? AND state = 'open' AND for_whom = ? AND text = ?")
 				.get(topic.id, input.for, text) as QuestionRow | undefined
-			if (duplicate) return toQuestion(duplicate)
+			if (duplicate) {
+				// The same question again: its references merge in (a link added after asking), nothing else.
+				const current = storedQuestionLinks(duplicate.links)
+				const merged = questionLinks(input.links, current)
+				if (JSON.stringify(merged) !== JSON.stringify(current)) {
+					this.db.prepare('UPDATE topic_questions SET links = ? WHERE id = ?').run(JSON.stringify(merged), duplicate.id)
+					this.touch(topic.id, at)
+				}
+				return toQuestion(this.requireQuestion(duplicate.id))
+			}
+			const links = questionLinks(input.links)
 			const terminal = input.terminal ? input.terminal.toLowerCase() : null
 			const session = terminal && input.session ? input.session : null
 			const info = this.db
 				.prepare(
-					`INSERT INTO topic_questions (topic_id, text, for_whom, source, asked_by, asked_at, terminal, terminal_session)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO topic_questions (topic_id, text, for_whom, source, asked_by, asked_at, terminal, terminal_session, links)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
-				.run(topic.id, text, input.for, clean(input.source, TOPIC_LIMITS.source), by, at, terminal, session)
+				.run(
+					topic.id,
+					text,
+					input.for,
+					clean(input.source, TOPIC_LIMITS.source),
+					by,
+					at,
+					terminal,
+					session,
+					JSON.stringify(links),
+				)
 			const id = Number(info.lastInsertRowid)
 			this.emit('topic.question', topic, {
 				at,

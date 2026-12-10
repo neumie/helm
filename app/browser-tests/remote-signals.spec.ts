@@ -59,7 +59,7 @@ async function noHorizontalScroll(page: Page) {
 	expect(overflow).toBeLessThanOrEqual(0)
 }
 
-test('the drawer lists Sessions, Signals and Usage with the waiting count on both controls', async ({ page }) => {
+test('the drawer lists Signals, Sessions and Usage with the waiting count on both controls', async ({ page }) => {
 	await page.setViewportSize(PHONE)
 	await page.goto(story('sessions-with-count'))
 	const trigger = page.getByRole('button', { name: `Open navigation, ${NEEDS_YOU} signals need you` })
@@ -67,7 +67,7 @@ test('the drawer lists Sessions, Signals and Usage with the waiting count on bot
 	await expect(trigger.locator('.remote-navigation-count')).toHaveText(String(NEEDS_YOU))
 	await trigger.click()
 	const items = page.getByRole('dialog', { name: 'Navigation' }).getByRole('navigation', { name: 'Remote sections' })
-	await expect(items.getByRole('button')).toHaveText(['Sessions', `Signals${NEEDS_YOU}`, 'Usage'])
+	await expect(items.getByRole('button')).toHaveText([`Signals${NEEDS_YOU}`, 'Sessions', 'Usage'])
 	await items.getByRole('button', { name: `Signals, ${NEEDS_YOU} signals need you` }).click()
 	const signals = page.getByRole('region', { name: 'Signals' })
 	await expect(signals).toBeVisible()

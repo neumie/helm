@@ -27,7 +27,7 @@ export interface LeftColumnModeSource {
 }
 
 /**
- * An in-memory mode. Production uses one too: every launch starts in Signals, and Settings is a
+ * An in-memory mode. Production uses one too: every launch starts in Topics (Signals without a Topics bridge), and Settings is a
  * place you visit, never a stored preference.
  */
 export function memoryLeftColumnMode(initial: LeftColumnMode = 'signals'): LeftColumnModeSource {

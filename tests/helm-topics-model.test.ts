@@ -17,8 +17,11 @@ const {
 	age,
 	eventsByDay,
 	filterEvents,
+	questionReferenceItems,
 	tileCounts,
+	topicReferenceItems,
 	topicsByArea,
+	urlText,
 } = modelModule as Model
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -124,4 +127,53 @@ test('areas keep their order, Other last; tiles count what is live', () => {
 	assert.equal(age('2026-12-09T11:59:30Z', NOW), 'just now')
 	assert.equal(age('2026-12-09T11:30:00Z', NOW), '30m')
 	assert.equal(age('2026-12-07T12:00:00Z', NOW), '2d')
+})
+
+test('references: question links show their label and host, else the address in words', () => {
+	assert.deepEqual(
+		questionReferenceItems([
+			{ url: 'https://storybook.example/?path=/story/p6--a', label: 'Storybook: P6' },
+			{ url: 'https://github.com/contember/crane/pull/12', label: '' },
+		]).map(({ label, detail, url, glyph }) => ({ label, detail, url, glyph })),
+		[
+			{
+				label: 'Storybook: P6',
+				detail: 'storybook.example',
+				url: 'https://storybook.example/?path=/story/p6--a',
+				glyph: '↗',
+			},
+			{
+				label: 'github.com/contember/crane/pull/12',
+				detail: '',
+				url: 'https://github.com/contember/crane/pull/12',
+				glyph: '↗',
+			},
+		],
+	)
+	assert.deepEqual(questionReferenceItems(undefined), [])
+	assert.equal(urlText('https://storybook.example/?path=/story/a'), 'storybook.example?path=/story/a')
+	assert.equal(urlText(`https://x.example/${'a'.repeat(200)}`).length, 80)
+})
+
+test('references: the topic keeps web links, meetings and documents; live work is not a reference', () => {
+	const link = (id: number, kind: string, ref: string, label = '') =>
+		({ id, topicId: 1, kind, ref, label, createdAt: '2026-12-01T00:00:00Z' }) as never
+	const items = topicReferenceItems([
+		link(1, 'doc', 'projects/jvs/spec.md', 'Spec'),
+		link(2, 'branch', 'feat/*'),
+		link(3, 'pr', 'https://github.com/o/r/pull/1'),
+		link(4, 'meeting', 'Call s JVS'),
+		link(5, 'url', 'https://storybook.example/all', 'Storybook'),
+		link(6, 'meeting', 'https://notes.wisprflow.ai/shared/abc', 'Call 4. 12.'),
+		link(7, 'task', '0eaf690e'),
+	])
+	assert.deepEqual(
+		items.map(({ label, detail, url, glyph }) => ({ label, detail, url, glyph })),
+		[
+			{ label: 'Storybook', detail: 'storybook.example', url: 'https://storybook.example/all', glyph: '↗' },
+			{ label: 'Call s JVS', detail: 'Meeting', url: null, glyph: '◷' },
+			{ label: 'Call 4. 12.', detail: 'notes.wisprflow.ai', url: 'https://notes.wisprflow.ai/shared/abc', glyph: '◷' },
+			{ label: 'Spec', detail: 'projects/jvs/spec.md', url: null, glyph: '≡' },
+		],
+	)
 })
