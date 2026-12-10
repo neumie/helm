@@ -8,7 +8,7 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { DB } from '../db/client.js'
 import type { TaskProvider } from '../providers/provider.js'
@@ -21,8 +21,9 @@ import {
 	type TopicPullRequest,
 	type TopicTask,
 	type TopicWorktree,
-	branchMatches,
+	branchLinkMatches,
 	columnTurn,
+	parseBranchLink,
 	parsePullRequestUrl,
 } from './contract.js'
 
@@ -34,7 +35,15 @@ export interface ObservedWorktree {
 	key: string
 	name: string
 	branch: string
+	/** Okena's name of the project it is a worktree of ('' for a project that is not a worktree). */
 	repo: string
+	/** The checkout of its repository: the parent project's path, else its own. */
+	repoPath?: string
+	/**
+	 * What a `repo:` prefix of a `branch` link is compared with: Okena's project name and the checkout's
+	 * folder name; the observer adds `owner/repo` and `repo` from its `origin` remote when a link needs them.
+	 */
+	repoNames?: readonly string[]
 	column: string | null
 	working: boolean
 	/** The name of its working agent's terminal (else of its first named terminal), '' when none. */
@@ -54,6 +63,8 @@ export interface TopicsObserverDeps {
 	worktrees?(): Promise<ObservedWorktree[]>
 	pullRequest?(url: string): Promise<ObservedPullRequest | null>
 	task?(id: string): Promise<{ title: string; status: string } | null>
+	/** The `origin` remote URL of a checkout, null when it has none (default: `git config`). */
+	remoteUrl?(repoPath: string): Promise<string | null>
 	now?(): Date
 	intervalMs?: number
 }
@@ -70,6 +81,10 @@ const TASK_CALLS_PER_TICK = 10
 const PR_OPEN_TTL_MS = 5 * 60_000
 const TASK_TTL_MS = 10 * 60_000
 const PRS_PER_TOPIC = 12
+/** How long a checkout's `origin` names are reused; a remote rarely changes. */
+const REMOTE_TTL_MS = 10 * 60_000
+/** At most this many `git config` reads per tick (the rest keep their cached or folder names). */
+const REMOTE_CALLS_PER_TICK = 16
 
 interface Cached<T> {
 	value: T | null
@@ -85,6 +100,8 @@ export class TopicsObserver {
 	private readonly live = new Map<number, TopicLive>()
 	private readonly prs = new Map<string, Cached<ObservedPullRequest>>()
 	private readonly tasks = new Map<string, Cached<{ title: string; status: string }>>()
+	/** `owner/repo` and `repo` of each checkout's origin, by checkout path. */
+	private readonly remotes = new Map<string, Cached<readonly string[]>>()
 	/** Last column seen per worktree key (process memory): a change is a history line. */
 	private readonly columns = new Map<string, string | null>()
 	private readonly intervalMs: number
@@ -187,6 +204,9 @@ export class TopicsObserver {
 				this.okenaFailures = Math.min(this.okenaFailures + 1, OKENA_RETRY_MS.length + 1)
 			}
 		} else this.okenaFailures = 0
+		// A `repo:` prefix may name the GitHub repository (owner/repo): read origin only when a link has one.
+		if (links.some(link => link.kind === 'branch' && parseBranchLink(link.ref).repo !== null))
+			worktrees = await this.withRemoteNames(worktrees, at.getTime())
 		let prCalls = 0
 		let taskCalls = 0
 		const nowMs = at.getTime()
@@ -195,7 +215,7 @@ export class TopicsObserver {
 			const globs = topicLinks.filter(link => link.kind === 'branch').map(link => link.ref)
 			// Okena only matters to a topic that follows branches.
 			const topicUnavailable = globs.length > 0 ? [...unavailable] : unavailable.filter(item => item !== 'Okena')
-			const matched = worktrees.filter(worktree => globs.some(glob => branchMatches(glob, worktree.branch)))
+			const matched = worktrees.filter(worktree => globs.some(ref => branchLinkMatches(ref, worktree)))
 			const liveWorktrees: TopicWorktree[] = matched.map(worktree => ({
 				name: worktree.name,
 				branch: worktree.branch,
@@ -287,6 +307,33 @@ export class TopicsObserver {
 		this.live.clear()
 		for (const [id, value] of next) this.live.set(id, value)
 		this.lastObservedAt = at.toISOString()
+	}
+
+	/** Each worktree's repository names plus `owner/repo` and `repo` from its checkout's origin (cached, bounded). */
+	private async withRemoteNames(worktrees: ObservedWorktree[], nowMs: number): Promise<ObservedWorktree[]> {
+		let calls = 0
+		const out: ObservedWorktree[] = []
+		for (const worktree of worktrees) {
+			const path = worktree.repoPath
+			if (!path) {
+				out.push(worktree)
+				continue
+			}
+			let cached = this.remotes.get(path)
+			if ((!cached || nowMs - cached.at >= REMOTE_TTL_MS) && calls < REMOTE_CALLS_PER_TICK) {
+				calls += 1
+				const url = await (this.deps.remoteUrl ?? readRemoteUrl)(path).catch(() => null)
+				cached = { value: remoteRepoNames(url), at: nowMs }
+				this.remotes.set(path, cached)
+			}
+			const extra = cached?.value ?? []
+			out.push(
+				extra.length === 0
+					? worktree
+					: { ...worktree, repoNames: [...new Set([...(worktree.repoNames ?? []), ...extra])] },
+			)
+		}
+		return out
 	}
 
 	private observeWorktree(topicId: number, worktree: ObservedWorktree, at: Date): void {
@@ -414,10 +461,13 @@ export function okenaWorktreesFromState(
 	const root = record(state)
 	const projects = Array.isArray(root?.projects) ? root.projects : []
 	const names = new Map<string, string>()
+	const paths = new Map<string, { name: string; path: string }>()
 	for (const raw of projects) {
 		const project = record(raw)
-		if (project && typeof project.id === 'string' && typeof project.name === 'string')
+		if (project && typeof project.id === 'string' && typeof project.name === 'string') {
 			names.set(project.id, project.name)
+			if (typeof project.path === 'string') paths.set(project.id, { name: project.name, path: project.path })
+		}
 	}
 	const prLinks = record(root?.claude_pr_links) ?? {}
 	const out: ObservedWorktree[] = []
@@ -456,11 +506,16 @@ export function okenaWorktreesFromState(
 				if (typeof url === 'string' && parsePullRequestUrl(url) && !pullRequests.includes(url)) pullRequests.push(url)
 			}
 		}
+		const parentProject = typeof parent === 'string' ? paths.get(parent) : undefined
+		const repoPath = parentProject?.path ?? project.path
+		const repoNames = [parentProject?.name ?? project.name, basename(repoPath)].filter(Boolean)
 		out.push({
 			key: `${profile}:${project.path}`,
 			name: project.name,
 			branch,
 			repo: typeof parent === 'string' ? (names.get(parent) ?? '') : '',
+			repoPath,
+			repoNames: [...new Set(repoNames)],
 			column: status ? (columnNames.get(status) ?? null) : null,
 			working,
 			agent: agentTerminal ? nameOf(agentTerminal) : '',
@@ -468,6 +523,34 @@ export function okenaWorktreesFromState(
 		})
 	}
 	return out
+}
+
+/**
+ * Pure: `owner/repo` and `repo` of a remote URL (https, ssh or scp-like `git@host:owner/repo.git`, any host),
+ * lowercase, `[]` when it is not one.
+ */
+export function remoteRepoNames(url: string | null): string[] {
+	if (!url) return []
+	const match = /[:/]([A-Za-z0-9._-]{1,100})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/.exec(url.trim())
+	if (!match?.[1] || !match[2]) return []
+	const owner = match[1].toLowerCase()
+	const repo = match[2].toLowerCase()
+	return [`${owner}/${repo}`, repo]
+}
+
+/** A checkout's `origin` URL (read-only `git config`), null when it has none. */
+async function readRemoteUrl(repoPath: string): Promise<string | null> {
+	const { stdout } = await execFileAsync('git', ['config', '--get', 'remote.origin.url'], {
+		cwd: repoPath,
+		timeout: 3000,
+		maxBuffer: 64 * 1024,
+		// No inherited GIT_DIR/GIT_CONFIG_*: they could point the read at another repository.
+		env: {
+			...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),
+			GIT_OPTIONAL_LOCKS: '0',
+		},
+	})
+	return stdout.trim() || null
 }
 
 /** Every Okena profile's worktrees (read-only `/v1/state` + settings.json). Throws when none answered. */

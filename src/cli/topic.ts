@@ -62,7 +62,11 @@ Commands:
                            text. --decided-by NAME when someone else decided
                            (e.g. Jakub; you stay the writer). --at 2026-12-04,
                            --source "call s JVS"
-  link SLUG KIND REF       Link work: branch (glob, e.g. "*udrzba*"), pr (a
+  link SLUG KIND REF       Link work: branch (glob, e.g. "*udrzba*"; limit it
+                           to one repository with REPO:GLOB, REPO = the repo
+                           folder, Okena project or GitHub owner/repo, e.g.
+                           "crane-rental:chore/x" or
+                           "contember-external/crane-rental:*udrzba*"), pr (a
                            GitHub PR URL), task (ClientCare task id), meeting,
                            doc (a vault path), url; --label "P6"
   unlink SLUG LINK_ID      Remove a link (ids in helm topic show)
@@ -84,6 +88,7 @@ Options:
 Examples:
   helm topic add udrzba --title "Údržba & Servis" --area JVS
   helm topic link udrzba branch "*udrzba*"
+  helm topic link jvs-balicky branch "crane-rental:chore/update-packages-2026-12"
   helm topic ask udrzba "Žlutá v semaforu: nová barva, nebo jen pro semafor?" --source P6
   helm topic ask udrzba "Která varianta semaforu?" \
     --link "https://neubook.example.ts.net:6131/?path=/story/x" --link-label "Storybook: semafor"
