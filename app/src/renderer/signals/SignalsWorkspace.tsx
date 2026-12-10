@@ -78,10 +78,6 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
-		/** Proposals / D42 only: where the topic page offers its hidden history. */
-		historyEntry?: TopicsColumnProps['historyEntry']
-		/** Proposals / D43 only: where topics waiting on others sit in the list. */
-		waitingLayout?: TopicsColumnProps['waitingLayout']
 	}
 }
 
@@ -247,8 +243,6 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
-								...(topics?.historyEntry ? { historyEntry: topics.historyEntry } : {}),
-								...(topics?.waitingLayout ? { waitingLayout: topics.waitingLayout } : {}),
 							}),
 					}
 				: {}),

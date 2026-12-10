@@ -23,9 +23,7 @@ const {
 	topicsByArea,
 	splitWaiting,
 	urlText,
-	waitingLabel,
 	waitingOn,
-	waitingWho,
 	waitingWords,
 } = modelModule as Model
 import { deriveTurn } from '../src/topics/contract.js'
@@ -272,7 +270,7 @@ test('decisionMeta: who decided first, the writer as "via" only when someone els
 	assert.equal(decisionMeta({ by: 'dispecer', source: 'Jakub → agent' }, 'Today'), 'dispecer · Today · Jakub → agent')
 })
 
-test('topics waiting on others: who from the daemon turn words, split apart, labels (D43)', () => {
+test('topics waiting on others: who from the daemon turn words, split apart (§9 ruling 142)', () => {
 	// The words come from deriveTurn: the parse must follow them.
 	const base = {
 		override: null,
@@ -297,16 +295,6 @@ test('topics waiting on others: who from the daemon turn words, split apart, lab
 	assert.equal(waitingWords('Waiting on Okena upstream: 1 question'), 'Waiting on Okena upstream · 1 question')
 	assert.equal(waitingWords('Waiting: 3 questions'), 'Waiting on others · 3 questions')
 	assert.equal(waitingWords('Waiting on others'), 'Waiting on others')
-	assert.equal(waitingLabel(1), '1 waiting on others')
-	assert.equal(
-		waitingWho(['Waiting on review', 'Waiting: 1 question', 'Waiting on review: 1 question', 'Waiting on JVS']),
-		'review, JVS',
-	)
-	assert.equal(
-		waitingWho(['Waiting on a', 'Waiting on b', 'Waiting on c', 'Waiting on d', 'Waiting on e']),
-		'a, b, c +2',
-	)
-	assert.equal(waitingWho(['Waiting: 2 questions']), '')
 
 	// Only active topics whose move is someone else's; the daemon's order kept on both sides.
 	const topics = [
