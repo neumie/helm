@@ -111,7 +111,7 @@ export function eventsByDay(
 	return groups
 }
 
-/** History under a topic page shows this many newest entries until Show all (D37, §3.31). */
+/** History under a topic page shows this many newest entries until Show all (§9 ruling 136, §3.31). */
 export const HISTORY_PREVIEW = 3
 
 /** The newest `count` entries, newest first (the folded history under a topic page). */

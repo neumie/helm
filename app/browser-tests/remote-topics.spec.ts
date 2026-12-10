@@ -55,7 +55,7 @@ test('a tile pushes the topic; history folds to the newest three at the bottom; 
 	await expect(topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li')).toHaveCount(3)
 	await expect(topic.getByRole('region', { name: 'Waiting on others' })).toBeVisible()
 	await expect(topic.getByRole('region', { name: 'Decisions' })).toBeVisible()
-	// No Overview / History switch: history closes the page, the newest three until Show all (D37 A).
+	// No Overview / History switch: history closes the page, the newest three until Show all (§9 ruling 136).
 	await expect(topic.getByRole('tab')).toHaveCount(0)
 	const history = topic.getByRole('region', { name: 'History' })
 	await expect(history.locator('.remote-topic-events > li')).toHaveCount(3)

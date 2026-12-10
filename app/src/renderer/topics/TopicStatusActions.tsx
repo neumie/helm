@@ -4,16 +4,13 @@
 // it. No confirmation: every change is one click and undone by the next (Reopen after Close).
 //
 // They sit at the end of the page header as quiet small buttons, desktop and Remote alike (§9 ruling 134).
-// Snoozing (open as D39): Pause opens a menu, "Until I resume it" first, then Tomorrow / In 3 days / In a
-// week / Pick a date… (`pause-menu`, shipped); or Pause stays one click and a separate Snooze menu sits
-// beside it (`snooze-button`). A paused topic offers Snooze (or a new date) beside Resume either way.
+// Snoozing (§9 ruling 138): Pause opens a menu, "Until I resume it" first, then Tomorrow / In 3 days / In
+// a week / Pick a date…; a paused topic offers Snooze (or Change date) beside Resume.
 import { useState } from 'react'
 import type { TopicStatus } from '../../shared-helm'
 import { Btn } from '../button'
 import { MenuButton, type MenuEntry } from '../sidebar/ui'
 import { SNOOZE_PRESETS, snoozeAfter, snoozeDay, snoozeMinDate, snoozeOnDate, topicStatusActions } from './model'
-
-export type TopicSnoozeControl = 'pause-menu' | 'snooze-button'
 
 export interface TopicStatusControlsProps {
 	/** The status the page shows; the change is sent as from this one. */
@@ -31,8 +28,6 @@ export interface TopicStatusControlsProps {
 	onSnooze?(until: string | null): void
 	/** When a snoozed topic comes back; null or absent when it is not snoozed. */
 	snoozedUntil?: string | null
-	/** How snoozing is offered (D39). */
-	snoozeControl?: TopicSnoozeControl
 	/** Now, for the menu's days (stories pin it). */
 	now?: number
 	/** After a refused or not-confirmed change: forget it so the actions can be used again. */
@@ -50,7 +45,6 @@ export function TopicStatusControls({
 	onChange,
 	onSnooze,
 	snoozedUntil = null,
-	snoozeControl = 'pause-menu',
 	now = Date.now(),
 	onAcknowledge,
 	className,
@@ -68,7 +62,7 @@ export function TopicStatusControls({
 			return {
 				label: preset.label,
 				meta: snoozeDay(until),
-				group: index === 0 && status === 'active' && snoozeControl === 'pause-menu',
+				group: index === 0 && status === 'active',
 				onSelect: () => onSnooze(until),
 			}
 		})
@@ -89,8 +83,8 @@ export function TopicStatusControls({
 	)
 	const buttons = actions.map(action => {
 		const label = pending === action.to ? action.busy : action.label
-		// An active topic's Pause opens the snooze menu (D39 A): "Until I resume it" first.
-		if (action.to === 'paused' && onSnooze && snoozeControl === 'pause-menu')
+		// An active topic's Pause opens the snooze menu: "Until I resume it" first.
+		if (action.to === 'paused' && onSnooze)
 			return menu(pending === 'snooze' ? 'Snoozing…' : label, [
 				{ label: 'Until I resume it', onSelect: () => onChange('paused') },
 				...snoozeEntries(),
@@ -101,9 +95,9 @@ export function TopicStatusControls({
 			</Btn>
 		)
 	})
-	// A separate Snooze (D39 B), or on a paused topic a new date beside Resume.
+	// On a paused topic: Snooze (or a new date) beside Resume.
 	const separate =
-		onSnooze && (status === 'paused' || (status === 'active' && snoozeControl === 'snooze-button'))
+		onSnooze && status === 'paused'
 			? menu(
 					pending === 'snooze' ? 'Snoozing…' : status === 'paused' && snoozedUntil ? 'Change date' : 'Snooze',
 					snoozeEntries(),
@@ -161,7 +155,7 @@ export function TopicStatusControls({
 	) : null
 	return (
 		<div className={`topic-status-actions${className ? ` ${className}` : ''}`}>
-			{status === 'paused' ? [buttons[0], separate, ...buttons.slice(1)] : [...buttons, separate]}
+			{status === 'paused' ? [buttons[0], separate, ...buttons.slice(1)] : buttons}
 			{picker}
 			{note}
 		</div>

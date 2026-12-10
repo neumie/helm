@@ -426,7 +426,7 @@ const SEEDS: readonly Seed[] = [
 		events: [{ kind: 'created', text: 'Topic created: Akce na tématu', source: 'dispecer', ago: 3 * MIN }],
 	},
 	{
-		// Snoozed: folded under "2 paused" with the plain paused topic below (D38); back by itself in 3 days.
+		// Snoozed: folded under "2 paused" with the plain paused topic below; back by itself in 3 days.
 		slug: 'web-jvs',
 		title: 'Nový web JVS',
 		area: 'JVS',
