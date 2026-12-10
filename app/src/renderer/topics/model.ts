@@ -253,6 +253,65 @@ export function topicStatusActions(status: TopicStatus): readonly TopicStatusAct
 	return [{ to: 'active', label: 'Reopen', busy: 'Reopening…' }]
 }
 
+/** The hour a snooze by day ends (local time), as `helm topic snooze`: the start of the working day. */
+export const SNOOZE_HOUR = 8
+
+/** A day `days` from `now` at SNOOZE_HOUR local time, as ISO. */
+export function snoozeAfter(days: number, now: number): string {
+	const date = new Date(now)
+	date.setDate(date.getDate() + days)
+	date.setHours(SNOOZE_HOUR, 0, 0, 0)
+	return date.toISOString()
+}
+
+/** A picked date (`<input type="date">`, YYYY-MM-DD) at SNOOZE_HOUR local time; null when not a later day. */
+export function snoozeOnDate(value: string, now: number): string | null {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+	if (!match) return null
+	const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), SNOOZE_HOUR)
+	if (date.getMonth() !== Number(match[2]) - 1 || date.getTime() <= now) return null
+	return date.toISOString()
+}
+
+/** The earliest day a date picker offers (tomorrow), as YYYY-MM-DD. */
+export function snoozeMinDate(now: number): string {
+	const date = new Date(now)
+	date.setDate(date.getDate() + 1)
+	const pad = (value: number) => String(value).padStart(2, '0')
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** What the snooze menu offers, the soonest first. */
+export const SNOOZE_PRESETS = [
+	{ label: 'Tomorrow', days: 1 },
+	{ label: 'In 3 days', days: 3 },
+	{ label: 'In a week', days: 7 },
+] as const
+
+const snoozeDayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+
+/** "Fri 12 Dec". */
+export const snoozeDay = (iso: string): string => snoozeDayFormat.format(new Date(iso))
+
+/** A paused topic in words: "Snoozed until Fri 12 Dec", else "Paused". */
+export const pausedWord = (topic: { snoozedUntil?: string | null }): string =>
+	topic.snoozedUntil ? `Snoozed until ${snoozeDay(topic.snoozedUntil)}` : 'Paused'
+
+/** Active topics in the daemon's order; paused ones (snoozed too) and closed ones folded apart. */
+export function splitPaused<T extends { status: TopicStatus; updatedAt: string; slug: string }>(
+	topics: readonly T[],
+): { open: T[]; paused: T[]; closed: T[] } {
+	const { open, closed } = splitClosed(topics)
+	return {
+		open: open.filter(topic => topic.status !== 'paused'),
+		paused: open.filter(topic => topic.status === 'paused'),
+		closed,
+	}
+}
+
+/** "1 paused", "4 paused". */
+export const pausedLabel = (count: number): string => `${count} paused`
+
 /** Open (active and paused) topics in the daemon's order, and closed ones most recently closed first. */
 export function splitClosed<T extends { status: TopicStatus; updatedAt: string; slug: string }>(
 	topics: readonly T[],

@@ -235,3 +235,32 @@ test('status actions per status; closed topics split off newest first', () => {
 	)
 	assert.equal(model.closedLabel(2), '2 closed')
 })
+
+test('snooze: days and picked dates at 8:00 local; paused topics fold apart; words', () => {
+	const model = modelModule as Model
+	const now = new Date(2026, 11, 10, 15, 30).getTime()
+	const local = (iso: string | null) => {
+		const date = new Date(iso ?? '')
+		return [date.getMonth() + 1, date.getDate(), date.getHours()]
+	}
+	assert.deepEqual(local(model.snoozeAfter(1, now)), [12, 11, 8])
+	assert.deepEqual(local(model.snoozeAfter(7, now)), [12, 17, 8])
+	assert.deepEqual(local(model.snoozeOnDate('2026-12-24', now)), [12, 24, 8])
+	assert.equal(model.snoozeOnDate('2026-12-10', new Date(2026, 11, 10, 9).getTime()), null, 'today 8:00 has passed')
+	assert.equal(model.snoozeOnDate('2026-02-30', now), null)
+	assert.equal(model.snoozeOnDate('', now), null)
+	assert.equal(model.snoozeMinDate(now), '2026-12-11')
+	assert.equal(model.pausedWord({ snoozedUntil: null }), 'Paused')
+	assert.match(model.pausedWord({ snoozedUntil: model.snoozeAfter(3, now) }), /^Snoozed until Sun 13 Dec$/)
+	const at = (minutes: number) => new Date(Date.UTC(2026, 11, 10, 9, minutes)).toISOString()
+	const { open, paused, closed } = model.splitPaused([
+		{ slug: 'a', status: 'active' as const, updatedAt: at(1) },
+		{ slug: 'p', status: 'paused' as const, updatedAt: at(3) },
+		{ slug: 'd', status: 'done' as const, updatedAt: at(2) },
+	])
+	assert.deepEqual(
+		[open, paused, closed].map(group => group.map(topic => topic.slug)),
+		[['a'], ['p'], ['d']],
+	)
+	assert.equal(model.pausedLabel(2), '2 paused')
+})

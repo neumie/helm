@@ -36,6 +36,7 @@ import { createSolver } from './solver/registry.js'
 import { createSpawner } from './spawner/registry.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
+import { TopicSnoozeWaker } from './topics/snooze-waker.js'
 import { log } from './util/logger.js'
 
 async function main() {
@@ -123,6 +124,7 @@ async function main() {
 	// Topics: live worktrees/PRs/tasks around each topic, read-only, in memory.
 	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
 	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
+	const topicSnoozeWaker = new TopicSnoozeWaker(() => db.topics, { onWoken: () => topicsMirror.changed() })
 	// Answers to Topic questions bound to an Okena terminal are typed into it (docs/live-events.md).
 	const okena = new OkenaClient()
 	const topicAnswerDelivery = new TopicAnswerDelivery({
@@ -245,6 +247,7 @@ async function main() {
 	signalsWatcher.start()
 	topicsObserver.start()
 	topicsMirror.start()
+	topicSnoozeWaker.start()
 	topicAnswerDelivery.start()
 
 	// Graceful shutdown. Enricher/Drainer/HTTP do not yet expose a complete
@@ -254,6 +257,7 @@ async function main() {
 	const shutdown = () => {
 		shuttingDown ??= (async () => {
 			log.info('helm', 'Shutting down...')
+			topicSnoozeWaker.stop()
 			const pollingStopped = poller.stop()
 			enricher.stop()
 			queue.stop()

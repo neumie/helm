@@ -16,6 +16,7 @@ import type {
 	TopicSummary,
 	TopicTurn,
 } from '../../shared-helm'
+import { snoozeAfter, snoozeDay } from './model'
 import type { TopicsService } from './services'
 
 const MIN = 60_000
@@ -28,6 +29,8 @@ interface Seed {
 	area: string
 	/** Absent = active. */
 	status?: TopicStatus
+	/** A paused topic snoozed until this many days from now, 8:00 local. */
+	snoozeDays?: number
 	state: string
 	next: string
 	waitingOn?: string
@@ -423,6 +426,48 @@ const SEEDS: readonly Seed[] = [
 		events: [{ kind: 'created', text: 'Topic created: Akce na tématu', source: 'dispecer', ago: 3 * MIN }],
 	},
 	{
+		// Snoozed: folded under "2 paused" with the plain paused topic below (D38); back by itself in 3 days.
+		slug: 'web-jvs',
+		title: 'Nový web JVS',
+		area: 'JVS',
+		status: 'paused',
+		snoozeDays: 3,
+		state: 'Čeká se na texty od JVS; grafika schválená.',
+		next: 'Po textech nasadit obsahové stránky.',
+		waitingOn: 'JVS',
+		turn: 'idle',
+		turnText: 'Snoozed',
+		updated: 1 * DAY,
+		questions: [],
+		decisions: [],
+		links: [],
+		live: {},
+		events: [
+			{ kind: 'state', text: 'Topic snoozed', source: 'Jakub', ago: 1 * DAY },
+			{ kind: 'created', text: 'Topic created: Nový web JVS', source: 'dispecer', ago: 12 * DAY },
+		],
+	},
+	{
+		// Paused with no date, and a question for Jakub: the fold's toggle shows "? 1".
+		slug: 'tally-faktury',
+		title: 'Fakturace z Tally',
+		area: 'Osobní',
+		status: 'paused',
+		state: 'Export funguje, šablona faktury rozpracovaná.',
+		next: '',
+		turn: 'idle',
+		turnText: 'Paused',
+		updated: 4 * DAY,
+		questions: [{ text: 'Fakturovat dál přes Fakturoid?', for: 'jakub', source: 'dispecer', ago: 4 * DAY }],
+		decisions: [],
+		links: [],
+		live: {},
+		events: [
+			{ kind: 'state', text: 'Topic paused', source: 'Jakub', ago: 4 * DAY },
+			{ kind: 'created', text: 'Topic created: Fakturace z Tally', source: 'dispecer', ago: 20 * DAY },
+		],
+	},
+	{
 		// Closed topics: folded under "2 closed" at the end of the list (§9 ruling 135).
 		slug: 'remote-signals',
 		title: 'Signals v Helm Remote',
@@ -528,6 +573,7 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		next: seed.next,
 		turnOverride: null,
 		waitingOn: seed.waitingOn ?? '',
+		snoozedUntil: seed.snoozeDays === undefined ? null : snoozeAfter(seed.snoozeDays, now),
 		createdAt: iso(30 * DAY),
 		updatedAt: iso(seed.updated),
 		counts: {
@@ -537,7 +583,12 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 			links: links.length,
 		},
 		live,
-		turn: { turn: seed.turn, text: seed.turnText, manual: false },
+		turn: {
+			turn: seed.turn,
+			text:
+				seed.snoozeDays === undefined ? seed.turnText : `Snoozed until ${snoozeDay(snoozeAfter(seed.snoozeDays, now))}`,
+			manual: false,
+		},
 		questions,
 		decisions,
 		links,
@@ -559,6 +610,7 @@ export interface TopicsFixture {
 	/** What the column asked main for: answers sent, status changes, links opened, visibility. */
 	answers: { slug: string; questionId: number; text: string }[]
 	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus }[]
+	snoozes: { slug: string; until: string | null; from: TopicStatus }[]
 	opened: string[]
 	visible: boolean[]
 }
@@ -597,6 +649,7 @@ export function createTopicsFixture({
 	const fixture: TopicsFixture = {
 		answers: [],
 		statusChanges: [],
+		snoozes: [],
 		opened: [],
 		visible: [],
 		service: {
@@ -641,6 +694,23 @@ export function createTopicsFixture({
 					status === 'done'
 						? { turn: 'idle', text: 'Closed', manual: false }
 						: { ...detail.turn, text: detail.turn.text === 'Closed' ? 'Quiet' : detail.turn.text }
+				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'state', text, source: 'Jakub' })
+				detail.updatedAt = at
+				detail.snoozedUntil = null
+				publish()
+				return { data: structuredClone(detail) }
+			},
+			snooze: async (slug, until, from): Promise<HelmResult<TopicDetail>> => {
+				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
+				fixture.snoozes.push({ slug, until, from })
+				const detail = details.find(item => item.slug === slug)
+				if (!detail) return { error: `Topic ${slug} not found`, status: 404 }
+				if (detail.status !== from) return { error: 'The topic changed meanwhile', status: 409 }
+				const at = new Date().toISOString()
+				detail.status = 'paused'
+				detail.snoozedUntil = until
+				detail.turn = { turn: 'idle', text: until ? `Snoozed until ${snoozeDay(until)}` : 'Paused', manual: false }
+				const text = until ? `Topic snoozed until ${snoozeDay(until)}` : 'Topic paused'
 				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'state', text, source: 'Jakub' })
 				detail.updatedAt = at
 				publish()

@@ -984,6 +984,11 @@ export interface Topic {
 	turnOverride: TopicTurn | null
 	/** Who outside the topic is on the move when nobody here is (e.g. "JVS"); '' when nobody. */
 	waitingOn: string
+	/**
+	 * A paused topic comes back by itself at this time (`helm topic snooze`), or earlier when a new
+	 * question for Jakub arrives; null = not snoozed (protocol 72).
+	 */
+	snoozedUntil: string | null
 	createdAt: string
 	updatedAt: string
 }

@@ -13,6 +13,8 @@ export interface TopicsService {
 	open(url: string): Promise<HelmResult<true>>
 	/** Close, pause or reopen as Jakub; `from` = the status shown (refused when it moved meanwhile). */
 	setStatus(slug: string, status: TopicStatus, from: TopicStatus): Promise<HelmResult<TopicDetail>>
+	/** Snooze as Jakub: paused until `until` (null = no date); `from` as for setStatus. */
+	snooze(slug: string, until: string | null, from: TopicStatus): Promise<HelmResult<TopicDetail>>
 }
 
 const INITIAL: TopicsBridgeState = { snapshot: null, error: null, at: null }
@@ -44,6 +46,7 @@ export function createTopicsService(api: TopicsApi): TopicsService & { dispose()
 		answer: (slug, id, text) => api.answer(slug, id, text).catch(failure),
 		open: url => api.open(url).catch(failure),
 		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
+		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
 		dispose: unsubscribe,
 	}
 }

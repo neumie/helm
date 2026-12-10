@@ -21,7 +21,7 @@ import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
-import { TopicStatusControls } from './TopicStatusActions'
+import { type TopicSnoozeControl, TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
 import {
 	EVENT_GLYPH,
@@ -38,8 +38,11 @@ import {
 	filterEvents,
 	latestEvents,
 	openQuestions,
+	pausedLabel,
+	pausedWord,
 	questionReferenceItems,
-	splitClosed,
+	snoozeDay,
+	splitPaused,
 	tileCounts,
 	timeLabel,
 	topicReferenceItems,
@@ -63,7 +66,13 @@ export interface TopicsColumnProps {
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
 	/** Proposals only (D37): the topic page's layout; production uses the recommended default. */
-	proposal?: { pageLayout?: TopicPageLayout }
+	proposal?: {
+		pageLayout?: TopicPageLayout
+		/** D38: paused topics in their own fold (`separate`, shipped) or with the closed ones (`together`). */
+		pausedPlacement?: 'separate' | 'together'
+		/** D39: how snoozing is offered on the topic page. */
+		snoozeControl?: TopicSnoozeControl
+	}
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -115,8 +124,14 @@ function Tile({
 						className="topics-tile-turn"
 					/>
 				) : (
-					<span className="topics-tile-turn" data-turn={topic.turn.turn}>
-						{STATUS_WORD[topic.status]}
+					<span
+						className="topics-tile-turn"
+						data-turn={topic.turn.turn}
+						title={topic.status === 'paused' ? pausedWord(topic) : undefined}
+					>
+						{topic.status === 'paused' && topic.snoozedUntil
+							? `Until ${snoozeDay(topic.snoozedUntil)}`
+							: STATUS_WORD[topic.status]}
 					</span>
 				)}
 			</span>
@@ -458,6 +473,7 @@ function TopicPage({
 	now,
 	mod,
 	layout,
+	snoozeControl,
 	onClose,
 }: {
 	summary: TopicSummary
@@ -465,6 +481,7 @@ function TopicPage({
 	now: number
 	mod: 'cmd' | 'ctrl'
 	layout: TopicPageLayout
+	snoozeControl: TopicSnoozeControl
 	onClose(): void
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
@@ -494,16 +511,19 @@ function TopicPage({
 	}, [slug])
 	const shown = detail?.slug === slug ? detail : null
 	const view = shown ?? summary
-	const [pending, setPending] = useState<TopicStatus | null>(null)
+	const [pending, setPending] = useState<TopicStatus | 'snooze' | null>(null)
 	const [statusProblem, setStatusProblem] = useState<string | null>(null)
 	const changing = useRef(false)
 	// One change at a time, sent as from the status on screen (main and the daemon refuse a moved topic).
-	const setStatus = async (to: TopicStatus) => {
-		if (changing.current || to === view.status) return
+	const setStatus = async (to: TopicStatus | { until: string | null }) => {
+		const snooze = typeof to === 'object'
+		if (changing.current || to === view.status || (snooze && view.status === 'done')) return
 		changing.current = true
-		setPending(to)
+		setPending(snooze ? 'snooze' : to)
 		setStatusProblem(null)
-		const result = await service.setStatus(slug, to, view.status)
+		const result = snooze
+			? await service.snooze(slug, to.until, view.status)
+			: await service.setStatus(slug, to, view.status)
 		changing.current = false
 		setPending(null)
 		if (result.data) setDetail(result.data)
@@ -610,6 +630,10 @@ function TopicPage({
 						pending={pending}
 						problem={statusProblem}
 						onChange={to => void setStatus(to)}
+						onSnooze={until => void setStatus({ until })}
+						snoozedUntil={view.snoozedUntil ?? null}
+						snoozeControl={snoozeControl}
+						now={now}
 						className="topics-status-actions"
 					/>
 				</div>
@@ -625,8 +649,8 @@ function TopicPage({
 							glyph={<TurnMark turn={view.turn.turn} />}
 							className="topics-page-turn"
 						/>
-						{view.status === 'paused' && view.turn.text !== 'Paused' ? (
-							<span className="topics-dim"> · Paused</span>
+						{view.status === 'paused' && view.turn.text !== pausedWord(view) ? (
+							<span className="topics-dim"> · {pausedWord(view)}</span>
 						) : null}
 						{view.area ? <span className="topics-dim"> · {view.area}</span> : null}
 					</p>
@@ -708,10 +732,49 @@ export function TopicsColumn({
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
 	const topics = state.snapshot?.topics ?? []
-	const { open: openTopics, closed } = useMemo(() => splitClosed(topics), [topics])
+	const { open: openTopics, paused, closed } = useMemo(() => splitPaused(topics), [topics])
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
+	// Paused and snoozed ones too (D38): their own fold above it, or (`together`) in the closed one.
 	const [closedShown, setClosedShown] = useState(false)
+	const [pausedShown, setPausedShown] = useState(false)
+	const together = proposal?.pausedPlacement === 'together'
+	const snoozeControl = proposal?.snoozeControl ?? 'pause-menu'
+	const tile = (topic: TopicSummary) => (
+		<Tile
+			key={topic.slug}
+			topic={topic}
+			now={now}
+			selected={open === topic.slug}
+			onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
+		/>
+	)
+	// What waits on Jakub inside a fold shows on its toggle: "? 2" (questions and asks for him).
+	const waiting = (group: readonly TopicSummary[]) => group.reduce((sum, topic) => sum + tileCounts(topic).questions, 0)
+	const fold = (input: {
+		label: string
+		name: string
+		shown: boolean
+		toggle(): void
+		attention: number
+		children: React.ReactNode
+		className: string
+	}) => (
+		<section className={`topics-area topics-closed ${input.className}`} aria-label={input.name}>
+			<button type="button" className="topics-closed-toggle" aria-expanded={input.shown} onClick={input.toggle}>
+				<span className="topics-closed-chevron" aria-hidden="true" data-open={input.shown || undefined}>
+					{GLYPH.chevronRight}
+				</span>
+				{input.label}
+				{input.attention > 0 ? (
+					<span className="topics-fold-attention" data-attention="true">
+						? {input.attention}
+					</span>
+				) : null}
+			</button>
+			{input.shown ? input.children : null}
+		</section>
+	)
 	const openSummary = open === null ? undefined : topics.find(topic => topic.slug === open)
 	const close = () => {
 		const slug = open
@@ -758,7 +821,9 @@ export function TopicsColumn({
 					<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
 				) : null}
 				{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
-					<p className="topics-problem topics-dim">Every topic is closed.</p>
+					<p className="topics-problem topics-dim">
+						{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
+					</p>
 				) : null}
 				{areas.map(group => (
 					<section key={group.area} className="topics-area" aria-label={group.area}>
@@ -774,32 +839,35 @@ export function TopicsColumn({
 						))}
 					</section>
 				))}
-				{closed.length > 0 ? (
-					<section className="topics-area topics-closed" aria-label="Closed topics">
-						<button
-							type="button"
-							className="topics-closed-toggle"
-							aria-expanded={closedShown}
-							onClick={() => setClosedShown(shown => !shown)}
-						>
-							<span className="topics-closed-chevron" aria-hidden="true" data-open={closedShown || undefined}>
-								{GLYPH.chevronRight}
-							</span>
-							{closedLabel(closed.length)}
-						</button>
-						{closedShown
-							? closed.map(topic => (
-									<Tile
-										key={topic.slug}
-										topic={topic}
-										now={now}
-										selected={open === topic.slug}
-										onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
-									/>
-								))
-							: null}
-					</section>
-				) : null}
+				{!together && paused.length > 0
+					? fold({
+							label: pausedLabel(paused.length),
+							name: 'Paused topics',
+							shown: pausedShown,
+							toggle: () => setPausedShown(shown => !shown),
+							attention: waiting(paused),
+							className: 'topics-paused',
+							children: paused.map(tile),
+						})
+					: null}
+				{closed.length > 0 || (together && paused.length > 0)
+					? fold({
+							label: together
+								? [
+										paused.length > 0 ? pausedLabel(paused.length) : '',
+										closed.length > 0 ? closedLabel(closed.length) : '',
+									]
+										.filter(Boolean)
+										.join(' · ')
+								: closedLabel(closed.length),
+							name: together ? 'Paused and closed topics' : 'Closed topics',
+							shown: closedShown,
+							toggle: () => setClosedShown(shown => !shown),
+							attention: together ? waiting(paused) : 0,
+							className: '',
+							children: together ? [...paused, ...closed].map(tile) : closed.map(tile),
+						})
+					: null}
 			</div>
 			{openSummary ? (
 				<TopicPage
@@ -809,6 +877,7 @@ export function TopicsColumn({
 					now={now}
 					mod={mod}
 					layout={pageLayout}
+					snoozeControl={snoozeControl}
 					onClose={close}
 				/>
 			) : null}

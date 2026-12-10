@@ -72,4 +72,36 @@ export const DECISIONS: readonly DecisionGroup[] = [
 			},
 		],
 	},
+	{
+		decision: 'D38',
+		name: 'Pozastavená témata v seznamu',
+		intro:
+			'Pozastavená a odložená (snooze) témata se neukazují mezi aktivními. Odložené se samo vrátí v den, který zvolíš (v 8:00), nebo dřív, když na něm přijde nová otázka na tebe. Kam je v seznamu dát? Nasazená je A, i na telefonu.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D38 Paused topics',
+				decision: 'D38',
+				topic: 'Desktop: seznam témat (rozbal složku dole)',
+				question: 'Vlastní složka „N paused“, nebo spolu se zavřenými?',
+				height: 860,
+			},
+		],
+	},
+	{
+		decision: 'D39',
+		name: 'Odložení tématu (snooze)',
+		intro:
+			'Snooze = pauza s návratem: Tomorrow, In 3 days, In a week nebo vybrané datum. Obyčejná pauza zůstává bez data. Nasazená je A, i na telefonu.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D39 Snooze',
+				decision: 'D39',
+				topic: 'Desktop: stránka tématu, klikni na Pause / Snooze',
+				question: 'Snooze v nabídce Pause, nebo samostatné tlačítko?',
+				height: 860,
+			},
+		],
+	},
 ]

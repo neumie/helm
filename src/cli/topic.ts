@@ -19,6 +19,7 @@ import {
 	type TopicQuestion,
 	type TopicSummary,
 	type TopicsSnapshot,
+	snoozeDay,
 } from '../topics/contract.js'
 import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
@@ -38,6 +39,10 @@ Commands:
   set SLUG                 Change fields: --title --area --status --state
                            (--state-file F|-) --next --waiting-on --turn
   next SLUG "TEXT"         Set the next step
+  snooze SLUG WHEN         Pause the topic until WHEN: tomorrow, 3d, 1w, a
+                           date (2026-12-20; 8:00 that day) or an ISO time.
+                           It comes back by itself then, or earlier on a new
+                           question for Jakub. --status active resumes it.
   ask SLUG "QUESTION"      Open a question (--for jakub|others, default
                            jakub; --source "P6"). A question for Jakub also
                            shows in Signals; his reply there answers it.
@@ -66,6 +71,8 @@ Options:
   --all              ls: include done topics
   --turn T           set: jakub, agent, others or idle by hand; auto derives
                      it again (open questions, Okena columns, working agents)
+  --until WHEN       set: snooze (pauses the topic); none keeps it paused
+                     without a date
   --url <baseUrl>    Daemon base URL (default: $HELM_URL or http://localhost:7474)
 
 Examples:
@@ -74,6 +81,7 @@ Examples:
   helm topic ask udrzba "Žlutá v semaforu: nová barva, nebo jen pro semafor?" --source P6
   helm topic ask udrzba "Která varianta semaforu?" \
     --link "https://neubook.example.ts.net:6131/?path=/story/x" --link-label "Storybook: semafor"
+  helm topic snooze udrzba 1w
   helm topic decide udrzba "Notifikace pryč z MVP" --at 2026-12-04 --source "call s JVS"
   helm topic log udrzba "Call s JVS: Maintenance Inventory" --meeting --at 2026-12-04T09:00
 `
@@ -91,6 +99,42 @@ export interface TopicCliDeps {
 }
 
 class UsageError extends Error {}
+
+/** The hour a snooze by day ends (local time): the start of the working day. */
+const SNOOZE_HOUR = 8
+
+/**
+ * When a snooze ends, from what was typed: `tomorrow`, `3d` / `1w` (days or weeks from today), a date
+ * `2026-12-20` (each at 8:00 local), or a full ISO time as is; `none` / `off` = no date (null).
+ */
+export function snoozeUntil(text: string, now: Date): string | null {
+	const value = text.trim().toLowerCase()
+	if (value === 'none' || value === 'off') return null
+	const atHour = (date: Date) => {
+		date.setHours(SNOOZE_HOUR, 0, 0, 0)
+		return date.toISOString()
+	}
+	if (value === 'tomorrow') {
+		const date = new Date(now)
+		date.setDate(date.getDate() + 1)
+		return atHour(date)
+	}
+	const span = /^(\d{1,3})\s*([dw])$/.exec(value)
+	if (span) {
+		const date = new Date(now)
+		date.setDate(date.getDate() + Number(span[1]) * (span[2] === 'w' ? 7 : 1))
+		return atHour(date)
+	}
+	const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+	if (day) {
+		const date = new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
+		if (date.getMonth() !== Number(day[2]) - 1) throw new UsageError(`Not a date: ${text}`)
+		return atHour(date)
+	}
+	if (/^\d{4}-\d{2}-\d{2}t/.test(value) && Number.isFinite(Date.parse(text.trim())))
+		return new Date(Date.parse(text.trim())).toISOString()
+	throw new UsageError(`When to come back: tomorrow, 3d, 1w, 2026-12-20 or an ISO time, not "${text}"`)
+}
 
 const VALUE_OPTIONS = new Set([
 	'--by',
@@ -111,6 +155,7 @@ const VALUE_OPTIONS = new Set([
 	'--label',
 	'--kind',
 	'--terminal',
+	'--until',
 ])
 const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--help', '-h'])
 /** Repeatable: `--link URL` opens a reference, `--link-label T` names the one before it. */
@@ -131,8 +176,10 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 		'--next',
 		'--waiting-on',
 		'--turn',
+		'--until',
 	]),
 	next: new Set(['--json', '--by']),
+	snooze: new Set(['--json', '--by']),
 	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver', '--link', '--link-label']),
 	answer: new Set(['--json', '--by']),
 	drop: new Set(['--json', '--by', '--reason']),
@@ -474,12 +521,29 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 								waitingOn: parsed.values.get('--waiting-on'),
 								turn: oneOfOption('--turn', parsed.values.get('--turn'), [...TOPIC_TURNS, 'auto'] as const),
 							})
+				const until = command === 'set' ? parsed.values.get('--until') : undefined
+				if (until !== undefined) {
+					const when = snoozeUntil(until, new Date())
+					Object.assign(body, { until: when }, 'status' in body ? {} : { status: 'paused' })
+				}
 				if (Object.keys(body).length === 0) throw new UsageError('set: nothing to change')
 				const topic = await call<TopicDetail>('POST', path(slug), {
 					...body,
 					...compact({ by: await byValue(parsed, deps) }),
 				})
 				await print(topic, [`Updated ${topic.slug}. Whose move: ${safe(topic.turn.text, 120)}.`])
+				return 0
+			}
+			case 'snooze': {
+				const slug = slugArg(parsed, command)
+				const until = snoozeUntil(textArg(parsed, 2, 'when (tomorrow, 3d, 1w, 2026-12-20)'), new Date())
+				if (until === null) throw new UsageError('snooze: when? (tomorrow, 3d, 1w, 2026-12-20)')
+				const topic = await call<TopicDetail>('POST', path(slug), {
+					status: 'paused',
+					until,
+					...compact({ by: await byValue(parsed, deps) }),
+				})
+				await print(topic, [`Snoozed ${topic.slug} until ${snoozeDay(until)}.`])
 				return 0
 			}
 			case 'ask': {

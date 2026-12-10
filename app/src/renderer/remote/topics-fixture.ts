@@ -8,7 +8,7 @@ import type {
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import type { TopicDetail } from '../../shared-helm'
-import { tileCounts } from '../topics/model.js'
+import { snoozeDay, tileCounts } from '../topics/model.js'
 import { topicDetailFixtures } from '../topics/topics-fixtures.js'
 import { RemoteTopicsError, type RemoteTransport } from './transport.js'
 
@@ -43,6 +43,7 @@ function summary(detail: TopicDetail): RemoteTopicSummary {
 		title: detail.title,
 		area: detail.area,
 		status: detail.status,
+		...(detail.status === 'paused' && detail.snoozedUntil ? { snoozedUntil: detail.snoozedUntil } : {}),
 		turn: detail.turn.turn,
 		turnText: detail.turn.text,
 		next: detail.next,
@@ -62,6 +63,7 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 		title: head.title,
 		area: head.area,
 		status: head.status,
+		...(head.snoozedUntil ? { snoozedUntil: head.snoozedUntil } : {}),
 		turn: head.turn,
 		turnText: head.turnText,
 		next: head.next,
@@ -130,7 +132,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	const latency = options.latencyMs ?? 150
 	let details = options.empty ? [] : topicDetailFixtures(Date.now())
 	const answers: TopicsFixtureAnswer[] = []
-	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string }[] = []
+	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string; until?: string | null }[] = []
 	const next = { stale: options.stale === true, unknown: options.unknown === true }
 	const timers = new Set<ReturnType<typeof setTimeout>>()
 
@@ -231,21 +233,30 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
 	}
 	transport.setTopicStatus = async (slug, request, signal) => {
-		statusChanges.push({ slug, status: request.status, from: request.from, hostEpoch: request.hostEpoch })
+		statusChanges.push({
+			slug,
+			status: request.status,
+			from: request.from,
+			hostEpoch: request.hostEpoch,
+			...(request.until === undefined ? {} : { until: request.until }),
+		})
 		await wait(signal)
 		if (request.hostEpoch !== hostEpoch) throw new RemoteTopicsError(409, 'stale_target')
 		if (!canAnswer) throw new RemoteTopicsError(403, 'forbidden')
 		const detail = find(slug)
 		if (detail.status !== request.from) throw new RemoteTopicsError(409, 'stale')
 		const at = new Date().toISOString()
+		const snoozedUntil = request.status === 'paused' ? (request.until ?? null) : null
 		const text =
 			request.status === 'done'
 				? 'Topic closed'
-				: request.status === 'paused'
-					? 'Topic paused'
-					: request.from === 'paused'
-						? 'Topic resumed'
-						: 'Topic reopened'
+				: snoozedUntil
+					? `Topic snoozed until ${snoozeDay(snoozedUntil)}`
+					: request.status === 'paused'
+						? 'Topic paused'
+						: request.from === 'paused'
+							? 'Topic resumed'
+							: 'Topic reopened'
 		details = details.map(value =>
 			value.slug !== slug
 				? value
@@ -253,12 +264,19 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 						...value,
 						status: request.status,
 						updatedAt: at,
+						snoozedUntil,
 						turn:
 							request.status === 'done'
 								? { turn: 'idle' as const, text: 'Closed', manual: false }
-								: value.turn.text === 'Closed'
-									? { turn: 'idle' as const, text: 'Quiet', manual: false }
-									: value.turn,
+								: request.status === 'paused'
+									? {
+											turn: 'idle' as const,
+											text: snoozedUntil ? `Snoozed until ${snoozeDay(snoozedUntil)}` : 'Paused',
+											manual: false,
+										}
+									: value.turn.text === 'Closed' || value.status === 'paused'
+										? { turn: 'idle' as const, text: 'Quiet', manual: false }
+										: value.turn,
 						events: [
 							...value.events,
 							{

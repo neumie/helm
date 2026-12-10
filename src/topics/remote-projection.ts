@@ -102,6 +102,9 @@ export function projectRemoteTopicSummary(topic: TopicSummary, generatedAt: stri
 		title: line(topic.title, TOPIC_LIMITS.title),
 		area: line(topic.area, TOPIC_LIMITS.area),
 		status: topic.status,
+		...(topic.status === 'paused' && topic.snoozedUntil && topic.snoozedUntil.length <= ISO_MAX
+			? { snoozedUntil: topic.snoozedUntil }
+			: {}),
 		turn: topic.turn.turn,
 		turnText: line(topic.turn.text, TOPICS_TEXT_MAX),
 		next: line(topic.next, TOPIC_LIMITS.next),

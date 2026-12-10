@@ -70,6 +70,8 @@ export const remoteTopicSummarySchema = z
 		title: line(TOPIC_LIMITS.title),
 		area: line(TOPIC_LIMITS.area),
 		status: z.enum(TOPIC_STATUSES),
+		/** A snoozed topic comes back by itself at this time. Optional: older daemons send none. */
+		snoozedUntil: iso.nullable().optional(),
 		turn: z.enum(TOPIC_TURNS),
 		/** Whose move in words ("You: 3 questions, 2 worktrees in Human"). */
 		turnText: line(TOPICS_TEXT_MAX),
@@ -195,6 +197,8 @@ export const remoteTopicDetailSchema = z
 		title: line(TOPIC_LIMITS.title),
 		area: line(TOPIC_LIMITS.area),
 		status: z.enum(TOPIC_STATUSES),
+		/** A snoozed topic comes back by itself at this time. Optional: older daemons send none. */
+		snoozedUntil: iso.nullable().optional(),
 		turn: z.enum(TOPIC_TURNS),
 		turnText: line(TOPICS_TEXT_MAX),
 		next: line(TOPIC_LIMITS.next),
@@ -254,7 +258,15 @@ export type RemoteTopicAnswerRequest = z.infer<typeof remoteTopicAnswerRequestSc
  * made elsewhere meanwhile.
  */
 export const daemonTopicStatusSchema = z
-	.object({ status: z.enum(TOPIC_STATUSES), from: z.enum(TOPIC_STATUSES) })
+	.object({
+		status: z.enum(TOPIC_STATUSES),
+		from: z.enum(TOPIC_STATUSES),
+		/** Snooze: with `status: paused`, the time the topic comes back by itself; null = a plain pause. */
+		until: iso
+			.refine(value => /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)))
+			.nullable()
+			.optional(),
+	})
 	.strict()
 export type DaemonTopicStatus = z.infer<typeof daemonTopicStatusSchema>
 /** Daemon status result `data`: the topic after the change. */

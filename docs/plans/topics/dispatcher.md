@@ -27,7 +27,7 @@ helm events wait --kinds topic.answer,topic.drop,topic.decision,topic.note,topic
   --not-by dispatcher --cursor-file ~/.helm/dispatcher-events.cursor
 ```
 
-Příkaz skončí v okamžiku první odpovídající události (Jakub odpověděl, někdo jiný zapsal rozhodnutí, Jakub téma v Helmu uzavřel, odložil nebo znovu otevřel – `topic.status` s `detail {from, to}`, přišla odpověď na ask, nový Signal pro Jakuba), vypíše ji a `since: N`. Zpracuj ji a spusť stejný příkaz znovu: kurzor v souboru zajistí, že se mezitím nic neztratí. Výpadek spojení nebo restart daemonu příkaz sám přečká.
+Příkaz skončí v okamžiku první odpovídající události (Jakub odpověděl, někdo jiný zapsal rozhodnutí, Jakub téma v Helmu uzavřel, pozastavil, odložil (snooze) nebo znovu otevřel – `topic.status` s `detail {from, to}` (u snooze i `until`); odložené téma se samo vrátí s autorem `helm` a `detail.reason` `snooze`, nebo dřív `question`, když přijde nová otázka pro Jakuba, přišla odpověď na ask, nový Signal pro Jakuba), vypíše ji a `since: N`. Zpracuj ji a spusť stejný příkaz znovu: kurzor v souboru zajistí, že se mezitím nic neztratí. Výpadek spojení nebo restart daemonu příkaz sám přečká.
 
 Agent ve worktree, který čeká na odpověď na svou otázku, ji může dostat rovnou do terminálu: `helm topic ask <slug> "…" --deliver` (nebo `--terminal <id>` pro jiný otevřený terminál). Helm odpověď napíše do jeho Okena terminálu přes stejné API jako Reply v docku; výsledek je vidět v `helm topic show` a jako událost `topic.delivery`. Kdo čeká přes `helm events wait`, `--deliver` nepoužívá (dostal by odpověď dvakrát).
 

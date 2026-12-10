@@ -263,7 +263,12 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			const at = now()
 			const updated = store().update(
 				topic.id,
-				{ status: parsed.data.status, expectStatus: parsed.data.from, by: 'Jakub' },
+				{
+					status: parsed.data.status,
+					expectStatus: parsed.data.from,
+					...(parsed.data.until === undefined ? {} : { until: parsed.data.until }),
+					by: 'Jakub',
+				},
 				at,
 			)
 			changed(updated.slug)

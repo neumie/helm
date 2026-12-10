@@ -21,6 +21,30 @@ export function topicStatusChange(from: TopicStatus, to: TopicStatus): string {
 	return to === 'paused' ? 'Topic paused' : 'Topic resumed'
 }
 
+/** The longest snooze: a topic snoozed for longer than this should be paused (it has no date) instead. */
+export const TOPIC_SNOOZE_MAX_DAYS = 366
+
+const snoozeDayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+
+/** When a snoozed topic comes back, in words: "Fri 12 Dec" (the daemon's local day). */
+export function snoozeDay(iso: string): string {
+	const at = Date.parse(iso)
+	return Number.isFinite(at) ? snoozeDayFormat.format(new Date(at)) : iso
+}
+
+/**
+ * Whether `until` is a time a topic may be snoozed to: a valid ISO time after `now`, at most
+ * TOPIC_SNOOZE_MAX_DAYS ahead. Returns the reason it is not, else null.
+ */
+export function snoozeRefusal(until: string, now: Date): string | null {
+	const at = Date.parse(until)
+	if (!Number.isFinite(at)) return 'Snooze until: not a time'
+	if (at <= now.getTime()) return 'Snooze until: that time has passed'
+	if (at - now.getTime() > TOPIC_SNOOZE_MAX_DAYS * 24 * 60 * 60 * 1000)
+		return `Snooze until: at most ${TOPIC_SNOOZE_MAX_DAYS} days ahead; pause the topic instead`
+	return null
+}
+
 /** Whose move it is in the whole topic. */
 export const TOPIC_TURNS = ['jakub', 'agent', 'others', 'idle'] as const
 export type TopicTurn = (typeof TOPIC_TURNS)[number]
@@ -114,6 +138,11 @@ export interface Topic {
 	turnOverride: TopicTurn | null
 	/** Who outside the topic is on the move when nobody here is (e.g. "JVS"); '' when nobody. */
 	waitingOn: string
+	/**
+	 * A paused topic comes back by itself at this time (`helm topic snooze`), or earlier when a new
+	 * question for Jakub arrives; null = not snoozed (a plain pause stays until resumed).
+	 */
+	snoozedUntil: string | null
 	createdAt: string
 	updatedAt: string
 }
@@ -296,6 +325,8 @@ function plural(count: number, one: string, many: string): string {
 export function deriveTurn(input: {
 	override: TopicTurn | null
 	status: TopicStatus
+	/** A paused topic's snooze end, if any: it reads "Snoozed until Fri 12 Dec" instead of "Paused". */
+	snoozedUntil?: string | null
 	questionsForJakub: number
 	questionsForOthers: number
 	waitingOn: string
@@ -348,7 +379,12 @@ export function deriveTurn(input: {
 		return { turn: 'others', text: `${on}${what}`, manual: false }
 	}
 	if (input.agentsUnknown) return { turn: 'idle', text: 'Agent state unavailable', manual: false }
-	if (input.status === 'paused') return { turn: 'idle', text: 'Paused', manual: false }
+	if (input.status === 'paused')
+		return {
+			turn: 'idle',
+			text: input.snoozedUntil ? `Snoozed until ${snoozeDay(input.snoozedUntil)}` : 'Paused',
+			manual: false,
+		}
 	return { turn: 'idle', text: 'Quiet', manual: false }
 }
 
@@ -439,6 +475,7 @@ export function toTopicSummary(topic: Topic, counts: TopicCounts, live: TopicLiv
 		turn: deriveTurn({
 			override: topic.turnOverride,
 			status: topic.status,
+			snoozedUntil: topic.snoozedUntil,
 			questionsForJakub: counts.questionsForJakub,
 			questionsForOthers: counts.questionsForOthers,
 			waitingOn: topic.waitingOn,
@@ -495,6 +532,11 @@ export const topicUpdateSchema = z
 		 * status they showed, so a click never undoes a change made elsewhere meanwhile.
 		 */
 		expectStatus: z.enum(TOPIC_STATUSES).optional(),
+		/**
+		 * Snooze: the topic is (or becomes) paused and comes back by itself at this time; null keeps it
+		 * paused without a date. Only with a paused result; `status: active` or `done` clears it.
+		 */
+		until: z.string().max(40).nullable().optional(),
 		by,
 	})
 	.strict()

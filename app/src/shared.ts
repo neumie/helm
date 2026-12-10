@@ -478,6 +478,8 @@ export const TOPICS_IPC = {
 	open: 'topics:open',
 	/** invoke(slug, status, from) → closes, pauses or reopens the topic as Jakub (409 when it moved). */
 	setStatus: 'topics:set-status',
+	/** invoke(slug, until, from) → snoozes the topic as Jakub (paused until `until`; null = no date). */
+	snooze: 'topics:snooze',
 } as const
 
 export interface TopicsBridgeState {
@@ -504,6 +506,12 @@ export interface TopicsApi {
 	setStatus(
 		slug: string,
 		status: import('./shared-helm').TopicStatus,
+		from: import('./shared-helm').TopicStatus,
+	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
+	/** Snoozes a topic as Jakub: paused until `until` (ISO; null = paused with no date). */
+	snooze(
+		slug: string,
+		until: string | null,
 		from: import('./shared-helm').TopicStatus,
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
 }

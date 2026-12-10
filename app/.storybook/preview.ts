@@ -20,7 +20,7 @@ const preview: Preview = {
 					'Proposals',
 					// All decisions (the one page to decide everything) first, then numeric D order (the sidebar sorts by text,
 					// which put D10 before D4); tests/design-proposals-order.test.ts holds it.
-					['All decisions', 'D37 Topic page'],
+					['All decisions', 'D37 Topic page', 'D38 Paused topics', 'D39 Snooze'],
 					'Views',
 					['Sidebar', 'Terminal workspace', 'Run context editor'],
 					'Compositions',

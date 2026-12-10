@@ -2375,6 +2375,23 @@ body.remote-page {
 	min-height: 44px;
 }
 
+/* Snooze (D39): the Pause menu's trigger keeps the 44px touch row; Pick a date… a native date field. */
+.remote-topic-status-actions .topic-snooze-trigger {
+	min-height: 44px;
+}
+
+.remote-topic-status-actions .topic-snooze-date {
+	height: 44px;
+	padding: 0 12px;
+	font-size: calc(16px * var(--ui-scale, 1));
+}
+
+/* What waits on Jakub inside the paused fold (D38). */
+.remote-topic-fold-attention {
+	margin-left: 4px;
+	color: var(--warn);
+}
+
 .remote-topic-page-header {
 	min-height: 56px;
 	padding: 6px 16px;

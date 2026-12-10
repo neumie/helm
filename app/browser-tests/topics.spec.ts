@@ -208,7 +208,7 @@ test('a tile says whose move in one short word in its title row; the page header
 
 test('closed topics fold under "N closed"; Close and Reopen on the topic page', async ({ page }) => {
 	const view = await open(page, 'views-topics--tiles')
-	const toggle = view.topics.locator('.topics-closed-toggle')
+	const toggle = view.topics.locator('section[aria-label="Closed topics"] .topics-closed-toggle')
 	await expect(toggle).toHaveText(/2 closed/)
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false')
 	await expect(view.topics.locator('.topics-tile[data-slug="remote-signals"]')).toHaveCount(0)
@@ -228,4 +228,55 @@ test('closed topics fold under "N closed"; Close and Reopen on the topic page', 
 	await view.page.getByRole('button', { name: 'Reopen' }).click()
 	await expect(view.page.getByRole('button', { name: 'Close topic' })).toBeVisible()
 	await expect(toggle).toHaveText(/2 closed/)
+})
+
+test('paused and snoozed topics fold under "N paused"; Pause opens the snooze menu; a snooze leaves the areas', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	const paused = view.topics.locator('section[aria-label="Paused topics"]')
+	const toggle = paused.locator('.topics-closed-toggle')
+	await expect(toggle).toHaveText(/2 paused/)
+	// A question for Jakub waits on a paused topic: the fold says so.
+	await expect(toggle.locator('.topics-fold-attention')).toHaveText('? 1')
+	await expect(view.topics.locator('.topics-tile[data-slug="web-jvs"]')).toHaveCount(0)
+	await toggle.click()
+	await expect(paused.locator('.topics-tile[data-slug="web-jvs"] .topics-tile-turn')).toHaveText(
+		/^Until \w{3} \d{1,2} \w{3}$/,
+	)
+	await expect(paused.locator('.topics-tile[data-slug="tally-faktury"] .topics-tile-turn')).toHaveText('Paused')
+
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await view.page.getByRole('button', { name: 'Pause' }).click()
+	const menu = page.getByRole('menu')
+	await expect(menu.getByRole('menuitem')).toHaveText([
+		'Until I resume it',
+		/^Tomorrow\s*\w{3} \d{1,2} \w{3}$/,
+		/^In 3 days/,
+		/^In a week/,
+		'Pick a date…',
+	])
+	await menu.getByRole('menuitem', { name: /^Tomorrow/ }).click()
+	await expect(view.page.locator('.topics-page-turn')).toHaveText(/Snoozed until \w{3} \d{1,2} \w{3}$/)
+	await expect(view.page.getByRole('button', { name: 'Resume' })).toBeVisible()
+	await expect(view.page.getByRole('button', { name: 'Change date' })).toBeVisible()
+	await expect(toggle).toHaveText(/3 paused/)
+	const snoozes = await page.evaluate(() => window.__topicsFixture?.snoozes.map(change => ({ ...change })))
+	expect(snoozes?.map(change => [change.slug, change.from])).toEqual([['udrzba', 'active']])
+	const until = new Date(snoozes?.[0]?.until ?? '')
+	expect([until.getHours(), until.getMinutes()]).toEqual([8, 0])
+
+	// Pick a date… : a native date field; Resume brings it back to the areas.
+	await view.page.getByRole('button', { name: 'Change date' }).click()
+	await page.getByRole('menuitem', { name: 'Pick a date…' }).click()
+	const field = view.page.getByLabel('Snooze until')
+	await expect(view.page.getByRole('button', { name: 'Snooze', exact: true })).toBeDisabled()
+	const day = new Date(Date.now() + 10 * 24 * 3600_000)
+	const pad = (value: number) => String(value).padStart(2, '0')
+	await field.fill(`${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`)
+	await view.page.getByRole('button', { name: 'Snooze', exact: true }).click()
+	await expect(field).toHaveCount(0)
+	await expect.poll(() => page.evaluate(() => window.__topicsFixture?.snoozes.length)).toBe(2)
+	await view.page.getByRole('button', { name: 'Resume' }).click()
+	await expect(toggle).toHaveText(/2 paused/)
 })
