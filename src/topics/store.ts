@@ -142,6 +142,7 @@ interface EventRow {
 	/** Migration 53; '' for older rows. */
 	context: string
 	source: string
+	created_at: string
 }
 
 /** Bidi overrides/isolates and marks: they could reorder text where it is shown. */
@@ -309,6 +310,26 @@ function toLink(row: LinkRow): TopicLink {
 		label: row.label,
 		createdAt: row.created_at,
 	}
+}
+
+/** How close in time an Answer row and its Decision row were written by one `answer --decide`. */
+const SAME_WRITE_MS = 5_000
+
+/** Drops each Answer row that only repeats a Decision row written with it (same text, same question). */
+function withoutDecisionAnswers(rows: readonly EventRow[]): EventRow[] {
+	const decisions = rows.filter(row => row.kind === 'decision' && row.context !== '')
+	if (decisions.length === 0) return [...rows]
+	const written = (row: EventRow) => Date.parse(row.created_at)
+	return rows.filter(
+		row =>
+			row.kind !== 'answer' ||
+			!decisions.some(
+				decision =>
+					decision.text === row.text &&
+					decision.context === row.context &&
+					Math.abs(written(decision) - written(row)) <= SAME_WRITE_MS,
+			),
+	)
 }
 
 function toEvent(row: EventRow): TopicEvent {
@@ -701,6 +722,14 @@ export class TopicStore {
 
 	/** Answer an open question. The same answer again changes nothing; any other on a closed one is refused. */
 	answer(id: number, text: string, by: string | undefined, now: Date): TopicQuestion {
+		return this.answerQuestion(id, text, by, now, true)
+	}
+
+	/**
+	 * `history` false when a decision answers the question in the same write: the decision's history row already
+	 * carries the question and the text, so a second Answer row would say it twice.
+	 */
+	private answerQuestion(id: number, text: string, by: string | undefined, now: Date, history: boolean): TopicQuestion {
 		const at = now.toISOString()
 		const answer = cleanMultiline(text, TOPIC_LIMITS.answer, TOPIC_LIMITS.answerLines)
 		if (answer === '') throw new TopicInvalidError('The answer is empty')
@@ -714,7 +743,7 @@ export class TopicStore {
 					`UPDATE topic_questions SET state = 'answered', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
 				)
 				.run(answer, at, who, id)
-			this.insertEvent(row.topic_id, 'answer', answer, who, at, row.text)
+			if (history) this.insertEvent(row.topic_id, 'answer', answer, who, at, row.text)
 			this.touch(row.topic_id, at)
 			this.resolved(row, 'topic.answer', answer, who, at)
 			return toQuestion(this.requireQuestion(id))
@@ -778,7 +807,7 @@ export class TopicStore {
 				if (question.topic_id !== topic.id)
 					throw new TopicInvalidError(`Question ${input.question} is not in ${topic.slug}`)
 				// Whoever answered the question decided (Jakub in Helm), unless the caller said otherwise.
-				if (question.state === 'open') this.answer(question.id, text, by, now)
+				if (question.state === 'open') this.answerQuestion(question.id, text, by, now, false)
 				else if (!decidedBy && question.state === 'answered' && question.resolved_by) decidedBy = question.resolved_by
 				if (!asked) asked = question.text
 			}
@@ -968,13 +997,16 @@ export class TopicStore {
 		return info.changes > 0
 	}
 
-	/** Newest first, bounded. */
+	/**
+	 * Newest first, bounded. An Answer row written in the same moment as a Decision row with the same text and
+	 * question (`answer --decide` before decisions stopped writing it) is left out: one entry, not two.
+	 */
 	events(topicId: number, limit: number = TOPIC_LIMITS.eventsShown): TopicEvent[] {
-		return (
-			this.db
-				.prepare('SELECT * FROM topic_events WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?')
-				.all(topicId, Math.max(1, Math.min(limit, TOPIC_LIMITS.events))) as EventRow[]
-		).map(toEvent)
+		const bounded = Math.max(1, Math.min(limit, TOPIC_LIMITS.events))
+		const rows = this.db
+			.prepare('SELECT * FROM topic_events WHERE topic_id = ? ORDER BY at DESC, id DESC LIMIT ?')
+			.all(topicId, Math.min(bounded * 2, TOPIC_LIMITS.events)) as EventRow[]
+		return withoutDecisionAnswers(rows).slice(0, bounded).map(toEvent)
 	}
 
 	/**

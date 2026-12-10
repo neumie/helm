@@ -78,8 +78,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
-		/** Proposals only (D40, D41): how decisions and tile counts read. */
-		presentation?: TopicsColumnProps['presentation']
+		/** Proposals / D42 only: where the topic page offers its hidden history. */
+		historyEntry?: TopicsColumnProps['historyEntry']
 	}
 }
 
@@ -245,7 +245,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
-								...(topics?.presentation ? { presentation: topics.presentation } : {}),
+								...(topics?.historyEntry ? { historyEntry: topics.historyEntry } : {}),
 							}),
 					}
 				: {}),

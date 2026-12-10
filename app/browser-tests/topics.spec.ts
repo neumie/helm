@@ -47,10 +47,12 @@ test('tiles are grouped by area with whose move it is and the live counts', asyn
 	await expect(udrzba.locator('.topics-tile-title')).toHaveText('Údržba & Servis')
 	await expect(udrzba.locator('.topics-tile-turn')).toHaveAttribute('data-turn', 'jakub')
 	await expect(udrzba.locator('.topics-tile-turn')).toContainText('You')
-	// Counts in words, no glyphs to learn (D41 A).
-	await expect(udrzba.locator('[data-attention="true"]')).toHaveText('3 questions')
-	await expect(udrzba.locator('.topics-tile-meta [data-meta="worktrees"]')).toHaveText('2 worktrees, 1 agent working')
-	await expect(udrzba.locator('.topics-tile-meta [data-meta="tasks"]')).toHaveText('1 task')
+	// Only what waits on Jakub, in words (§9 ruling 140): no worktree, PR or task counts on the tile.
+	await expect(udrzba.locator('[data-attention="true"]')).toHaveText('3 questions for you')
+	await expect(udrzba.locator('.topics-tile-meta [data-meta]')).toHaveCount(1)
+	await expect(view.topics.locator('.topics-tile[data-slug="helm-temata"] .topics-tile-meta [data-meta]')).toHaveCount(
+		0,
+	)
 	// The column keeps its width: tiles never overflow it.
 	const column = await view.topics.boundingBox()
 	const tile = await udrzba.boundingBox()
@@ -79,8 +81,8 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		'Waiting on others',
 		'Live',
 		'Decisions',
-		'History',
 	])
+	await expect(view.page.locator('.topics-section').last()).toHaveAttribute('aria-label', 'History')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
@@ -89,17 +91,20 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 	const human = view.page.locator('.topics-link[data-kind="worktree"] .topics-link-state').first()
 	await expect(human).toHaveText(/You$/)
 	await expect(human).toHaveAttribute('title', 'Okena: Human')
-	// History shows the newest three until Show all, which brings the filters: Decisions only.
+	// History is hidden on load (D42 default): only a quiet "› History 7" row; it unfolds with the filters.
 	const history = view.page.getByRole('region', { name: 'History' })
-	await expect(history.locator('.topics-event')).toHaveCount(3)
+	await expect(history.locator('.topics-event')).toHaveCount(0)
 	await expect(history.getByRole('tab')).toHaveCount(0)
-	await history.getByRole('button', { name: 'Show all 7' }).click()
+	const entry = history.getByRole('button', { name: 'History 7' })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
 	await expect(history.locator('.topics-event')).toHaveCount(7)
 	await history.getByRole('tab', { name: 'Decisions' }).click()
 	await expect(history.locator('.topics-event')).toHaveCount(1)
 	await expect(history.locator('.topics-event')).toHaveAttribute('data-kind', 'decision')
-	await history.getByRole('button', { name: 'Show less' }).click()
-	await expect(history.locator('.topics-event')).toHaveCount(3)
+	await entry.click()
+	await expect(history.locator('.topics-event')).toHaveCount(0)
 	await view.page.focus()
 	await page.keyboard.press('Escape')
 	await expect(view.page).toHaveCount(0)
@@ -120,10 +125,13 @@ test('Jakub answers a question; it leaves For you and lands in history', async (
 	await field.fill('Nová barva jen pro semafor.')
 	await page.keyboard.press('Meta+Enter')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(2)
+	await view.page.getByRole('button', { name: /^History \d+$/ }).click()
 	await expect(view.page.locator('.topics-event').first()).toContainText('Nová barva jen pro semafor.')
 	const answers = await page.evaluate(() => window.__topicsFixture?.answers)
 	expect(answers).toEqual([{ slug: 'udrzba', questionId: 101, text: 'Nová barva jen pro semafor.' }])
-	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] [data-attention="true"]')).toHaveText('2 questions')
+	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] [data-attention="true"]')).toHaveText(
+		'2 questions for you',
+	)
 })
 
 test('an empty or unreachable list says so', async ({ page }) => {
@@ -150,6 +158,10 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	await expect(state).not.toHaveAttribute('data-folded', 'true')
 	// History and decisions render Markdown too; a link opens through main and the page stays.
 	await page.goto(story('views-topics--markdown-history'))
+	await page
+		.locator('.topics-page')
+		.getByRole('button', { name: /^History \d+$/ })
+		.click()
 	const history = page.locator('.topics-page .topics-event-text')
 	await expect(history.locator('code').first()).toHaveText('feat/topics')
 	await expect(page.locator('.topics-decision .topic-qa-answer-text strong')).toHaveText('databázi Helmu')
@@ -239,7 +251,7 @@ test('paused and snoozed topics fold under "N paused"; Pause opens the snooze me
 	const toggle = paused.locator('.topics-closed-toggle')
 	await expect(toggle).toHaveText(/2 paused/)
 	// A question for Jakub waits on a paused topic: the fold says so.
-	await expect(toggle.locator('.topics-fold-attention')).toHaveText('1 question')
+	await expect(toggle.locator('.topics-fold-attention')).toHaveText('1 question for you')
 	await expect(view.topics.locator('.topics-tile[data-slug="web-jvs"]')).toHaveCount(0)
 	await toggle.click()
 	await expect(paused.locator('.topics-tile[data-slug="web-jvs"] .topics-tile-turn')).toHaveText(
@@ -282,18 +294,30 @@ test('paused and snoozed topics fold under "N paused"; Pause opens the snooze me
 	await expect(toggle).toHaveText(/2 paused/)
 })
 
-test('a decision shows the question it settles dim above it, and who decided via whom (D40 A)', async ({ page }) => {
+test('a decision with its question reads as labelled Question / Decision rows, who decided under them (§9 ruling 139)', async ({
+	page,
+}) => {
 	const view = await open(page, 'views-topics--tiles')
 	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
 	const decisions = view.page.locator('.topics-decision')
 	const first = decisions.first()
-	await expect(first.locator('.topic-qa-question')).toHaveText(/Záložky R188/)
+	await expect(first.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
+	await expect(first.locator('.topic-qa-question-text')).toHaveText(/Záložky R188/)
 	await expect(first.locator('.topic-qa-answer-text')).toHaveText('Ponechat všechno, jak je.')
 	await expect(first.locator('.topic-qa-footer')).toHaveText('Jakub · Today · via dispecer')
-	// The question sits above the decision, dimmer and smaller.
-	const question = await first.locator('.topic-qa-question').boundingBox()
-	const answer = await first.locator('.topic-qa-answer-text').boundingBox()
-	expect(question && answer && question.y + question.height <= answer.y + 0.5).toBe(true)
+	await expect(first.locator('.topic-qa-mark')).toHaveCount(0)
+	// The Question row sits above the Decision row; both texts start after the label column.
+	// One read of every box: the page may still be sliding in, so separate reads could disagree on x.
+	const box = await first.evaluate(row => {
+		const rect = (selector: string) => (row.querySelector(selector) as Element).getBoundingClientRect()
+		const [question, answer, footer] = ['.topic-qa-question-text', '.topic-qa-answer-text', '.topic-qa-footer'].map(
+			rect,
+		)
+		return { question, answer, footer }
+	})
+	expect(box.question.bottom).toBeLessThanOrEqual(box.answer.top + 0.5)
+	expect(Math.abs(box.question.left - box.answer.left)).toBeLessThan(0.5)
+	expect(Math.abs(box.footer.left - box.answer.left)).toBeLessThan(0.5)
 	const colors = await first.evaluate(row => ({
 		question: getComputedStyle(row.querySelector('.topic-qa-question') as Element).color,
 		answer: getComputedStyle(row.querySelector('.topic-qa-answer-text') as Element).color,
@@ -302,9 +326,13 @@ test('a decision shows the question it settles dim above it, and who decided via
 	// An older decision with no question is just its line.
 	const legacy = decisions.filter({ hasText: 'Sidesheet S1' })
 	await expect(legacy.locator('.topic-qa-question')).toHaveCount(0)
+	await expect(legacy.locator('.topic-qa-mark')).toHaveText('✓')
 	await expect(legacy.locator('.topic-qa-footer')).toHaveText(/^dispecer · .* · Jakub → agent$/)
-	// History: an answer carries its question as context.
-	await expect(view.page.locator('.topics-event').first().locator('.topic-qa-question')).toHaveText(/Záložky R188/)
+	// History: a decision or an answer carries its question in the same rows.
+	await view.page.getByRole('button', { name: /^History \d+$/ }).click()
+	const event = view.page.locator('.topics-event').first()
+	await expect(event.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
+	await expect(event.locator('.topic-qa-question-text')).toHaveText(/Záložky R188/)
 	await page.screenshot({ path: test.info().outputPath('topic-decisions.png') })
 })
 

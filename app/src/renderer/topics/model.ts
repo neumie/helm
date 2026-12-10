@@ -9,7 +9,6 @@ import type {
 	TopicSummary,
 	TopicTurn,
 } from '../../shared-helm'
-import type { TopicTileMetaStyle } from './presentation'
 
 export const TURN_WORD: Record<TopicTurn, string> = {
 	jakub: 'You',
@@ -112,20 +111,6 @@ export function eventsByDay(
 	return groups
 }
 
-/** History under a topic page shows this many newest entries until Show all (§9 ruling 136, §3.31). */
-export const HISTORY_PREVIEW = 3
-
-/** The newest `count` entries, newest first (the folded history under a topic page). */
-export function latestEvents<T extends { at: string; id: number }>(events: readonly T[], count: number): T[] {
-	return [...events].sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id - a.id).slice(0, count)
-}
-
-/** When an entry of the folded history happened: its time today, else its day ("Yesterday", "4 Dec"). */
-export function whenLabel(iso: string, now: number): string {
-	const day = dayLabel(iso, now)
-	return day === 'Today' ? timeLabel(iso) : day
-}
-
 /** Topics grouped by area in first-seen order (the daemon sorts by turn, then update); '' = Other, last. */
 export function topicsByArea(topics: readonly TopicSummary[]): readonly { area: string; topics: TopicSummary[] }[] {
 	const groups = new Map<string, TopicSummary[]>()
@@ -153,78 +138,14 @@ export function tileCounts(topic: TopicSummary): {
 	}
 }
 
-/** A tile's counts, the same on the desktop (`tileCounts` plus agents working) and the phone. */
-export interface TileCounts {
-	questions: number
-	worktrees: number
-	/** Worktrees whose agent works right now. */
-	working: number
-	prs: number
-	tasks: number
-}
-
-/** One part of a tile's count line: what it shows, its words for an accessible label, warn tone or not. */
-export interface TileMetaPart {
-	key: 'questions' | 'worktrees' | 'prs' | 'tasks'
-	text: string
-	words: string
-	attention?: boolean
-}
-
-const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
 /**
- * A tile's count line, readable without learning glyphs (D41): `words` says each count with its noun
- * ("4 questions", "1 worktree", "1 PR"; worktrees whose agent works say so: "1 agent working",
- * "3 worktrees, 1 agent working"); `actionable` keeps only the questions for Jakub; `glyph-words` puts the
- * old glyph before each worded count. `words` is the label's text on every style.
+ * What a tile (and a fold of tiles) says about its counts: only what waits on Jakub, the open questions and
+ * asks for him, in words (§9 ruling 140): "1 question for you", "3 questions for you"; '' when none. Live
+ * work (worktrees, agents, PRs, tasks) stays on the topic page; a working agent shows in the tile's turn word.
  */
-export function tileMetaParts(counts: TileCounts, style: TopicTileMetaStyle = 'words'): TileMetaPart[] {
-	const parts: TileMetaPart[] = []
-	const glyph = (mark: string, text: string) => (style === 'glyph-words' ? `${mark} ${text}` : text)
-	if (counts.questions > 0) {
-		const words = counted(counts.questions, 'question for you', 'questions for you')
-		parts.push({
-			key: 'questions',
-			text: style === 'actionable' ? words : glyph('?', counted(counts.questions, 'question', 'questions')),
-			words,
-			attention: true,
-		})
-	}
-	if (style === 'actionable') return parts
-	if (counts.worktrees > 0) {
-		const working = Math.min(counts.working, counts.worktrees)
-		const agents = counted(working, 'agent working', 'agents working')
-		const text =
-			working === 0
-				? counted(counts.worktrees, 'worktree', 'worktrees')
-				: working === counts.worktrees
-					? agents
-					: `${counted(counts.worktrees, 'worktree', 'worktrees')}, ${agents}`
-		parts.push({
-			key: 'worktrees',
-			text: glyph('⎇', text),
-			words: working === 0 ? text : `${counted(counts.worktrees, 'worktree', 'worktrees')}, ${agents}`,
-		})
-	}
-	if (counts.prs > 0)
-		parts.push({
-			key: 'prs',
-			text: glyph('◇', counted(counts.prs, 'PR', 'PRs')),
-			words: counted(counts.prs, 'open pull request', 'open pull requests'),
-		})
-	if (counts.tasks > 0)
-		parts.push({
-			key: 'tasks',
-			text: glyph('□', counted(counts.tasks, 'task', 'tasks')),
-			words: counted(counts.tasks, 'task', 'tasks'),
-		})
-	return parts
-}
-
-/** The questions for Jakub inside a fold ("2 questions" on the "N paused" toggle), worded like the tiles. */
-export function foldQuestions(questions: number, style: TopicTileMetaStyle = 'words'): string {
-	return tileMetaParts({ questions, worktrees: 0, working: 0, prs: 0, tasks: 0 }, style)[0]?.text ?? ''
+export function questionsForYou(questions: number): string {
+	if (questions <= 0) return ''
+	return `${questions} ${questions === 1 ? 'question' : 'questions'} for you`
 }
 
 /**

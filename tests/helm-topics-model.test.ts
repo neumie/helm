@@ -17,13 +17,11 @@ const {
 	age,
 	eventsByDay,
 	filterEvents,
-	latestEvents,
 	questionReferenceItems,
 	tileCounts,
 	topicReferenceItems,
 	topicsByArea,
 	urlText,
-	whenLabel,
 } = modelModule as Model
 
 const NOW = Date.parse('2026-12-09T12:00:00Z')
@@ -97,24 +95,6 @@ test('history filters and days, newest first', () => {
 		days[0]?.events.map(item => item.id),
 		[4, 2],
 	)
-	// The folded history (§9 ruling 136): the newest entries whatever the order they came in, the input untouched.
-	assert.deepEqual(
-		latestEvents(events, 3).map(item => item.id),
-		[4, 2, 3],
-	)
-	assert.deepEqual(
-		events.map(item => item.id),
-		[1, 2, 3, 4],
-	)
-	assert.deepEqual(
-		latestEvents([event(5, 'note', '2026-12-09T10:00:00Z'), event(6, 'note', '2026-12-09T10:00:00Z')], 1).map(
-			item => item.id,
-		),
-		[6],
-	)
-	// Today it says the time, before that the day.
-	assert.match(whenLabel('2026-12-09T10:00:00Z', NOW), /^\d{2}:\d{2}$/)
-	assert.equal(whenLabel('2026-12-08T09:00:00Z', NOW), 'Yesterday')
 })
 
 test('areas keep their order, Other last; tiles count what is live', () => {
@@ -265,35 +245,11 @@ test('snooze: days and picked dates at 8:00 local; paused topics fold apart; wor
 	assert.equal(model.pausedLabel(2), '2 paused')
 })
 
-test('tileMetaParts: words without glyphs to learn (D41 default), actionable and glyph+word variants', () => {
-	const { tileMetaParts, foldQuestions } = modelModule as unknown as Model
-	const counts = { questions: 4, worktrees: 3, working: 1, prs: 1, tasks: 2 }
-	assert.deepEqual(
-		tileMetaParts(counts).map(part => part.text),
-		['4 questions', '3 worktrees, 1 agent working', '1 PR', '2 tasks'],
-	)
-	assert.equal(tileMetaParts(counts)[0]?.attention, true)
-	assert.equal(tileMetaParts(counts)[0]?.words, '4 questions for you')
-	// Every worktree's agent working says only that; none working says only the worktrees.
-	assert.deepEqual(
-		tileMetaParts({ questions: 1, worktrees: 2, working: 2, prs: 2, tasks: 1 }).map(part => part.text),
-		['1 question', '2 agents working', '2 PRs', '1 task'],
-	)
-	assert.deepEqual(
-		tileMetaParts({ questions: 0, worktrees: 1, working: 0, prs: 0, tasks: 0 }).map(part => part.text),
-		['1 worktree'],
-	)
-	assert.deepEqual(
-		tileMetaParts(counts, 'actionable').map(part => part.text),
-		['4 questions for you'],
-	)
-	assert.deepEqual(tileMetaParts({ ...counts, questions: 0 }, 'actionable'), [])
-	assert.deepEqual(
-		tileMetaParts(counts, 'glyph-words').map(part => part.text),
-		['? 4 questions', '⎇ 3 worktrees, 1 agent working', '◇ 1 PR', '□ 2 tasks'],
-	)
-	assert.equal(foldQuestions(1), '1 question')
-	assert.equal(foldQuestions(2, 'actionable'), '2 questions for you')
+test('questionsForYou: a tile and a fold say only what waits on Jakub, in words (§9 ruling 140)', () => {
+	const { questionsForYou } = modelModule as unknown as Model
+	assert.equal(questionsForYou(0), '')
+	assert.equal(questionsForYou(1), '1 question for you')
+	assert.equal(questionsForYou(4), '4 questions for you')
 })
 
 test('decisionMeta: who decided first, the writer as "via" only when someone else decided', () => {

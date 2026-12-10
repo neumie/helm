@@ -366,6 +366,38 @@ test('decisions keep the question apart: given text, the settled question, who d
 	})
 })
 
+test('a decision that answers an open question is one history entry; an older Answer twin is left out', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'osa', title: 'Osa' }, T0)
+		const q = db.topics.ask('osa', { text: 'D41 počty?', for: 'jakub' }, at(1))
+		db.topics.decide('osa', { text: 'B – jen otázky', question: q.id, decidedBy: 'Jakub', by: 'dispecer' }, at(2))
+		assert.equal(db.topics.questions(topic.id).find(question => question.id === q.id)?.state, 'answered')
+		// The live answer event still goes out (Signals ask, delivery to the asker).
+		assert.equal(db.events.after(0).filter(event => event.kind === 'topic.answer').length, 1)
+		let events = db.topics.events(topic.id).filter(event => event.kind === 'answer' || event.kind === 'decision')
+		assert.deepEqual(
+			events.map(event => [event.kind, event.text, event.context]),
+			[['decision', 'B – jen otázky', 'D41 počty?']],
+		)
+		// A row pair written before this fix: the Answer twin of a Decision is left out when read.
+		const q2 = db.topics.ask('osa', { text: 'D40 rozhodnutí?', for: 'jakub' }, at(3))
+		db.topics.answer(q2.id, 'C', 'dispecer', at(4))
+		db.topics.decide('osa', { text: 'C', questionText: 'D40 rozhodnutí?', by: 'dispecer' }, at(4))
+		// A plain answer with its own text stays.
+		const q3 = db.topics.ask('osa', { text: 'Barva?', for: 'jakub' }, at(5))
+		db.topics.answer(q3.id, 'Modrá', 'Jakub', at(6))
+		events = db.topics.events(topic.id).filter(event => event.kind === 'answer' || event.kind === 'decision')
+		assert.deepEqual(
+			events.map(event => [event.kind, event.text]),
+			[
+				['answer', 'Modrá'],
+				['decision', 'C'],
+				['decision', 'B – jen otázky'],
+			],
+		)
+	})
+})
+
 test('links: validated per kind, deduplicated, relabeled, unlinked; active links skip done topics', () => {
 	withDb(db => {
 		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
