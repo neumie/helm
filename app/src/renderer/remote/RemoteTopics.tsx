@@ -14,7 +14,6 @@ import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/T
 import { TopicQA } from '../topics/TopicQA.js'
 import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
-import { useTopicHistoryEntry } from '../topics/history-entry.js'
 import {
 	STATUS_WORD,
 	closedLabel,
@@ -25,13 +24,9 @@ import {
 	questionsForYou,
 	snoozeDay,
 	splitWaiting,
-	waitingLabel,
-	waitingOn,
-	waitingWho,
 	waitingWords,
 } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
-import { useTopicWaitingLayout } from '../topics/waiting-layout.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
 	type RemoteTopicsController,
@@ -86,23 +81,15 @@ function Tile({
 	now,
 	open,
 	onOpen,
-	compact = false,
 }: {
 	topic: RemoteTopicSummary
 	now: number
 	open: boolean
 	onOpen: (slug: string) => void
-	/** One line, no next step (D43 `section`). */
-	compact?: boolean
 }) {
 	const questions = questionsForYou(topic.questions)
-	// A topic waiting on others says on whom (D43).
-	const waiting =
-		topic.status === 'active' && topic.turn === 'others'
-			? compact
-				? waitingOn(topic.turnText).who || 'others'
-				: waitingWords(topic.turnText)
-			: ''
+	// A topic waiting on others says on whom (§9 ruling 142).
+	const waiting = topic.status === 'active' && topic.turn === 'others' ? waitingWords(topic.turnText) : ''
 	const age = topicAge(topic.updatedAt, now)
 	const unknown = topic.status === 'active' && agentsUnknown(topic.turn, topic.turnText)
 	const label = [
@@ -129,7 +116,6 @@ function Tile({
 				data-topic-tile={topic.slug}
 				data-turn={topic.turn}
 				data-status={topic.status === 'active' ? undefined : topic.status}
-				data-compact={compact ? 'true' : undefined}
 				aria-current={open ? 'true' : undefined}
 				aria-label={label}
 				onClick={() => onOpen(topic.slug)}
@@ -153,7 +139,7 @@ function Tile({
 						</span>
 					)}
 				</span>
-				{topic.next && !compact && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
+				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
 					{waiting && <span data-meta="waiting">{waiting}</span>}
 					{questions && (
@@ -195,20 +181,15 @@ function TopicList({
 	onOpenNavigation: () => void
 }) {
 	const response = state.response
-	const layout = useTopicWaitingLayout()
 	const listed = response ? response.topics.filter(topic => topic.status !== 'paused') : []
 	const paused = response ? response.topics.filter(topic => topic.status === 'paused') : []
-	// Topics waiting on others leave the areas (D43); the turn is live, so they come back by themselves.
-	const { active, waiting } = splitWaiting(listed, topic => topic.turn)
-	const groups = remoteTopicsByArea(layout === 'area' ? listed : active)
+	const groups = remoteTopicsByArea(listed)
 	const closed = response?.closed ?? []
 	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
 	// Closed topics fold under "N closed" (§9 ruling 135); a closed topic that is open stays reachable.
 	// Paused and snoozed ones fold under "N paused" above it (§9 ruling 137); what waits on Jakub there shows on it.
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
-	const [waitingShown, setWaitingShown] = useState(false)
-	const waitingFor = waitingWho(waiting.map(topic => topic.turnText))
 	const pausedQuestions = paused.reduce((sum, topic) => sum + topic.questions, 0)
 	return (
 		<div className="remote-topics-list">
@@ -224,14 +205,10 @@ function TopicList({
 					{response && response.topics.length === 0 && (
 						<p className="remote-note remote-topic-status">No topics. The dispatcher adds them with helm topic add.</p>
 					)}
-					{response && response.topics.length > 0 && layout !== 'area' && listed.length > 0 && active.length === 0 && (
-						<p className="remote-note remote-topic-status">Nothing waits on you or an agent.</p>
-					)}
 					{groups.map(group => {
-						const inArea =
-							layout === 'area'
-								? splitWaiting(group.topics, topic => topic.turn)
-								: { active: group.topics, waiting: [] }
+						// Topics waiting on others close their own area under a dim label (§9 ruling 142); the turn is
+						// live, so they come back up by themselves.
+						const inArea = splitWaiting(group.topics, topic => topic.turn)
 						return (
 							<section key={group.area} className="remote-topic-area" aria-label={group.area}>
 								<h3 className="remote-section-heading">{group.area}</h3>
@@ -253,46 +230,8 @@ function TopicList({
 							</section>
 						)
 					})}
-					{layout === 'section' && waiting.length > 0 && (
-						<section className="remote-topic-area remote-topic-waiting" aria-label="Waiting on others">
-							<h3 className="remote-section-heading">
-								Waiting on others <span className="remote-topic-waiting-count">{waiting.length}</span>
-							</h3>
-							<ul className="remote-topic-tiles">
-								{waiting.map(topic => (
-									<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} compact />
-								))}
-							</ul>
-						</section>
-					)}
 					{response && response.omitted > 0 && (
 						<p className="remote-note remote-topic-status">{response.omitted} not shown. The rest are on your Mac.</p>
-					)}
-					{layout === 'fold' && waiting.length > 0 && (
-						<section
-							className="remote-topic-area remote-topic-closed remote-topic-waiting"
-							aria-label="Topics waiting on others"
-						>
-							<button
-								type="button"
-								className="remote-topic-closed-toggle"
-								aria-expanded={waitingShown}
-								onClick={() => setWaitingShown(shown => !shown)}
-							>
-								<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={waitingShown || undefined}>
-									{GLYPH.chevronRight}
-								</span>
-								{waitingLabel(waiting.length)}
-								{waitingFor && <span className="remote-topic-fold-detail">{waitingFor}</span>}
-							</button>
-							{waitingShown && (
-								<ul className="remote-topic-tiles">
-									{waiting.map(topic => (
-										<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
-									))}
-								</ul>
-							)}
-						</section>
 					)}
 					{paused.length > 0 && (
 						<section className="remote-topic-area remote-topic-closed remote-topic-paused" aria-label="Paused topics">
@@ -681,57 +620,40 @@ function EventItem({ event, when }: { event: RemoteTopicDetail['events'][number]
 }
 
 /**
- * The topic's history, hidden until asked for (D42): with the `bottom` entry a quiet "› History 12" row closes the
- * page and unfolds every day with the filters in place; with the `header` entry the History button under the
- * status actions opens the same section here and scrolls to it. Nothing of it shows on load.
+ * The topic's history, hidden until asked for (§9 ruling 141): a quiet "› History 12" row closes the page and
+ * unfolds every day with the filters in place. Nothing of it shows on load.
  */
 function History({
 	topic,
 	now,
 	open,
 	onToggle,
-	sectionRef,
 }: {
 	topic: RemoteTopicDetail
 	now: number
 	open: boolean
 	onToggle: () => void
-	sectionRef: Ref<HTMLElement>
 }) {
-	const entry = useTopicHistoryEntry()
 	const [filter, setFilter] = useState(0)
 	if (topic.events.length === 0) return null
-	if (entry === 'header' && !open) return null
 	const days = open ? remoteTopicHistory(topic.events, filter, now) : []
 	return (
-		<section
-			ref={sectionRef}
-			className="remote-topic-block remote-topic-history"
-			data-entry={entry}
-			data-open={open || undefined}
-			aria-label="History"
-		>
+		<section className="remote-topic-block remote-topic-history" data-open={open || undefined} aria-label="History">
 			<h3 className="remote-section-heading">
-				{entry === 'bottom' ? (
-					<button
-						type="button"
-						className="remote-topic-history-entry"
-						aria-expanded={open}
-						onClick={() => {
-							onToggle()
-							setFilter(0)
-						}}
-					>
-						<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={open || undefined}>
-							{GLYPH.chevronRight}
-						</span>
-						History <span className="remote-topic-count">{topic.events.length}</span>
-					</button>
-				) : (
-					<>
-						History <span className="remote-topic-count">{topic.events.length}</span>
-					</>
-				)}
+				<button
+					type="button"
+					className="remote-topic-history-entry"
+					aria-expanded={open}
+					onClick={() => {
+						onToggle()
+						setFilter(0)
+					}}
+				>
+					<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+						{GLYPH.chevronRight}
+					</span>
+					History <span className="remote-topic-count">{topic.events.length}</span>
+				</button>
 			</h3>
 			{open && (
 				<>
@@ -785,10 +707,7 @@ function TopicPage({
 	headingRef: Ref<HTMLHeadingElement>
 }) {
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
-	const historyEntry = useTopicHistoryEntry()
 	const [historyOpen, setHistoryOpen] = useState(false)
-	const historyRef = useRef<HTMLElement>(null)
-	const events = topic?.events.length ?? 0
 	const statusControls = topic ? (
 		<TopicStatusControls
 			status={topic.status}
@@ -833,22 +752,6 @@ function TopicPage({
 						{topic?.area ? <span className="remote-topic-dim"> · {topic.area}</span> : null}
 					</p>
 					{statusControls}
-					{historyEntry === 'header' && events > 0 && (
-						<Btn
-							tone="quiet"
-							sm
-							className="remote-topic-history-open"
-							ariaExpanded={historyOpen}
-							onClick={() => {
-								const opening = !historyOpen
-								setHistoryOpen(opening)
-								// Opened at the end of the page: bring it into view once it has rendered.
-								if (opening) requestAnimationFrame(() => historyRef.current?.scrollIntoView({ block: 'start' }))
-							}}
-						>
-							{historyOpen ? 'Hide history' : `History ${events}`}
-						</Btn>
-					)}
 					{error && (
 						<p className="remote-note remote-topic-error">
 							{error}{' '}
@@ -862,13 +765,7 @@ function TopicPage({
 					{topic ? (
 						<>
 							<Overview topic={topic} state={state} controller={controller} now={now} />
-							<History
-								topic={topic}
-								now={now}
-								open={historyOpen}
-								onToggle={() => setHistoryOpen(value => !value)}
-								sectionRef={historyRef}
-							/>
+							<History topic={topic} now={now} open={historyOpen} onToggle={() => setHistoryOpen(value => !value)} />
 						</>
 					) : (
 						!error && <p className="remote-note">Reading the topic…</p>

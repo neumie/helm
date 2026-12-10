@@ -14,6 +14,7 @@ import type {
 	AgentIntegrationsApi,
 	GraceClose,
 	HelmApi,
+	PtyForeground,
 	PtySpawnResult,
 	RestoredSession,
 	SIGNALS_IPC,
@@ -184,6 +185,7 @@ const api: HelmApi = {
 			}) as Promise<PtySpawnResult>,
 		write: (id, data, binary) => ipcRenderer.send('pty:write', id, data, sessionProfileToken, binary),
 		resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows, sessionProfileToken),
+		foreground: id => ipcRenderer.invoke('pty:foreground', id, sessionProfileToken) as Promise<PtyForeground>,
 		kill: id => ipcRenderer.send('pty:kill', id, sessionProfileToken),
 		onData: listener =>
 			subscribe<[number, string, string]>('pty:data', (id, data, profileToken) => {

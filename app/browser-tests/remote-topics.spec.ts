@@ -56,7 +56,7 @@ test('a tile pushes the topic; history is hidden behind its entry at the bottom;
 	await expect(topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li')).toHaveCount(3)
 	await expect(topic.getByRole('region', { name: 'Waiting on others' })).toBeVisible()
 	await expect(topic.getByRole('region', { name: 'Decisions' })).toBeVisible()
-	// No Overview / History switch: history closes the page, hidden on load behind a 44px entry (D42 default).
+	// No Overview / History switch: history closes the page, hidden on load behind a 44px entry (§9 ruling 141).
 	await expect(topic.getByRole('tab')).toHaveCount(0)
 	const history = topic.getByRole('region', { name: 'History' })
 	await expect(history.locator('.remote-topic-events > li')).toHaveCount(0)
@@ -291,23 +291,33 @@ test('on a phone a decision with its question reads as labelled rows and who dec
 	await page.screenshot({ path: test.info().outputPath('phone-decisions.png') })
 })
 
-test('topics waiting on others fold apart above "N paused" and say on whom (D43 A)', async ({ page }) => {
+test('topics waiting on others close their own area under a dim label and say on whom (§9 ruling 142)', async ({
+	page,
+}) => {
 	await page.setViewportSize(PHONE)
 	await page.goto(story('tiles'))
 	const topics = page.getByRole('region', { name: 'Topics' })
-	const waiting = topics.locator('section[aria-label="Topics waiting on others"]')
-	const toggle = waiting.locator('.remote-topic-closed-toggle')
-	await expect(toggle).toHaveText(/2 waiting on others/)
-	await expect(toggle.locator('.remote-topic-fold-detail')).toHaveText('review, Okena upstream')
-	await expect(topics.locator('[data-topic-tile="balicky-jvs"]')).toHaveCount(0)
+	await expect(topics.locator('section.remote-topic-closed')).toHaveCount(2)
+	await expect(topics.locator('section[aria-label="Topics waiting on others"]')).toHaveCount(0)
 	const order = await topics
 		.locator('section.remote-topic-closed')
 		.evaluateAll(sections => sections.map(section => section.getAttribute('aria-label')))
-	expect(order).toEqual(['Topics waiting on others', 'Paused topics', 'Closed topics'])
-	await toggle.click()
-	await expect(topics.locator('[data-topic-tile="okena-native-claude"] [data-meta="waiting"]')).toHaveText(
+	expect(order).toEqual(['Paused topics', 'Closed topics'])
+	const helm = topics.locator('section[aria-label="Helm"]')
+	await expect(helm.locator('.remote-topic-waiting-label')).toHaveText('Waiting on others')
+	const waiting = helm.getByRole('list', { name: 'Helm: waiting on others' })
+	await expect(waiting.locator('[data-topic-tile="okena-native-claude"] [data-meta="waiting"]')).toHaveText(
 		'Waiting on Okena upstream · 1 question',
 	)
+	const helmOrder = await helm
+		.locator('[data-topic-tile]')
+		.evaluateAll(tiles => tiles.map(tile => tile.getAttribute('data-topic-tile')))
+	expect(helmOrder.at(-1)).toBe('okena-native-claude')
+	await expect(
+		topics
+			.getByRole('list', { name: 'JVS: waiting on others' })
+			.locator('[data-topic-tile="balicky-jvs"] [data-meta="waiting"]'),
+	).toHaveText('Waiting on review')
 	await noHorizontalScroll(page)
 	await page.setViewportSize(NARROW)
 	await noHorizontalScroll(page)

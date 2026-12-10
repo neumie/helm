@@ -215,6 +215,120 @@ test('reattaching fullscreen preserves tool rows and SGR input without requiring
 	await expect(page.locator('.term-holder.active .xterm-rows')).not.toContainText('retained-header.ts')
 })
 
+// Jakub 2026-12-10: after a Mac reboot the restored snapshot turned mouse tracking back on over a brand-new shell,
+// and xterm typed every mouse move into the next program started there (terminal-input-modes.ts).
+const reportWrites = () =>
+	window.__helmWorkspaceFixture?.calls.writes
+		.map(write => write.data)
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: reports are escape sequences
+		.filter(data => /^\x1b\[(?:<\d+;\d+;\d+[Mm]|M|I$|O$)/.test(data)) ?? []
+
+test('a snapshot restored over a shell dtach created again sends no mouse or focus reports', async ({ page }) => {
+	await page.locator('#bg-toggle').click()
+	await page.evaluate(
+		async ({ fixturePath, workspacePath }) => {
+			const old = window.__helmWorkspaceFixture
+			const root = document.querySelector('#topbar')?.parentElement
+			if (!old || !root) throw new Error('Missing terminal mount')
+			old.dispose()
+			root.querySelector('#tabs')?.replaceChildren()
+			root.querySelector('#terms')?.replaceChildren()
+			const { createTerminalWorkspaceFixture } = await import(fixturePath)
+			const { mountTerminalWorkspace } = await import(workspacePath)
+			const fixture: TerminalWorkspaceFixture = createTerminalWorkspaceFixture({
+				sessions: [
+					{
+						sessionId: 'shell',
+						title: 'claude',
+						customName: null,
+						parked: false,
+						groupId: null,
+						agentRunning: false,
+						agentAttention: false,
+						placementEligible: true,
+					},
+				],
+				groups: [],
+			})
+			// What SerializeAddon + TerminalSnapshotModesAddon saved from a Claude Code session before the reboot.
+			fixture.helm.buffers.read = async () =>
+				'claude session before reboot\r\n\x1b[?1000h\x1b[?1003h\x1b[?1004h\x1b[?2004h\x1b[?1006h'
+			const spawn = fixture.helm.pty.spawn
+			fixture.helm.pty.spawn = async (cols, rows, sessionId) => ({
+				...(await spawn(cols, rows, sessionId)),
+				attached: 'created' as const,
+			})
+			fixture.helm.pty.write = (id, data) => fixture.calls.writes.push({ id, data })
+			const workspace = mountTerminalWorkspace({ root, helm: fixture.helm })
+			fixture.dispose = () => workspace.dispose()
+			window.__helmWorkspaceFixture = fixture
+			await workspace.ready
+			fixture.emitData('shell', '\x1b[H\x1b[J% ')
+		},
+		{
+			fixturePath: '/src/renderer/terminal-workspace-fixtures.tsx',
+			workspacePath: '/src/renderer/terminal-workspace.ts',
+		},
+	)
+	await expect(page.locator('.term-holder.active .xterm-rows')).toContainText('claude session before reboot')
+	const screen = await page.locator('.term-holder.active .xterm-screen').boundingBox()
+	if (!screen) throw new Error('Missing terminal screen')
+	await page.evaluate(() => window.__helmWorkspaceFixture?.clearWrites())
+	await page.mouse.move(screen.x + 40, screen.y + 20)
+	await page.mouse.move(screen.x + 90, screen.y + 50)
+	await page.mouse.wheel(0, -160)
+	await page.locator('.term-holder.active .xterm-helper-textarea').focus()
+	await page.locator('#tabs .tab').first().focus()
+	await page.locator('.term-holder.active .xterm-helper-textarea').focus()
+	await page.keyboard.type('ls')
+	await expect
+		.poll(() => page.evaluate(() => window.__helmWorkspaceFixture?.calls.writes.map(write => write.data).join('')))
+		.toContain('ls')
+	expect(await page.evaluate(reportWrites)).toEqual([])
+	// The keyboard keeps working: plain keys, not reports.
+	await page.keyboard.press('PageUp')
+	await expect
+		.poll(() => page.evaluate(() => window.__helmWorkspaceFixture?.calls.writes.map(write => write.data)))
+		.toContain('\x1b[5~')
+	// The new shell can still turn mouse tracking on for a program of its own.
+	await page.evaluate(() => window.__helmWorkspaceFixture?.emitData('shell', '\x1b[?1003h\x1b[?1006hnew tui'))
+	await expect(page.locator('.term-holder.active .xterm-rows')).toContainText('new tui')
+	await page.mouse.move(screen.x + 60, screen.y + 30)
+	await expect.poll(() => page.evaluate(reportWrites)).not.toEqual([])
+})
+
+test('a program that turned mouse tracking on and exited leaves no reports behind', async ({ page }) => {
+	await page.locator('#bg-toggle').click()
+	await page.evaluate(() => {
+		const fixture = window.__helmWorkspaceFixture
+		if (!fixture) throw new Error('Missing terminal fixture')
+		Reflect.set(window, '__foreground', { shell: false, pgid: 200 })
+		fixture.helm.pty.foreground = async () => Reflect.get(window, '__foreground')
+		fixture.helm.pty.write = (id, data) => fixture.calls.writes.push({ id, data })
+		fixture.emitData('shell', '\x1b[?1003h\x1b[?1006hmouse tui running')
+	})
+	await expect(page.locator('.term-holder.active .xterm-rows')).toContainText('mouse tui running')
+	const screen = await page.locator('.term-holder.active .xterm-screen').boundingBox()
+	if (!screen) throw new Error('Missing terminal screen')
+	await page.evaluate(() => window.__helmWorkspaceFixture?.clearWrites())
+	await page.mouse.move(screen.x + 40, screen.y + 20)
+	await expect.poll(() => page.evaluate(reportWrites)).not.toEqual([])
+	// It died without turning tracking off (dtach kept no output for it); the shell is back in front.
+	await page.evaluate(() => {
+		Reflect.set(window, '__foreground', { shell: true, pgid: 100 })
+		window.__helmWorkspaceFixture?.clearWrites()
+	})
+	// Past the guard's one-second answer.
+	await page.waitForTimeout(1200)
+	await page.mouse.move(screen.x + 90, screen.y + 50)
+	await page.mouse.move(screen.x + 120, screen.y + 70)
+	await page.waitForTimeout(200)
+	await page.mouse.move(screen.x + 140, screen.y + 80)
+	await page.mouse.wheel(0, -160)
+	await page.waitForTimeout(200)
+	expect(await page.evaluate(reportWrites)).toEqual([])
+})
+
 for (const { name, modes, encoding } of [
 	{ name: 'SGR pixels wins ordered DECSET', modes: '\x1b[?1003;1006;1016h', encoding: 1016 },
 	{ name: 'DECRST clears encoding', modes: '\x1b[?1003;1006h\x1b[?1006l', encoding: null },

@@ -876,8 +876,8 @@
 	box-shadow: inset 0 1px var(--hairline);
 }
 
-/* History (D42): hidden on load. The `bottom` entry is the section's heading as a quiet dim button, "› History 12",
-   that unfolds every day with the filters in place; the `header` entry is the page bar's History button. */
+/* History (§9 ruling 141): hidden on load. The section's heading is a quiet dim button, "› History 12", closing
+   the page; it unfolds every day with the filters in place. */
 .topics-history .topics-timeline > :first-child .topics-day {
 	margin-top: 4px;
 }
@@ -910,7 +910,7 @@
 	align-self: center;
 }
 
-.topics-history[data-entry="bottom"]:not([data-open]) .topics-heading {
+.topics-history:not([data-open]) .topics-heading {
 	margin-bottom: 0;
 }
 
@@ -985,66 +985,8 @@ a.topics-question-links-label:focus-visible {
 	color: var(--dock-dim, var(--text-2));
 }
 
-/* Topics waiting on others (D43, open): they leave the areas; a waiting tile says on whom in its dim meta line.
-   `fold` (default): "N waiting on others" plus who, dim, on the toggle above "N paused". `section`: an open quiet
-   section after the areas, one line per topic (whom only, no next step). `area`: at each area's end under a dim label. */
-.topics-fold-detail {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.topics-fold-detail::before {
-	content: "· ";
-}
-
-.topics-tile[data-compact="true"] {
-	flex-direction: row;
-	align-items: baseline;
-	gap: 12px;
-	padding-block: 6px;
-	background: transparent;
-}
-
-.topics-tile[data-compact="true"]:hover {
-	background: var(--fill-subtle);
-}
-
-.topics-tile[data-compact="true"][data-selected="true"] {
-	background: var(--fill-strong);
-}
-
-.topics-tile[data-compact="true"] .topics-tile-head {
-	flex: 1 1 auto;
-	min-width: 0;
-}
-
-.topics-tile[data-compact="true"] .topics-tile-title {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-1);
-}
-
-.topics-tile[data-compact="true"] .topics-tile-turn {
-	display: none;
-}
-
-.topics-tile[data-compact="true"] .topics-tile-meta {
-	flex: 0 1 auto;
-	flex-wrap: nowrap;
-	max-width: 50%;
-	min-width: 0;
-}
-
-.topics-tile[data-compact="true"] [data-meta="waiting"] {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
+/* Topics waiting on others (§9 ruling 142): they close their own area under a dim "Waiting on others" label; a
+   waiting tile says on whom in its dim meta line. */
 .topics-area-waiting {
 	display: flex;
 	flex-direction: column;

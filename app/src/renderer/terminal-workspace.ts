@@ -7,6 +7,7 @@ import { shouldOpenTerminalLink } from '../external-url'
 import type {
 	GraceClose,
 	HelmApi,
+	PtySpawnResult,
 	RestoredSession,
 	TabGroup,
 	TabGroupActionIntent,
@@ -46,6 +47,7 @@ import {
 	type TerminalAgentStatus,
 	createTerminalAgentStateTracker,
 } from './terminal-agent-state'
+import { InputModeGuard, REPORTING_MODES, recreatedShellReset, staleModesReset } from './terminal-input-modes'
 import { terminalInputShortcut } from './terminal-keybindings'
 import {
 	type TerminalProgressTracker,
@@ -191,6 +193,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		/** Buffer serializer for snapshot saves (restore-before-attach, app/src/buffers.ts). */
 		serialize: SerializeAddon
 		snapshotModes: TerminalSnapshotModesAddon
+		/** Holds mouse/focus reports until their mode still has an owner; null until the pty is attached. */
+		inputGuard: InputModeGuard | null
 		holder: HTMLDivElement
 		tabButton: HTMLDivElement
 		/** The tab's label span — renderTabLabel owns its text/tooltip. */
@@ -3542,6 +3546,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			fit,
 			serialize,
 			snapshotModes,
+			inputGuard: null,
 			holder,
 			tabButton,
 			labelEl: label,
@@ -3702,7 +3707,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		// any term.resize in that window is LOST — onResize is attached only below.
 		const spawnCols = earlySpawn ? 120 : term.cols
 		const spawnRows = earlySpawn ? 40 : term.rows
-		let spawned: { id: number; sessionId: string | null; prelude?: string }
+		let spawned: PtySpawnResult
 		if (opts?.attachedPty) spawned = opts.attachedPty
 		else if (earlySpawn) {
 			const result = await earlySpawn
@@ -3716,6 +3721,32 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		const startupOutput = `${spawned.prelude ?? ''}${takeEarlyPtyOutput(spawned.id)}`
 		tab.ptyId = spawned.id
 		tab.sessionId = spawned.sessionId
+		// Mouse and focus reports wait until someone still owns the mode that makes xterm send them
+		// (terminal-input-modes.ts): a restored snapshot replays those modes even when their program is gone.
+		const ptyId = spawned.id
+		const guard = new InputModeGuard({
+			probe: () => helm.pty.foreground(ptyId),
+			send: (data, binary) => {
+				if (!tab.transferring && !tab.closed) helm.pty.write(ptyId, data, binary || undefined)
+			},
+			reset: () => {
+				if (!tab.closed) tab.term.write(staleModesReset(tab.term.buffer.active.type === 'alternate'))
+			},
+			now: () => performance.now(),
+		})
+		tab.inputGuard = guard
+		if (spawned.attached === 'created') {
+			// dtach had to start a new shell under the restored snapshot (the Mac rebooted): nothing that turned its
+			// modes on is running any more. Before the new shell's first byte, so it sets its own after this.
+			tab.term.write(recreatedShellReset(tab.term.buffer.active.type === 'alternate'))
+			guard.cleared()
+		} else if (spawned.attached === 'existing') guard.check()
+		// From here on a reporting mode is turned on by the live program: it owns it. The snapshot replay above
+		// never counts.
+		term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, params => {
+			if (params.some(mode => typeof mode === 'number' && REPORTING_MODES.has(mode))) guard.modeEnabled()
+			return false
+		})
 		if (startupOutput) deliverPtyOutput(tab, startupOutput)
 		// Fresh visual IDs gain a durable binding only after spawn; flush the
 		// canonical placement now without replacing its local unbound ordering.
@@ -3727,12 +3758,12 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		// committed while the spawn was in flight.
 		if (tab.customName !== null && spawned.sessionId) helm.sessions.setCustomName(spawned.sessionId, tab.customName)
 		term.onData(data => {
-			if (!tab.transferring) helm.pty.write(spawned.id, data)
+			if (!tab.transferring) guard.input(data, false)
 		})
 		// DEFAULT/X10 mouse reports use onBinary, not onData. Old snapshots and
 		// ordinary legacy TUIs need this path too; do not guess their mouse mode.
 		term.onBinary(data => {
-			if (!tab.transferring) helm.pty.write(spawned.id, data, true)
+			if (!tab.transferring) guard.input(data, true)
 		})
 		term.onResize(({ cols, rows }) => helm.pty.resize(spawned.id, cols, rows))
 		// spawn → mount → fit → resize pty: re-fit now that layout settled, then
@@ -3763,6 +3794,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		const tab = findByPty(id)
 		if (!tab) return
 		tab.outputGuard.abort()
+		tab.inputGuard?.dispose()
 		tab.progressTracker.clear()
 		tab.agentStateTracker.clear()
 		tab.ptyId = null // pty is gone; don't kill it again on close

@@ -25,7 +25,6 @@ import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgen
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
-import { type TopicHistoryEntry, TopicHistoryEntryContext, useTopicHistoryEntry } from './history-entry'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -51,14 +50,10 @@ import {
 	timeLabel,
 	topicReferenceItems,
 	topicsByArea,
-	waitingLabel,
-	waitingOn,
-	waitingWho,
 	waitingWords,
 } from './model'
 import type { TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
-import { type TopicWaitingLayout, TopicWaitingLayoutContext, useTopicWaitingLayout } from './waiting-layout'
 
 const AGE_TICK_MS = 30_000
 
@@ -72,10 +67,6 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Proposals only (D42): where the page offers its hidden history. Production uses the default. */
-	historyEntry?: TopicHistoryEntry
-	/** Proposals only (D43): where topics waiting on others sit in the list. Production uses the default. */
-	waitingLayout?: TopicWaitingLayout
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -103,26 +94,17 @@ function Tile({
 	now,
 	selected,
 	onOpen,
-	compact = false,
 }: {
 	topic: TopicSummary
 	now: number
 	selected: boolean
 	onOpen(): void
-	/** One line, no next step (D43 `section`). */
-	compact?: boolean
 }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
 	const questions = questionsForYou(counts.questions)
-	// A topic waiting on others says on whom (D43): there is nothing for Jakub to do but know it.
-	// A one-line row sits under a "Waiting on others" heading: it names only whom.
-	const waiting =
-		topic.status === 'active' && topic.turn.turn === 'others'
-			? compact
-				? waitingOn(topic.turn.text).who || 'others'
-				: waitingWords(topic.turn.text)
-			: ''
+	// A topic waiting on others says on whom (§9 ruling 142): there is nothing for Jakub to do but know it.
+	const waiting = topic.status === 'active' && topic.turn.turn === 'others' ? waitingWords(topic.turn.text) : ''
 	return (
 		<button
 			type="button"
@@ -130,7 +112,6 @@ function Tile({
 			data-selected={selected ? 'true' : undefined}
 			data-slug={topic.slug}
 			data-status={topic.status === 'active' ? undefined : topic.status}
-			data-compact={compact ? 'true' : undefined}
 			onClick={onOpen}
 		>
 			<span className="topics-tile-head">
@@ -156,7 +137,7 @@ function Tile({
 					</span>
 				)}
 			</span>
-			{topic.next && !compact ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
+			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
 				{waiting ? <span data-meta="waiting">{waiting}</span> : null}
 				{questions ? (
@@ -431,9 +412,8 @@ function Timeline({ events, now, links }: { events: readonly TopicEvent[]; now: 
 }
 
 /**
- * The topic's history, hidden until asked for (D42): with the `bottom` entry a quiet "› History 12" row closes the
- * page and unfolds every entry by day with the filters (All / Decisions / …) in place; with the `header` entry the
- * page bar's History button opens the same section here and scrolls to it. Nothing of it shows on load.
+ * The topic's history, hidden until asked for (§9 ruling 141): a quiet "› History 12" row closes the page and
+ * unfolds every entry by day with the filters (All / Decisions / …) in place. Nothing of it shows on load.
  */
 function History({
 	events,
@@ -441,19 +421,15 @@ function History({
 	links,
 	open,
 	onToggle,
-	sectionRef,
 }: {
 	events: readonly TopicEvent[]
 	now: number
 	links: TopicLinks
 	open: boolean
 	onToggle(): void
-	sectionRef: Ref<HTMLElement>
 }) {
-	const entry = useTopicHistoryEntry()
 	const [filter, setFilter] = useState(0)
 	if (events.length === 0) return null
-	if (entry === 'header' && !open) return null
 	const body = open ? (
 		<>
 			<div className="topics-filter" role="tablist" aria-label="Show">
@@ -474,33 +450,23 @@ function History({
 		</>
 	) : null
 	return (
-		<section
-			ref={sectionRef}
-			className="topics-section topics-history"
-			data-entry={entry}
-			data-open={open ? 'true' : undefined}
-			aria-label="History"
-		>
-			{entry === 'bottom' ? (
-				<h3 className="topics-heading">
-					<button
-						type="button"
-						className="topics-history-entry"
-						aria-expanded={open}
-						onClick={() => {
-							onToggle()
-							setFilter(0)
-						}}
-					>
-						<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
-							{GLYPH.chevronRight}
-						</span>
-						<span>History</span> <span className="topics-heading-count">{events.length}</span>
-					</button>
-				</h3>
-			) : (
-				<Heading count={events.length}>History</Heading>
-			)}
+		<section className="topics-section topics-history" data-open={open ? 'true' : undefined} aria-label="History">
+			<h3 className="topics-heading">
+				<button
+					type="button"
+					className="topics-history-entry"
+					aria-expanded={open}
+					onClick={() => {
+						onToggle()
+						setFilter(0)
+					}}
+				>
+					<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+						{GLYPH.chevronRight}
+					</span>
+					<span>History</span> <span className="topics-heading-count">{events.length}</span>
+				</button>
+			</h3>
 			{body}
 		</section>
 	)
@@ -523,8 +489,6 @@ function TopicPage({
 	const [problem, setProblem] = useState<string | null>(null)
 	const [scrolled, setScrolled] = useState(false)
 	const [historyOpen, setHistoryOpen] = useState(false)
-	const historyEntry = useTopicHistoryEntry()
-	const historyRef = useRef<HTMLElement>(null)
 	const pageRef = useRef<HTMLElement>(null)
 	const slug = summary.slug
 	const updatedAt = summary.updatedAt
@@ -660,22 +624,6 @@ function TopicPage({
 						Back
 					</Btn>
 					<span className="topics-title-fill" />
-					{historyEntry === 'header' && shown && shown.events.length > 0 ? (
-						<Btn
-							tone="quiet"
-							sm
-							className="topics-history-open"
-							ariaExpanded={historyOpen}
-							onClick={() => {
-								const opening = !historyOpen
-								setHistoryOpen(opening)
-								// Opened at the end of the page: bring it into view once it has rendered.
-								if (opening) requestAnimationFrame(() => historyRef.current?.scrollIntoView({ block: 'start' }))
-							}}
-						>
-							{historyOpen ? 'Hide history' : `History ${shown.events.length}`}
-						</Btn>
-					) : null}
 					<TopicStatusControls
 						status={view.status}
 						pending={pending}
@@ -747,7 +695,6 @@ function TopicPage({
 							links={links}
 							open={historyOpen}
 							onToggle={() => setHistoryOpen(value => !value)}
-							sectionRef={historyRef}
 						/>
 					</>
 				) : problem ? null : (
@@ -766,38 +713,24 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-	historyEntry = 'bottom',
-	waitingLayout,
 }: TopicsColumnProps) {
-	const contextLayout = useTopicWaitingLayout()
-	const layout = waitingLayout ?? contextLayout
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
 	const topics = state.snapshot?.topics ?? []
 	const { open: openTopics, paused, closed } = useMemo(() => splitPaused(topics), [topics])
-	// Topics waiting on others leave the areas (D43): Jakub can do nothing about them until their turn changes.
-	const { active: activeTopics, waiting: waitingTopics } = useMemo(
-		() => splitWaiting(openTopics, topic => topic.turn.turn),
-		[openTopics],
-	)
-	const areas = useMemo(
-		() => topicsByArea(layout === 'area' ? openTopics : activeTopics),
-		[layout, openTopics, activeTopics],
-	)
+	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
 	// Paused and snoozed ones too, in their own "N paused" fold above it (§9 ruling 137).
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
-	const [waitingShown, setWaitingShown] = useState(false)
-	const tile = (topic: TopicSummary, compact = false) => (
+	const tile = (topic: TopicSummary) => (
 		<Tile
 			key={topic.slug}
 			topic={topic}
 			now={now}
 			selected={open === topic.slug}
-			compact={compact}
 			onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
 		/>
 	)
@@ -809,8 +742,6 @@ export function TopicsColumn({
 		shown: boolean
 		toggle(): void
 		attention: number
-		/** Dim words after the label (D43: who the topics wait on). */
-		detail?: string
 		children: React.ReactNode
 	}) => (
 		<section className="topics-area topics-closed" aria-label={input.name}>
@@ -819,7 +750,6 @@ export function TopicsColumn({
 					{GLYPH.chevronRight}
 				</span>
 				{input.label}
-				{input.detail ? <span className="topics-fold-detail">{input.detail}</span> : null}
 				{input.attention > 0 ? (
 					<span className="topics-fold-attention" data-attention="true">
 						{questionsForYou(input.attention)}
@@ -856,105 +786,71 @@ export function TopicsColumn({
 		tiles[index === -1 ? 0 : next]?.focus()
 	}
 	return (
-		<TopicWaitingLayoutContext.Provider value={layout}>
-			<TopicHistoryEntryContext.Provider value={historyEntry}>
-				<section className="signals topics" aria-label="Topics" tabIndex={-1} onKeyDown={onListKey}>
-					<header className="signals-title">
-						<ColumnSwitch active="topics" onSwitch={onSwitchColumn} />
-						<span className="topics-title-fill" />
-						<IconBtn label="Settings" className="signals-settings" onClick={onOpenSettings}>
-							{GLYPH.settings}
-						</IconBtn>
-					</header>
-					<div className="signals-scroll topics-list" ref={listRef}>
-						{state.error ? (
-							<p className="topics-problem" aria-live="polite">
-								{state.error}
-							</p>
-						) : null}
-						{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
-						{state.snapshot !== null && topics.length === 0 ? (
-							<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
-						) : null}
-						{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
-							<p className="topics-problem topics-dim">
-								{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
-							</p>
-						) : null}
-						{layout !== 'area' && openTopics.length > 0 && activeTopics.length === 0 ? (
-							<p className="topics-problem topics-dim">Nothing waits on you or an agent.</p>
-						) : null}
-						{areas.map(group => {
-							const inArea =
-								layout === 'area'
-									? splitWaiting(group.topics, topic => topic.turn.turn)
-									: { active: group.topics, waiting: [] }
-							return (
-								<section key={group.area} className="topics-area" aria-label={group.area}>
-									<div className="topics-area-label">{group.area}</div>
-									{inArea.active.map(topic => tile(topic))}
-									{inArea.waiting.length > 0 ? (
-										<section className="topics-area-waiting" aria-label={`${group.area}: waiting on others`}>
-											<div className="topics-waiting-label">Waiting on others</div>
-											{inArea.waiting.map(topic => tile(topic))}
-										</section>
-									) : null}
+		<section className="signals topics" aria-label="Topics" tabIndex={-1} onKeyDown={onListKey}>
+			<header className="signals-title">
+				<ColumnSwitch active="topics" onSwitch={onSwitchColumn} />
+				<span className="topics-title-fill" />
+				<IconBtn label="Settings" className="signals-settings" onClick={onOpenSettings}>
+					{GLYPH.settings}
+				</IconBtn>
+			</header>
+			<div className="signals-scroll topics-list" ref={listRef}>
+				{state.error ? (
+					<p className="topics-problem" aria-live="polite">
+						{state.error}
+					</p>
+				) : null}
+				{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
+				{state.snapshot !== null && topics.length === 0 ? (
+					<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
+				) : null}
+				{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
+					<p className="topics-problem topics-dim">
+						{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
+					</p>
+				) : null}
+				{areas.map(group => {
+					// Topics waiting on others close their own area under a dim label (§9 ruling 142): Jakub can do
+					// nothing about them until their turn changes, which brings them back up by itself.
+					const inArea = splitWaiting(group.topics, topic => topic.turn.turn)
+					return (
+						<section key={group.area} className="topics-area" aria-label={group.area}>
+							<div className="topics-area-label">{group.area}</div>
+							{inArea.active.map(topic => tile(topic))}
+							{inArea.waiting.length > 0 ? (
+								<section className="topics-area-waiting" aria-label={`${group.area}: waiting on others`}>
+									<div className="topics-waiting-label">Waiting on others</div>
+									{inArea.waiting.map(topic => tile(topic))}
 								</section>
-							)
-						})}
-						{layout === 'section' && waitingTopics.length > 0 ? (
-							<section className="topics-area topics-waiting" aria-label="Waiting on others">
-								<div className="topics-area-label">
-									Waiting on others <span className="topics-heading-count">{waitingTopics.length}</span>
-								</div>
-								{waitingTopics.map(topic => tile(topic, true))}
-							</section>
-						) : null}
-						{layout === 'fold' && waitingTopics.length > 0
-							? fold({
-									label: waitingLabel(waitingTopics.length),
-									name: 'Topics waiting on others',
-									shown: waitingShown,
-									toggle: () => setWaitingShown(shown => !shown),
-									attention: 0,
-									detail: waitingWho(waitingTopics.map(topic => topic.turn.text)),
-									children: waitingTopics.map(topic => tile(topic)),
-								})
-							: null}
-						{paused.length > 0
-							? fold({
-									label: pausedLabel(paused.length),
-									name: 'Paused topics',
-									shown: pausedShown,
-									toggle: () => setPausedShown(shown => !shown),
-									attention: waiting(paused),
-									children: paused.map(topic => tile(topic)),
-								})
-							: null}
-						{closed.length > 0
-							? fold({
-									label: closedLabel(closed.length),
-									name: 'Closed topics',
-									shown: closedShown,
-									toggle: () => setClosedShown(shown => !shown),
-									attention: 0,
-									children: closed.map(topic => tile(topic)),
-								})
-							: null}
-					</div>
-					{openSummary ? (
-						<TopicPage
-							key={openSummary.slug}
-							summary={openSummary}
-							service={service}
-							now={now}
-							mod={mod}
-							onClose={close}
-						/>
-					) : null}
-				</section>
-			</TopicHistoryEntryContext.Provider>
-		</TopicWaitingLayoutContext.Provider>
+							) : null}
+						</section>
+					)
+				})}
+				{paused.length > 0
+					? fold({
+							label: pausedLabel(paused.length),
+							name: 'Paused topics',
+							shown: pausedShown,
+							toggle: () => setPausedShown(shown => !shown),
+							attention: waiting(paused),
+							children: paused.map(topic => tile(topic)),
+						})
+					: null}
+				{closed.length > 0
+					? fold({
+							label: closedLabel(closed.length),
+							name: 'Closed topics',
+							shown: closedShown,
+							toggle: () => setClosedShown(shown => !shown),
+							attention: 0,
+							children: closed.map(topic => tile(topic)),
+						})
+					: null}
+			</div>
+			{openSummary ? (
+				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+			) : null}
+		</section>
 	)
 }
 
