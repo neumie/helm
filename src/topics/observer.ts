@@ -37,6 +37,8 @@ export interface ObservedWorktree {
 	repo: string
 	column: string | null
 	working: boolean
+	/** The name of its working agent's terminal (else of its first named terminal), '' when none. */
+	agent: string
 	/** Pull requests Okena saw its agents open (claude_pr_links of its terminals). */
 	pullRequests: string[]
 }
@@ -57,6 +59,12 @@ export interface TopicsObserverDeps {
 }
 
 const DEFAULT_INTERVAL_MS = 60_000
+/**
+ * After Okena could not be read, the next ticks come sooner (then back to the interval): a daemon
+ * started before Okena, or a machine too busy to answer within the timeout, must not leave every
+ * topic without its agents for a whole minute or more.
+ */
+export const OKENA_RETRY_MS: readonly number[] = [5_000, 10_000, 20_000, 40_000]
 const PR_CALLS_PER_TICK = 12
 const TASK_CALLS_PER_TICK = 10
 const PR_OPEN_TTL_MS = 5 * 60_000
@@ -81,6 +89,8 @@ export class TopicsObserver {
 	private readonly columns = new Map<string, string | null>()
 	private readonly intervalMs: number
 	private readonly now: () => Date
+	/** Consecutive ticks that could not read Okena (0 = the last one could, or none needed it). */
+	private okenaFailures = 0
 
 	constructor(
 		private readonly db: DB,
@@ -139,7 +149,8 @@ export class TopicsObserver {
 				.catch(err => log.warn('topics', `Observation failed: ${err instanceof Error ? err.message : err}`))
 				.finally(() => {
 					if (this.stopped) return
-					const next = this.soon ? 500 : this.intervalMs
+					const retry = this.okenaFailures > 0 ? OKENA_RETRY_MS[this.okenaFailures - 1] : undefined
+					const next = this.soon ? 500 : Math.min(this.intervalMs, retry ?? this.intervalMs)
 					this.soon = false
 					this.schedule(next)
 				})
@@ -163,17 +174,27 @@ export class TopicsObserver {
 		if (needsOkena) {
 			try {
 				worktrees = await (this.deps.worktrees ?? readOkenaWorktrees)()
-			} catch {
+				if (this.okenaFailures > 0) log.info('topics', 'Okena readable again: topic agents are observed')
+				this.okenaFailures = 0
+			} catch (err) {
 				unavailable.push('Okena')
+				// Logged once per outage (with why), then quietly retried sooner (OKENA_RETRY_MS).
+				if (this.okenaFailures === 0)
+					log.warn(
+						'topics',
+						`Okena not readable, topic agents unknown until it is: ${err instanceof Error ? err.message : err}`,
+					)
+				this.okenaFailures = Math.min(this.okenaFailures + 1, OKENA_RETRY_MS.length + 1)
 			}
-		}
+		} else this.okenaFailures = 0
 		let prCalls = 0
 		let taskCalls = 0
 		const nowMs = at.getTime()
 		const next = new Map<number, TopicLive>()
 		for (const [topicId, topicLinks] of byTopic) {
-			const topicUnavailable = [...unavailable]
 			const globs = topicLinks.filter(link => link.kind === 'branch').map(link => link.ref)
+			// Okena only matters to a topic that follows branches.
+			const topicUnavailable = globs.length > 0 ? [...unavailable] : unavailable.filter(item => item !== 'Okena')
 			const matched = worktrees.filter(worktree => globs.some(glob => branchMatches(glob, worktree.branch)))
 			const liveWorktrees: TopicWorktree[] = matched.map(worktree => ({
 				name: worktree.name,
@@ -182,6 +203,7 @@ export class TopicsObserver {
 				column: worktree.column,
 				columnTurn: columnTurn(worktree.column),
 				working: worktree.working,
+				agent: worktree.agent,
 			}))
 			for (const worktree of matched) this.observeWorktree(topicId, worktree, at)
 
@@ -408,8 +430,25 @@ export function okenaWorktreesFromState(
 		const status = typeof project.status === 'string' ? project.status : null
 		const agents = record(project.terminal_agent_status) ?? {}
 		const working = Object.values(agents).some(entry => record(entry)?.lifecycle === 'working')
+		const terminals = layoutTerminals(project.layout)
+		const terminalNames = record(project.terminal_names) ?? {}
+		const nameOf = (id: string) => {
+			const name = terminalNames[id]
+			if (typeof name !== 'string') return ''
+			// C0/C1 control characters become spaces (no regex: biome refuses control ranges in one).
+			const plain = Array.from(name, char => {
+				const code = char.codePointAt(0) ?? 0
+				return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? ' ' : char
+			}).join('')
+			return plain.trim().slice(0, 80)
+		}
+		// The terminal an agent works in now, else one with an agent, else the first named one (live panes only).
+		const agentTerminal =
+			terminals.find(id => record(agents[id])?.lifecycle === 'working' && nameOf(id)) ??
+			terminals.find(id => record(agents[id]) && nameOf(id)) ??
+			terminals.find(id => nameOf(id))
 		const pullRequests: string[] = []
-		for (const terminal of layoutTerminals(project.layout)) {
+		for (const terminal of terminals) {
 			const list = prLinks[terminal]
 			if (!Array.isArray(list)) continue
 			for (const link of list) {
@@ -424,6 +463,7 @@ export function okenaWorktreesFromState(
 			repo: typeof parent === 'string' ? (names.get(parent) ?? '') : '',
 			column: status ? (columnNames.get(status) ?? null) : null,
 			working,
+			agent: agentTerminal ? nameOf(agentTerminal) : '',
 			pullRequests: pullRequests.slice(0, 20),
 		})
 	}
@@ -442,9 +482,11 @@ export async function readOkenaWorktrees(): Promise<ObservedWorktree[]> {
 	const { OkenaClient } = await import('../extensions/okena/client.js')
 	const out: ObservedWorktree[] = []
 	let answered = 0
+	let lastError = ids.length === 0 ? 'no Okena profiles' : ''
 	for (const id of ids) {
 		try {
-			const state = await new OkenaClient(base).forProfile(id).getStateJson({ timeoutMs: 4000 })
+			// 8 s: a swapping machine can take seconds to answer; ticks never overlap, so waiting is safe.
+			const state = await new OkenaClient(base).forProfile(id).getStateJson({ timeoutMs: 8000 })
 			answered += 1
 			const settings = record(await readJsonFile(join(base, 'profiles', id, 'settings.json')).catch(() => null))
 			const columns = new Map<string, string>()
@@ -454,10 +496,11 @@ export async function readOkenaWorktrees(): Promise<ObservedWorktree[]> {
 				if (typeof item?.id === 'string' && typeof item.name === 'string') columns.set(item.id, item.name)
 			}
 			out.push(...okenaWorktreesFromState(id, state, columns))
-		} catch {
+		} catch (err) {
 			// A profile whose Okena is not running is simply not observed.
+			lastError = `${id}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300)
 		}
 	}
-	if (answered === 0) throw new Error('Okena not reachable')
+	if (answered === 0) throw new Error(`Okena not reachable (${lastError})`)
 	return out
 }

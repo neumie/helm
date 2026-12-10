@@ -40,7 +40,7 @@ Options:
   --cursor-file F     Read the cursor from F and write the new one back (after
                       the printed event; on timeout, after the events skipped)
   --kinds K,K         Only these kinds; a family matches all of it (topic,
-                      signal.*): ${'topic.created topic.question topic.answer topic.drop topic.decision topic.note topic.next topic.state topic.link topic.delivery signal.new signal.reply signal.done'}
+                      signal.*): ${'topic.created topic.question topic.answer topic.drop topic.decision topic.note topic.next topic.state topic.status topic.link topic.delivery signal.new signal.reply signal.done'}
   --not-by NAME       Skip events NAME wrote (repeatable, comma list; accents
                       and case ignored: dispecer = dispečer)
   --topic SLUG        Only this topic

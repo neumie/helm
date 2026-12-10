@@ -14,6 +14,7 @@ export const LIVE_EVENT_KINDS = [
 	'topic.note',
 	'topic.next',
 	'topic.state',
+	'topic.status',
 	'topic.link',
 	'topic.delivery',
 	'signal.new',

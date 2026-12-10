@@ -216,6 +216,23 @@ test('bus: Topic writes append ordered, persisted events and wake subscribers on
 	})
 })
 
+test('bus: closing a topic in Helm is a topic.status by Jakub that `--not-by dispecer` still shows', async () => {
+	await withApp(async ({ db, app, cli }) => {
+		assert.equal((await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'dispecer'])).code, 0)
+		const before = db.events.latestId()
+		const res = await jakubPost(app, '/api/topics/udrzba', { status: 'done', expectStatus: 'active' })
+		assert.equal(res.status, 200)
+		const conflict = await jakubPost(app, '/api/topics/udrzba', { status: 'paused', expectStatus: 'active' })
+		assert.equal(conflict.status, 409)
+		const events = db.events.after(before)
+		assert.deepEqual(
+			events.map(e => `${e.kind}:${e.author}:${e.text}`),
+			['topic.status:Jakub:Topic closed'],
+		)
+		assert.equal(authorMatches(events[0]?.author ?? '', 'dispecer'), false)
+	})
+})
+
 test('bus: a Signals reply to a terminal-bound ask is a signal.reply naming the terminal', async () => {
 	await withApp(async ({ db, app }) => {
 		const ask = db.signals.upsertAsk(

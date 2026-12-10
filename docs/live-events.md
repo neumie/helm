@@ -25,7 +25,10 @@ Table `live_events` (migration 50, global like Signals and Topics). Each event:
 Kinds:
 
 - `topic.created`, `topic.question`, `topic.answer`, `topic.drop`, `topic.decision`, `topic.note` (`log`),
-  `topic.next`, `topic.state` (state/status/title/area/waiting-on/turn lines), `topic.link` (link/unlink),
+  `topic.next`, `topic.state` (state/title/area/waiting-on/turn lines), `topic.status` (the topic was
+  closed, paused, resumed or reopened: `text` = `Topic closed` / `Topic paused` / `Topic resumed` /
+  `Topic reopened`, `detail` = `{from, to}` with `active`/`paused`/`done`; written by `helm topic set
+  --status` and by Helm's Close / Pause / Reopen, author `Jakub`), `topic.link` (link/unlink),
   `topic.delivery` (how an answer reached the asking agent's terminal).
 - `signal.new`: a thread that needs Jakub (state `new`, owner `jakub`): created, new activity, a snooze
   ending. `signal.reply`: Jakub's reply to an agent ask (`terminal` = the ask's `--terminal`).

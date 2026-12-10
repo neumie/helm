@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { isLocalControlToken, readLocalControlToken } from '../auth/local-control.js'
-import { TOPIC_SLUG } from '../topics/contract.js'
+import { TOPIC_SLUG, type TopicStatus } from '../topics/contract.js'
 import { ResponseBodyError, abortable, notSent, readCapped, remoteSignalsDaemonOrigin } from './signals.js'
 import {
 	DAEMON_TOPICS_PATHS,
@@ -20,9 +20,11 @@ import {
 	TOPICS_LIST_BYTES,
 	TOPICS_REQUEST_TIMEOUT_MS,
 	daemonTopicAnswerSchema,
+	daemonTopicStatusSchema,
 	remoteTopicAnswerResultSchema,
 	remoteTopicDetailSchema,
 	remoteTopicListSchema,
+	remoteTopicStatusResultSchema,
 } from './topics-protocol.js'
 
 /**
@@ -33,7 +35,8 @@ import {
 export const TOPICS_STALE_MS = 30_000
 
 /**
- * - `stale`: the daemon refused the write (409): the question is no longer open for Jakub.
+ * - `stale`: the daemon refused the write (409): the question is no longer open for Jakub, or the
+ *   topic's status is no longer the one the phone showed.
  * - `not_found`: no such topic or question (404).
  * - `invalid`: the daemon (or this client, before sending) refused the request shape (400).
  * - `unavailable`: nothing was applied: daemon down, capability missing/rejected, 5xx, a read
@@ -51,6 +54,7 @@ function envelope<T extends z.ZodTypeAny>(schema: T) {
 const listEnvelope = envelope(remoteTopicListSchema)
 const detailEnvelope = envelope(remoteTopicDetailSchema)
 const answerEnvelope = envelope(remoteTopicAnswerResultSchema)
+const statusEnvelope = envelope(remoteTopicStatusResultSchema)
 
 function fail<T>(error: RemoteTopicsError): RemoteTopicsResult<T> {
 	return { ok: false, error }
@@ -176,6 +180,29 @@ export class RemoteTopics {
 			answerEnvelope,
 		)
 		// Whatever may have changed the daemon's topics makes the shared list out of date.
+		if (result.ok || result.error === 'unknown' || result.error === 'stale') {
+			this.generation += 1
+			this.cached = null
+			this.failedAt = null
+		}
+		return result.ok ? { ok: true, value: result.value.data.topic } : result
+	}
+
+	/** Close, pause or reopen a topic as Jakub; `from` is the status the phone showed (409 → `stale`). */
+	async status(
+		slug: string,
+		input: { status: TopicStatus; from: TopicStatus },
+	): Promise<RemoteTopicsResult<RemoteTopicDetail>> {
+		const body = daemonTopicStatusSchema.safeParse(input)
+		if (!validSlug(slug) || !body.success) return fail('invalid')
+		const result = await this.request(
+			'POST',
+			DAEMON_TOPICS_PATHS.status(slug),
+			body.data,
+			TOPICS_DETAIL_BYTES,
+			true,
+			statusEnvelope,
+		)
 		if (result.ok || result.error === 'unknown' || result.error === 'stale') {
 			this.generation += 1
 			this.cached = null

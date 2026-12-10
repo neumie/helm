@@ -1,27 +1,48 @@
 // The Topics column (D29 B, design-system §3.31): a Signals | Topics switch in the column header, one
 // filled tile per topic grouped by area, and a topic page over the terminals (history on the left,
-// what waits on Jakub and what is live on the right). Reads through TopicsService; the only write is
-// Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask).
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+// what waits on Jakub and what is live on the right). Reads through TopicsService; the writes are
+// Jakub's answer to a topic question (main records it as his, the daemon closes its Signals ask) and
+// Close / Pause / Resume / Reopen (TopicStatusActions.tsx). Closed topics fold under "N closed".
+import {
+	type ReactNode,
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from 'react'
 import { createRoot } from 'react-dom/client'
-import type { TopicDetail, TopicEvent, TopicQuestion, TopicSummary } from '../../shared-helm'
+import type { TopicDetail, TopicEvent, TopicQuestion, TopicStatus, TopicSummary } from '../../shared-helm'
 import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
+import { TopicAgentLabel, type TopicAgentPlace, TopicAgentPlaceContext, showsAgent } from './TopicAgent'
+import {
+	ClosedTopicsContext,
+	type ClosedTopicsView,
+	type TopicActionsPlace,
+	TopicActionsPlaceContext,
+	TopicStatusControls,
+} from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
 	HISTORY_FILTERS,
+	STATUS_WORD,
 	TURN_GLYPH,
 	TURN_WORD,
 	age,
+	closedLabel,
 	dayLabel,
 	eventsByDay,
 	filterEvents,
 	openQuestions,
 	questionReferenceItems,
+	splitClosed,
 	tileCounts,
 	timeLabel,
 	topicReferenceItems,
@@ -42,6 +63,13 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** Proposals only (D34/D35): a variant other than the production default. */
+	proposal?: {
+		actionsPlace?: TopicActionsPlace
+		closedView?: ClosedTopicsView
+		closedShown?: boolean
+		agentPlace?: TopicAgentPlace
+	}
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -72,20 +100,44 @@ function Tile({
 }: { topic: TopicSummary; now: number; selected: boolean; onOpen(): void }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
+	const agentPlace = useContext(TopicAgentPlaceContext)
+	// An agent on the topic (or agents unknown) is the tile's loudest fact, never a plain "Agent"/"Quiet".
+	const agent =
+		topic.status === 'active' && showsAgent(topic.turn.turn, topic.turn.text) ? (
+			<TopicAgentLabel
+				turn={topic.turn.turn}
+				text={topic.turn.text}
+				working={working > 0}
+				glyph={<TurnMark turn={topic.turn.turn} />}
+				className={agentPlace === 'line' ? 'topics-tile-agent' : 'topics-tile-turn topics-tile-agent-head'}
+			/>
+		) : null
 	return (
 		<button
 			type="button"
 			className="topics-tile"
 			data-selected={selected ? 'true' : undefined}
 			data-slug={topic.slug}
+			data-status={topic.status === 'active' ? undefined : topic.status}
 			onClick={onOpen}
 		>
 			<span className="topics-tile-head">
 				<span className="topics-tile-title">{topic.title}</span>
-				<span className="topics-tile-turn" data-turn={topic.turn.turn}>
-					<TurnMark turn={topic.turn.turn} /> {TURN_WORD[topic.turn.turn]}
-				</span>
+				{agent && agentPlace === 'head' ? (
+					agent
+				) : agent ? null : (
+					<span className="topics-tile-turn" data-turn={topic.turn.turn}>
+						{topic.status === 'active' ? (
+							<>
+								<TurnMark turn={topic.turn.turn} /> {TURN_WORD[topic.turn.turn]}
+							</>
+						) : (
+							STATUS_WORD[topic.status]
+						)}
+					</span>
+				)}
 			</span>
+			{agent && agentPlace === 'line' ? agent : null}
 			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
 			<span className="topics-tile-meta">
 				{counts.questions > 0 ? (
@@ -359,6 +411,38 @@ function TopicPage({
 	}, [slug])
 	const shown = detail?.slug === slug ? detail : null
 	const view = shown ?? summary
+	const place = useContext(TopicActionsPlaceContext)
+	const [pending, setPending] = useState<TopicStatus | null>(null)
+	const [statusProblem, setStatusProblem] = useState<string | null>(null)
+	const changing = useRef(false)
+	// One change at a time, sent as from the status on screen (main and the daemon refuse a moved topic).
+	const setStatus = async (to: TopicStatus) => {
+		if (changing.current || to === view.status) return
+		changing.current = true
+		setPending(to)
+		setStatusProblem(null)
+		const result = await service.setStatus(slug, to, view.status)
+		changing.current = false
+		setPending(null)
+		if (result.data) setDetail(result.data)
+		else {
+			setStatusProblem(
+				result.status === 409 ? 'Not changed: the topic changed meanwhile.' : (result.error ?? 'Not changed.'),
+			)
+			void load()
+		}
+	}
+	const statusControls = (at: 'header' | 'menu' | 'end') =>
+		place === at ? (
+			<TopicStatusControls
+				status={view.status}
+				place={place}
+				pending={pending}
+				problem={statusProblem}
+				onChange={to => void setStatus(to)}
+				className="topics-status-actions"
+			/>
+		) : null
 	const answer = async (question: TopicQuestion, text: string): Promise<string | null> => {
 		const result = await service.answer(slug, question.id, text)
 		if (result.error !== undefined) return result.error
@@ -397,9 +481,20 @@ function TopicPage({
 					</Btn>
 					<h2>{view.title}</h2>
 					{view.area ? <span className="topics-dim">{view.area}</span> : null}
-					<span className="topics-page-turn" data-turn={view.turn.turn}>
-						<TurnMark turn={view.turn.turn} /> {view.turn.text}
+					<span className="topics-page-turn-wrap">
+						<TopicAgentLabel
+							turn={view.turn.turn}
+							text={view.turn.text}
+							working={view.status !== 'done' && view.live.worktrees.some(worktree => worktree.working)}
+							glyph={<TurnMark turn={view.turn.turn} />}
+							className="topics-page-turn"
+						/>
+						{view.status === 'paused' && view.turn.text !== 'Paused' ? (
+							<span className="topics-dim"> · Paused</span>
+						) : null}
 					</span>
+					{statusControls('header')}
+					{statusControls('menu')}
 				</div>
 				{view.state ? <TopicState text={view.state} className={MD} links={links} /> : null}
 				{view.next ? (
@@ -488,6 +583,7 @@ function TopicPage({
 			) : problem ? null : (
 				<p className="topics-page-problem topics-dim">Reading…</p>
 			)}
+			{place === 'end' ? <div className="topics-page-foot">{statusControls('end')}</div> : null}
 		</section>
 	)
 }
@@ -500,13 +596,19 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
+	proposal,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
 	const topics = state.snapshot?.topics ?? []
-	const areas = useMemo(() => topicsByArea(topics), [topics])
+	const { open: openTopics, closed } = useMemo(() => splitClosed(topics), [topics])
+	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
+	const closedView = useContext(ClosedTopicsContext)
+	// Closed topics stay out of the way: folded under "N closed" (or their own list), never on load.
+	const [closedShown, setClosedShown] = useState(proposal?.closedShown === true)
+	const listing = closedView === 'list' && closedShown
 	const openSummary = open === null ? undefined : topics.find(topic => topic.slug === open)
 	const close = () => {
 		const slug = open
@@ -552,7 +654,29 @@ export function TopicsColumn({
 				{state.snapshot !== null && topics.length === 0 ? (
 					<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
 				) : null}
-				{areas.map(group => (
+				{listing ? (
+					<section className="topics-area topics-closed-list" aria-label="Closed topics">
+						<div className="topics-closed-head">
+							<Btn tone="quiet" sm onClick={() => setClosedShown(false)}>
+								Back
+							</Btn>
+							<span className="topics-area-label">Closed</span>
+						</div>
+						{closed.map(topic => (
+							<Tile
+								key={topic.slug}
+								topic={topic}
+								now={now}
+								selected={open === topic.slug}
+								onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
+							/>
+						))}
+					</section>
+				) : null}
+				{!listing && state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
+					<p className="topics-problem topics-dim">Every topic is closed.</p>
+				) : null}
+				{(listing ? [] : areas).map(group => (
 					<section key={group.area} className="topics-area" aria-label={group.area}>
 						<div className="topics-area-label">{group.area}</div>
 						{group.topics.map(topic => (
@@ -566,6 +690,34 @@ export function TopicsColumn({
 						))}
 					</section>
 				))}
+				{!listing && closed.length > 0 ? (
+					<section className="topics-area topics-closed" aria-label="Closed topics">
+						<button
+							type="button"
+							className="topics-closed-toggle"
+							aria-expanded={closedView === 'fold' ? closedShown : undefined}
+							onClick={() => setClosedShown(shown => !shown)}
+						>
+							{closedView === 'fold' ? (
+								<span className="topics-closed-chevron" aria-hidden="true" data-open={closedShown || undefined}>
+									{GLYPH.chevronRight}
+								</span>
+							) : null}
+							{closedLabel(closed.length)}
+						</button>
+						{closedView === 'fold' && closedShown
+							? closed.map(topic => (
+									<Tile
+										key={topic.slug}
+										topic={topic}
+										now={now}
+										selected={open === topic.slug}
+										onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
+									/>
+								))
+							: null}
+					</section>
+				) : null}
 			</div>
 			{openSummary ? (
 				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
@@ -581,7 +733,20 @@ export interface MountedTopics {
 
 export function mountTopics(host: HTMLElement, props: TopicsColumnProps): MountedTopics {
 	const root = createRoot(host)
-	root.render(<TopicsColumn {...props} />)
+	const proposal = props.proposal
+	root.render(
+		proposal ? (
+			<TopicActionsPlaceContext value={proposal.actionsPlace ?? 'header'}>
+				<ClosedTopicsContext value={proposal.closedView ?? 'fold'}>
+					<TopicAgentPlaceContext value={proposal.agentPlace ?? 'line'}>
+						<TopicsColumn {...props} />
+					</TopicAgentPlaceContext>
+				</ClosedTopicsContext>
+			</TopicActionsPlaceContext>
+		) : (
+			<TopicsColumn {...props} />
+		),
+	)
 	return {
 		focus() {
 			;(

@@ -6,7 +6,7 @@ import type { PlanningSessionParams, PlanningSessionResult, Spawner } from '../.
 import { formatTaskContext } from '../../task-context.js'
 import { taskCancelled } from '../../util/errors.js'
 import { log } from '../../util/logger.js'
-import { OkenaClient, okenaClientForProject } from './client.js'
+import { OkenaClient, okenaClientForProject, watchOkenaReturn } from './client.js'
 import { okenaTerminalName } from './terminal-name.js'
 import { OkenaWorktreeManager, okenaProfileOf } from './worktree.js'
 
@@ -171,8 +171,9 @@ export async function createOkenaSpawner(_config: HelmConfig): Promise<Spawner> 
 	if (!(await client.isAvailable())) {
 		log.warn(
 			'okena',
-			'Okena not reachable at startup — okena planning sessions will fail until it is. No fallback (spawner=okena). Run `okena state` to check/refresh the CLI token.',
+			'Okena not reachable at startup — okena planning sessions will fail until it is. No fallback (spawner=okena). Rechecked every 30 s; `okena state` shows its state.',
 		)
+		watchOkenaReturn(client, () => log.info('okena', 'Okena reachable again: okena planning sessions work now.'))
 	}
 	return new OkenaSpawner(client)
 }

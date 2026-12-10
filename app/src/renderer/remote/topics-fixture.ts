@@ -130,12 +130,14 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	const latency = options.latencyMs ?? 150
 	let details = options.empty ? [] : topicDetailFixtures(Date.now())
 	const answers: TopicsFixtureAnswer[] = []
+	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string }[] = []
 	const next = { stale: options.stale === true, unknown: options.unknown === true }
 	const timers = new Set<ReturnType<typeof setTimeout>>()
 
 	if (options.unsupported) {
-		for (const member of ['topics', 'topic', 'answerTopic'] as const) Reflect.deleteProperty(transport, member)
-		return { answers, next, dispose: () => {} }
+		for (const member of ['topics', 'topic', 'answerTopic', 'setTopicStatus'] as const)
+			Reflect.deleteProperty(transport, member)
+		return { answers, statusChanges, next, dispose: () => {} }
 	}
 
 	const wait = (signal: AbortSignal) =>
@@ -160,10 +162,15 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 
 	transport.topics = async signal => {
 		await wait(signal)
+		const closed = details
+			.filter(detail => detail.status === 'done')
+			.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
 		const value: RemoteTopicsResponse = {
 			generatedAt: new Date().toISOString(),
-			topics: details.map(summary),
+			topics: details.filter(detail => detail.status !== 'done').map(summary),
 			omitted: 0,
+			closed: closed.map(summary),
+			closedCount: closed.length,
 			observedAt: new Date().toISOString(),
 			hostEpoch,
 			canAnswer,
@@ -223,8 +230,57 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 		}
 		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
 	}
+	transport.setTopicStatus = async (slug, request, signal) => {
+		statusChanges.push({ slug, status: request.status, from: request.from, hostEpoch: request.hostEpoch })
+		await wait(signal)
+		if (request.hostEpoch !== hostEpoch) throw new RemoteTopicsError(409, 'stale_target')
+		if (!canAnswer) throw new RemoteTopicsError(403, 'forbidden')
+		const detail = find(slug)
+		if (detail.status !== request.from) throw new RemoteTopicsError(409, 'stale')
+		const at = new Date().toISOString()
+		const text =
+			request.status === 'done'
+				? 'Topic closed'
+				: request.status === 'paused'
+					? 'Topic paused'
+					: request.from === 'paused'
+						? 'Topic resumed'
+						: 'Topic reopened'
+		details = details.map(value =>
+			value.slug !== slug
+				? value
+				: {
+						...value,
+						status: request.status,
+						updatedAt: at,
+						turn:
+							request.status === 'done'
+								? { turn: 'idle' as const, text: 'Closed', manual: false }
+								: value.turn.text === 'Closed'
+									? { turn: 'idle' as const, text: 'Quiet', manual: false }
+									: value.turn,
+						events: [
+							...value.events,
+							{
+								id: Math.max(0, ...value.events.map(event => event.id)) + 1,
+								topicId: value.id,
+								kind: 'state' as const,
+								at,
+								text,
+								source: 'Jakub',
+							},
+						],
+					},
+		)
+		if (next.unknown) {
+			next.unknown = false
+			throw new RemoteTopicsError(504, 'unknown')
+		}
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
+	}
 	return {
 		answers,
+		statusChanges,
 		next,
 		dispose: () => {
 			for (const timer of timers) clearTimeout(timer)

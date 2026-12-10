@@ -15,6 +15,7 @@ import {
 	remoteTopicAnswerResultSchema,
 	remoteTopicDetailSchema,
 	remoteTopicListSchema,
+	remoteTopicStatusResultSchema,
 } from '../src/remote/topics-protocol.js'
 import { apiRoutes } from '../src/server/routes/api.js'
 import { EMPTY_TOPIC_LIVE, type TopicLive, type TopicQuestion } from '../src/topics/contract.js'
@@ -256,6 +257,44 @@ test('answer refusals: 409 for answered, dropped and for-others questions; 404 f
 		assert.equal((await h.post(answer('udrzba', others.id), { text: 'x', by: 'agent' })).status, 400, 'strict')
 		assert.equal((await h.post(answer('udrzba', others.id), '{not json')).status, 400)
 		assert.equal((await h.post(answer('udrzba', others.id), { text: 'x'.repeat(20_000) })).status, 413)
+	})
+})
+
+test('the list folds closed topics: closed + closedCount, newest first; their detail is served', async () => {
+	await withRemoteApi(async h => {
+		await seed(h)
+		const list = remoteTopicListSchema.parse(await data<RemoteTopicList>(await h.get(route(DAEMON_TOPICS_PATHS.list))))
+		assert.deepEqual(
+			list.closed?.map(t => t.slug),
+			['gone'],
+		)
+		assert.equal(list.closedCount, 1)
+		assert.equal(list.closed?.[0]?.status, 'done')
+		assert.equal((await h.get(route(DAEMON_TOPICS_PATHS.topic('gone')))).status, 200)
+	})
+})
+
+test('status from the phone: written as Jakub with a compare-and-set on the status it showed', async () => {
+	await withRemoteApi(async h => {
+		await seed(h)
+		const status = (slug: string) => route(DAEMON_TOPICS_PATHS.status(slug))
+		const before = h.db.events.latestId()
+		const res = await h.post(status('quiet'), { status: 'done', from: 'active' })
+		assert.equal(res.status, 200)
+		const result = remoteTopicStatusResultSchema.parse(await data(res))
+		assert.equal(result.topic.status, 'done')
+		const event = h.db.events.after(before).find(e => e.kind === 'topic.status')
+		assert.equal(event?.author, 'Jakub')
+		assert.deepEqual([event?.detail.from, event?.detail.to], ['active', 'done'])
+		// The phone showed an older status: refused, nothing written.
+		assert.equal((await h.post(status('quiet'), { status: 'paused', from: 'active' })).status, 409)
+		assert.equal(h.db.topics.get('quiet')?.status, 'done')
+		assert.equal((await h.post(status('quiet'), { status: 'active', from: 'done' })).status, 200)
+		assert.equal((await h.post(status('nope'), { status: 'done', from: 'active' })).status, 404)
+		assert.equal((await h.post(status('quiet'), { status: 'gone', from: 'active' })).status, 400)
+		assert.equal((await h.post(status('quiet'), { status: 'done' })).status, 400, 'from is required')
+		assert.equal((await h.post(status('quiet'), { status: 'done', from: 'active', by: 'x' })).status, 400, 'strict')
+		assert.equal((await h.post(status('quiet'), { status: 'done', from: 'active' }, 'none')).status, 401)
 	})
 })
 

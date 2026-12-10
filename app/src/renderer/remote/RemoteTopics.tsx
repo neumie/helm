@@ -4,13 +4,25 @@
 // (§9 ruling 126). Topic text is untrusted Markdown, rendered by the desktop's one component
 // (topics/TopicText.tsx over safe-markdown.ts): explicit elements only, no HTML or images, links only
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
-// next step's words only. Answering goes through the one `RemoteTopicsController` admission.
-import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+// next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
+// `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
+import {
+	type MutableRefObject,
+	type Ref,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
+import { TopicAgentLabel, TopicAgentPlaceContext, showsAgent } from '../topics/TopicAgent.js'
+import { TopicActionsPlaceContext, TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
-import { questionReferenceItems } from '../topics/model.js'
+import { STATUS_WORD, closedLabel, questionReferenceItems } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
 import {
@@ -75,9 +87,26 @@ function Tile({
 }) {
 	const counts = remoteTopicCounts(topic)
 	const age = topicAge(topic.updatedAt, now)
+	const agentPlace = useContext(TopicAgentPlaceContext)
+	const showAgent = topic.status === 'active' && showsAgent(topic.turn, topic.turnText)
+	const agent = showAgent ? (
+		<TopicAgentLabel
+			turn={topic.turn}
+			text={topic.turnText}
+			working={topic.working > 0}
+			glyph={<TurnGlyph turn={topic.turn} />}
+			className={
+				agentPlace === 'line' ? 'remote-topic-tile-agent' : 'remote-topic-tile-turn remote-topic-tile-agent-head'
+			}
+		/>
+	) : null
 	const label = [
 		topic.title,
-		`${TOPIC_TURN_WORD[topic.turn]}'s move`,
+		showAgent
+			? topic.turnText
+			: topic.status === 'active'
+				? `${TOPIC_TURN_WORD[topic.turn]}'s move`
+				: STATUS_WORD[topic.status],
 		topic.next,
 		...counts.map(part => part.words),
 		`updated ${age === 'now' ? 'just now' : `${age} ago`}`,
@@ -91,16 +120,28 @@ function Tile({
 				className="remote-topic-tile"
 				data-topic-tile={topic.slug}
 				data-turn={topic.turn}
+				data-status={topic.status === 'active' ? undefined : topic.status}
 				aria-current={open ? 'true' : undefined}
 				aria-label={label}
 				onClick={() => onOpen(topic.slug)}
 			>
 				<span className="remote-topic-tile-head">
 					<span className="remote-topic-tile-title">{topic.title}</span>
-					<span className="remote-topic-tile-turn" data-turn={topic.turn}>
-						<TurnGlyph turn={topic.turn} /> {TOPIC_TURN_WORD[topic.turn]}
-					</span>
+					{agent && agentPlace === 'head' ? (
+						agent
+					) : agent ? null : (
+						<span className="remote-topic-tile-turn" data-turn={topic.turn}>
+							{topic.status === 'active' ? (
+								<>
+									<TurnGlyph turn={topic.turn} /> {TOPIC_TURN_WORD[topic.turn]}
+								</>
+							) : (
+								STATUS_WORD[topic.status]
+							)}
+						</span>
+					)}
 				</span>
+				{agent && agentPlace === 'line' ? agent : null}
 				{topic.next && <span className="remote-topic-tile-next">{topicPlainText(topic.next)}</span>}
 				<span className="remote-topic-tile-meta">
 					{counts.map(part => (
@@ -143,6 +184,10 @@ function TopicList({
 }) {
 	const response = state.response
 	const groups = response ? remoteTopicsByArea(response.topics) : []
+	const closed = response?.closed ?? []
+	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
+	// Closed topics fold under "N closed" (D35 A); a closed topic that is open stays reachable.
+	const [closedShown, setClosedShown] = useState(false)
 	return (
 		<div className="remote-topics-list">
 			<header className="remote-navigation-header">
@@ -169,6 +214,33 @@ function TopicList({
 					))}
 					{response && response.omitted > 0 && (
 						<p className="remote-note remote-topic-status">{response.omitted} not shown. The rest are on your Mac.</p>
+					)}
+					{closedCount > 0 && (
+						<section className="remote-topic-area remote-topic-closed" aria-label="Closed topics">
+							<button
+								type="button"
+								className="remote-topic-closed-toggle"
+								aria-expanded={closedShown}
+								onClick={() => setClosedShown(shown => !shown)}
+							>
+								<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={closedShown || undefined}>
+									{GLYPH.chevronRight}
+								</span>
+								{closedLabel(closedCount)}
+							</button>
+							{closedShown && (
+								<ul className="remote-topic-tiles">
+									{closed.map(topic => (
+										<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+									))}
+								</ul>
+							)}
+							{closedShown && closedCount > closed.length && (
+								<p className="remote-note remote-topic-status">
+									{closedCount - closed.length} older not shown. They are on your Mac.
+								</p>
+							)}
+						</section>
 					)}
 				</div>
 			</div>
@@ -518,6 +590,22 @@ function TopicPage({
 	headingRef: Ref<HTMLHeadingElement>
 }) {
 	const [view, setView] = useState<'overview' | 'history'>('overview')
+	const place = useContext(TopicActionsPlaceContext)
+	const change = topic ? state.statusChanges.get(topic.slug) : undefined
+	const statusControls = (at: 'header' | 'menu' | 'end') =>
+		topic && place === at ? (
+			<TopicStatusControls
+				status={topic.status}
+				place={place}
+				pending={change?.status === 'sending' ? change.to : null}
+				problem={change && change.status !== 'sending' ? change.message : null}
+				hidden={!state.canAnswer}
+				blocked={change?.status === 'unknown'}
+				onChange={to => void controller.setStatus(topic.slug, to)}
+				onAcknowledge={() => controller.clearStatus(topic.slug)}
+				className="remote-topic-status-actions"
+			/>
+		) : null
 	const title = topic?.title ?? summary?.title ?? ''
 	const turn = topic?.turn ?? summary?.turn ?? 'idle'
 	const turnText = topic?.turnText ?? summary?.turnText ?? ''
@@ -530,13 +618,26 @@ function TopicPage({
 				<h2 ref={headingRef} tabIndex={-1}>
 					{title}
 				</h2>
+				{statusControls('menu')}
 			</header>
 			<div className="remote-topic-page-body">
 				<div className="remote-topic-measure">
-					<p className="remote-topic-turn" data-turn={turn}>
-						<TurnGlyph turn={turn} /> {turnText || TOPIC_TURN_WORD[turn]}
+					<p className="remote-topic-turn-line">
+						<TopicAgentLabel
+							turn={turn}
+							text={turnText || TOPIC_TURN_WORD[turn]}
+							working={
+								(topic?.status ?? summary?.status) !== 'done' && (topic?.counts.working ?? summary?.working ?? 0) > 0
+							}
+							glyph={<TurnGlyph turn={turn} />}
+							className="remote-topic-turn"
+						/>
+						{topic?.status === 'paused' && turnText !== 'Paused' ? (
+							<span className="remote-topic-dim"> · Paused</span>
+						) : null}
 						{topic?.area ? <span className="remote-topic-dim"> · {topic.area}</span> : null}
 					</p>
+					{statusControls('header')}
 					<div className="remote-topic-views" role="tablist" aria-label="Topic">
 						{(['overview', 'history'] as const).map(item => (
 							<button
@@ -570,6 +671,7 @@ function TopicPage({
 					) : (
 						!error && <p className="remote-note">Reading the topic…</p>
 					)}
+					{statusControls('end') && <div className="remote-topic-page-foot">{statusControls('end')}</div>}
 				</div>
 			</div>
 		</section>
@@ -711,12 +813,18 @@ export function RemoteTopics({
 	const initial = useRef(initialTopic)
 	useEffect(() => {
 		const slug = initial.current
-		if (slug === undefined || !state.response?.topics.some(topic => topic.slug === slug)) return
+		const listed = (list: readonly RemoteTopicSummary[] | undefined) => list?.some(topic => topic.slug === slug)
+		if (slug === undefined || !(listed(state.response?.topics) || listed(state.response?.closed))) return
 		initial.current = undefined
 		openTopic(slug)
 	})
 
-	const summary = open === null ? null : (state.response?.topics.find(topic => topic.slug === open) ?? null)
+	const summary =
+		open === null
+			? null
+			: (state.response?.topics.find(topic => topic.slug === open) ??
+				state.response?.closed?.find(topic => topic.slug === open) ??
+				null)
 	const detail = open === null ? null : (state.details.get(open) ?? null)
 	const error = open === null ? null : (state.detailErrors.get(open) ?? null)
 

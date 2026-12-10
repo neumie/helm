@@ -106,6 +106,8 @@ function fakeDaemon(handler?: DaemonHandler) {
 			if (call.method === 'GET' && call.path === '/api/topics/remote/udrzba') return json({ data: topicDetail() })
 			if (call.method === 'POST' && call.path === '/api/topics/remote/udrzba/questions/4/answer')
 				return json({ data: { topic: topicDetail({ questions: [], turn: 'idle', turnText: 'Quiet' }) } })
+			if (call.method === 'POST' && call.path === '/api/topics/remote/udrzba/status')
+				return json({ data: { topic: topicDetail({ status: 'done', turn: 'idle', turnText: 'Closed' }) } })
 			return json({ error: 'not found' }, 404)
 		})
 	const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -331,6 +333,44 @@ test('an answer reaches the daemon as its own narrow body and echoes the topic',
 		f.daemon.calls.map(call => [call.method, call.path, call.body]),
 		[['POST', '/api/topics/remote/udrzba/questions/4/answer', { text: 'Předáno' }]],
 	)
+})
+
+test('a status change reaches the daemon as its narrow body; a read-only device and a stale epoch are refused', async t => {
+	const f = fixture(t)
+	const STATUS = '/v1/topics/udrzba/status'
+	const device = f.device()
+	const response = await f.request(STATUS, device.credential, {
+		hostEpoch: f.host.epoch,
+		status: 'done',
+		from: 'active',
+	})
+	assert.equal(response.status, 200)
+	const body = remoteTopicResponseSchema.parse(await response.json())
+	assert.equal(body.topic.status, 'done')
+	assert.deepEqual(
+		f.daemon.calls.map(call => [call.method, call.path, call.body]),
+		[['POST', '/api/topics/remote/udrzba/status', { status: 'done', from: 'active' }]],
+	)
+	const calls = f.daemon.calls.length
+	assert.equal(
+		(await f.request(STATUS, device.credential, { hostEpoch: randomUUID(), status: 'done', from: 'active' })).status,
+		409,
+	)
+	assert.equal((await f.request(STATUS, device.credential, { hostEpoch: f.host.epoch, status: 'done' })).status, 400)
+	const reader = f.device(false)
+	assert.equal(
+		(await f.request(STATUS, reader.credential, { hostEpoch: f.host.epoch, status: 'done', from: 'active' })).status,
+		403,
+	)
+	assert.equal(f.daemon.calls.length, calls, 'refusals never reach the daemon')
+	f.daemon.set(() => json({ error: 'moved' }, 409))
+	const stale = await f.request(STATUS, device.credential, {
+		hostEpoch: f.host.epoch,
+		status: 'paused',
+		from: 'active',
+	})
+	assert.equal(stale.status, 409)
+	assert.deepEqual(await stale.json(), { error: 'stale' })
 })
 
 test('daemon outcomes map to stale, not_found, invalid, unavailable and unknown', async t => {

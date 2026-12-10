@@ -541,6 +541,115 @@
 	margin-left: auto;
 }
 
+/* An agent on the topic (D36, §3.31): never a plain "Agent" or "Quiet". The default (A) is its own line
+   under the title in --text-0 with the shared ActivityIndicator while it works, naming the terminal it
+   works in; B puts the same label in the title row. "Agent state unavailable" stays dim with its glyph. */
+.topics-tile-agent,
+.topics-tile-agent-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--text-0);
+}
+
+.topics-tile-agent-head {
+	max-width: 60%;
+}
+
+.topics-tile-agent .topic-agent-text,
+.topics-tile-agent-head .topic-agent-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.topics-tile-agent[data-agent="unknown"],
+.topics-tile-agent-head[data-agent="unknown"] {
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-page-turn[data-agent="working"] {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-0);
+}
+
+/* A closed tile reads as history: its title one step down, no attention colour on its counts. */
+.topics-tile[data-status="done"] .topics-tile-title {
+	color: var(--text-1);
+}
+
+.topics-tile[data-status="done"] .topics-tile-meta [data-attention="true"] {
+	color: inherit;
+}
+
+/* Closed topics (D35): one quiet "N closed" row at the end of the list; it unfolds the closed tiles in
+   place (A) or opens them as their own list with Back (B). Never shown on load. */
+.topics-closed-toggle {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 8px;
+	border: none;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--dock-dim, var(--text-2));
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: color var(--motion-state) var(--ease-out);
+}
+
+.topics-closed-toggle:hover {
+	color: var(--text-0);
+}
+
+.topics-closed-toggle:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
+.topics-closed-chevron {
+	display: inline-flex;
+	transition: transform var(--motion-state) var(--ease-out);
+}
+
+.topics-closed-chevron[data-open] {
+	transform: rotate(90deg);
+}
+
+.topics-closed-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+/* Close / Pause / Resume / Reopen (D34): quiet small buttons at the end of the title row (A), a `…` menu
+   there (B), or a row under the page (C). A refused change says why beside them. */
+.topic-status-actions {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.topic-status-problem {
+	color: var(--danger);
+}
+
+.topic-status-word {
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-page-foot {
+	padding: 0 32px 32px;
+}
+
 .topics-page {
 	--dock-fs: calc(12px * var(--ui-scale));
 	--dock-lh: calc(18px * var(--ui-scale));
@@ -589,8 +698,12 @@
 	color: var(--text-0);
 }
 
-.topics-page-turn {
+.topics-page-turn-wrap {
 	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.topics-page-turn {
 	color: var(--dock-dim);
 }
 

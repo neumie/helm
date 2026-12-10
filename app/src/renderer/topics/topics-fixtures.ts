@@ -12,6 +12,7 @@ import type {
 	TopicLink,
 	TopicLive,
 	TopicQuestion,
+	TopicStatus,
 	TopicSummary,
 	TopicTurn,
 } from '../../shared-helm'
@@ -25,6 +26,8 @@ interface Seed {
 	slug: string
 	title: string
 	area: string
+	/** Absent = active. */
+	status?: TopicStatus
 	state: string
 	next: string
 	waitingOn?: string
@@ -161,6 +164,7 @@ const SEEDS: readonly Seed[] = [
 					column: 'Agent',
 					columnTurn: 'agent',
 					working: true,
+					agent: 'Helm Témata',
 				},
 			],
 			tasks: [
@@ -278,7 +282,7 @@ const SEEDS: readonly Seed[] = [
 		state: 'Úložiště, příkazy, sledování worktrees a zrcadlo do vaultu hotové; sloupec Topics se staví.',
 		next: 'Sloupec Topics a telefon.',
 		turn: 'agent',
-		turnText: 'Agent: 1 worktree working',
+		turnText: 'Agent working · Helm Témata',
 		updated: 12 * MIN,
 		questions: [],
 		decisions: [
@@ -402,6 +406,62 @@ const SEEDS: readonly Seed[] = [
 			{ kind: 'created', text: 'Topic created: Jak vznikají témata (Topics)', source: 'dispecer', ago: 25 * MIN },
 		],
 	},
+	{
+		// Okena could not be read: the topic follows a branch, so it says agents are unknown, never "Quiet".
+		slug: 'akce-temat',
+		title: 'Akce na tématu',
+		area: 'Helm',
+		state: 'Close, Pause a Reopen na stránce tématu, desktop i telefon.',
+		next: 'Ověřit po restartu Helmu.',
+		turn: 'idle',
+		turnText: 'Agent state unavailable',
+		updated: 3 * MIN,
+		questions: [],
+		decisions: [],
+		links: [{ kind: 'branch', ref: 'feat/topic-actions' }],
+		live: { unavailable: ['Okena'] },
+		events: [{ kind: 'created', text: 'Topic created: Akce na tématu', source: 'dispecer', ago: 3 * MIN }],
+	},
+	{
+		// Closed topics: folded under "2 closed" at the end of the list (D35).
+		slug: 'remote-signals',
+		title: 'Signals v Helm Remote',
+		area: 'Helm',
+		status: 'done',
+		state: 'Hotovo: telefon čte a odpovídá na Signals přes Remote host (§9 ruling 126).',
+		next: '',
+		turn: 'idle',
+		turnText: 'Closed',
+		updated: 2 * DAY,
+		questions: [],
+		decisions: [{ text: 'Vlákno jako stránka s Back (D28 A).', by: 'Jakub', ago: 13 * DAY }],
+		links: [],
+		live: {},
+		events: [
+			{ kind: 'state', text: 'Topic closed', source: 'Jakub', ago: 2 * DAY },
+			{ kind: 'pr', text: 'PR #61 mergnuto.', source: 'GitHub', ago: 2 * DAY + HOUR },
+			{ kind: 'created', text: 'Topic created: Signals v Helm Remote', source: 'dispecer', ago: 14 * DAY },
+		],
+	},
+	{
+		slug: 'jvs-migrace-faktur',
+		title: 'Migrace faktur do nové Abry',
+		area: 'JVS',
+		status: 'done',
+		state: 'Faktury za 2025 přenesené, kontrolní součty sedí.',
+		next: '',
+		turn: 'idle',
+		turnText: 'Closed',
+		updated: 9 * DAY,
+		questions: [],
+		decisions: [],
+		links: [],
+		live: {},
+		events: [
+			{ kind: 'state', text: 'Topic closed', source: 'dispecer', ago: 9 * DAY },
+			{ kind: 'created', text: 'Topic created: Migrace faktur do nové Abry', source: 'dispecer', ago: 30 * DAY },
+		],
+	},
 ]
 
 function build(seed: Seed, index: number, now: number): TopicDetail {
@@ -463,7 +523,7 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		slug: seed.slug,
 		title: seed.title,
 		area: seed.area,
-		status: 'active',
+		status: seed.status ?? 'active',
 		state: seed.state,
 		next: seed.next,
 		turnOverride: null,
@@ -496,8 +556,9 @@ export function summaryOf(detail: TopicDetail): TopicSummary {
 
 export interface TopicsFixture {
 	service: TopicsService
-	/** What the column asked main for: answers sent, links opened, visibility. */
+	/** What the column asked main for: answers sent, status changes, links opened, visibility. */
 	answers: { slug: string; questionId: number; text: string }[]
+	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus }[]
 	opened: string[]
 	visible: boolean[]
 }
@@ -505,8 +566,14 @@ export interface TopicsFixture {
 export interface TopicsFixtureOptions {
 	/** `empty`: no topics yet; `error`: the daemon unreachable; `reading`: the first read never lands. */
 	scenario?: 'topics' | 'empty' | 'error' | 'reading'
-	/** Answers take this long (the sending state shows meanwhile). */
+	/** Answers and status changes take this long (the sending state shows meanwhile). */
 	answerDelay?: number
+}
+
+const STATUS_HISTORY: Record<TopicStatus, string> = {
+	done: 'Topic closed',
+	paused: 'Topic paused',
+	active: 'Topic reopened',
 }
 
 export function createTopicsFixture({
@@ -529,6 +596,7 @@ export function createTopicsFixture({
 	}
 	const fixture: TopicsFixture = {
 		answers: [],
+		statusChanges: [],
 		opened: [],
 		visible: [],
 		service: {
@@ -559,6 +627,24 @@ export function createTopicsFixture({
 			open: async url => {
 				fixture.opened.push(url)
 				return { data: true }
+			},
+			setStatus: async (slug, status, from): Promise<HelmResult<TopicDetail>> => {
+				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
+				fixture.statusChanges.push({ slug, status, from })
+				const detail = details.find(item => item.slug === slug)
+				if (!detail) return { error: `Topic ${slug} not found`, status: 404 }
+				if (detail.status !== from) return { error: 'The topic changed meanwhile', status: 409 }
+				const at = new Date().toISOString()
+				const text = from === 'paused' && status === 'active' ? 'Topic resumed' : STATUS_HISTORY[status]
+				detail.status = status
+				detail.turn =
+					status === 'done'
+						? { turn: 'idle', text: 'Closed', manual: false }
+						: { ...detail.turn, text: detail.turn.text === 'Closed' ? 'Quiet' : detail.turn.text }
+				detail.events.unshift({ id: Date.now(), topicId: detail.id, at, kind: 'state', text, source: 'Jakub' })
+				detail.updatedAt = at
+				publish()
+				return { data: structuredClone(detail) }
 			},
 		},
 	}

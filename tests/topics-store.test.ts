@@ -98,6 +98,62 @@ test('update writes only changed fields, one history row each; done topics leave
 	})
 })
 
+test('status: close, pause, resume, reopen write one history line and one topic.status event each', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const before = db.events.latestId()
+		db.topics.update('udrzba', { status: 'paused', by: 'Jakub' }, at(1))
+		db.topics.update('udrzba', { status: 'active', by: 'Jakub' }, at(2))
+		db.topics.update('udrzba', { status: 'done', by: 'Jakub' }, at(3))
+		db.topics.update('udrzba', { status: 'active', by: 'dispatcher' }, at(4))
+		const history = db.topics
+			.events(topic.id)
+			.filter(event => event.kind === 'state')
+			.map(event => `${event.text}:${event.source}`)
+		assert.deepEqual(history.sort(), [
+			'Topic closed:Jakub',
+			'Topic paused:Jakub',
+			'Topic reopened:dispatcher',
+			'Topic resumed:Jakub',
+		])
+		const live = db.events.after(before)
+		assert.deepEqual(
+			live.map(event => `${event.kind}:${event.author}:${event.detail.from}>${event.detail.to}`),
+			[
+				'topic.status:Jakub:active>paused',
+				'topic.status:Jakub:paused>active',
+				'topic.status:Jakub:active>done',
+				'topic.status:dispatcher:done>active',
+			],
+		)
+		// Another field in the same write keeps its own topic.state event.
+		db.topics.update('udrzba', { status: 'paused', waitingOn: 'JVS', by: 'dispatcher' }, at(5))
+		assert.deepEqual(
+			db.events
+				.after(live.at(-1)?.id ?? 0)
+				.map(event => event.kind)
+				.sort(),
+			['topic.state', 'topic.status'],
+		)
+	})
+})
+
+test('status: expectStatus refuses a topic that moved; reopening respects the open-topic limit', () => {
+	withDb(db => {
+		db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		db.topics.update('udrzba', { status: 'done', expectStatus: 'active', by: 'Jakub' }, at(1))
+		assert.throws(
+			() => db.topics.update('udrzba', { status: 'paused', expectStatus: 'active', by: 'Jakub' }, at(2)),
+			TopicConflictError,
+		)
+		assert.equal(db.topics.get('udrzba')?.status, 'done')
+		for (let index = 0; index < TOPIC_LIMITS.openTopics; index += 1)
+			db.topics.create({ slug: `t${index}`, title: `T${index}` }, at(3))
+		assert.throws(() => db.topics.update('udrzba', { status: 'active', by: 'Jakub' }, at(4)), TopicLimitError)
+		assert.equal(db.topics.get('udrzba')?.status, 'done')
+	})
+})
+
 test('untrusted text: controls and bidi stripped, one-line fields collapsed, bounded', () => {
 	withDb(db => {
 		const topic = db.topics.create(
@@ -257,7 +313,12 @@ test('deriveTurn: override, Jakub, agent, others, idle, done', () => {
 		questionsForOthers: 0,
 		waitingOn: '',
 		asks: 0,
-		worktrees: [] as { columnTurn: 'jakub' | 'agent' | 'others' | 'idle' | null; working: boolean }[],
+		worktrees: [] as {
+			columnTurn: 'jakub' | 'agent' | 'others' | 'idle' | null
+			working: boolean
+			agent?: string
+			name?: string
+		}[],
 	}
 	assert.deepEqual(deriveTurn(base), { turn: 'idle', text: 'Quiet', manual: false })
 	assert.equal(deriveTurn({ ...base, status: 'paused' }).text, 'Paused')
@@ -286,8 +347,36 @@ test('deriveTurn: override, Jakub, agent, others, idle, done', () => {
 				{ columnTurn: null, working: true },
 			],
 		}).text,
-		'Agents working in 2 worktrees',
+		'1 agent working',
 	)
+	assert.equal(
+		deriveTurn({
+			...base,
+			worktrees: [
+				{ columnTurn: 'agent', working: false },
+				{ columnTurn: 'agent', working: false },
+			],
+		}).text,
+		'Agents in 2 worktrees',
+	)
+	// The agent is named by its Okena terminal, else its worktree.
+	assert.equal(
+		deriveTurn({ ...base, worktrees: [{ columnTurn: 'agent', working: true, agent: 'Helm akce témat', name: 'wt' }] })
+			.text,
+		'Agent working · Helm akce témat',
+	)
+	assert.equal(
+		deriveTurn({ ...base, worktrees: [{ columnTurn: 'agent', working: false, agent: '', name: 'feat/x' }] }).text,
+		"Agent's move · feat/x",
+	)
+	// Okena unreadable: never "Quiet", but Jakub's move still wins.
+	assert.deepEqual(deriveTurn({ ...base, agentsUnknown: true }), {
+		turn: 'idle',
+		text: 'Agent state unavailable',
+		manual: false,
+	})
+	assert.equal(deriveTurn({ ...base, agentsUnknown: true, questionsForJakub: 1 }).turn, 'jakub')
+	assert.equal(deriveTurn({ ...base, agentsUnknown: true, status: 'done' }).text, 'Closed')
 	// Jakub's move wins over a working agent.
 	assert.equal(
 		deriveTurn({ ...base, questionsForJakub: 1, worktrees: [{ columnTurn: 'agent', working: true }] }).turn,

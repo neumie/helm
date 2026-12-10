@@ -1069,6 +1069,8 @@ export interface TopicWorktree {
 	columnTurn: TopicTurn | null
 	/** An agent in one of its terminals is working right now (Okena lifecycle). */
 	working: boolean
+	/** The name of the terminal its agent works in (Okena), '' when unknown. Older daemons omit it. */
+	agent?: string
 }
 
 export interface TopicPullRequest {

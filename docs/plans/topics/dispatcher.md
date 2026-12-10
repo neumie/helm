@@ -23,11 +23,11 @@ Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě:
 Helm posílá změny v tématech a Signals hned, jak nastanou (`GET /api/events`, podrobně `docs/live-events.md`). Nečekej pollováním `helm topic show`. Spusť jako příkaz na pozadí:
 
 ```
-helm events wait --kinds topic.answer,topic.drop,topic.decision,topic.note,topic.next,signal.reply,signal.new \
+helm events wait --kinds topic.answer,topic.drop,topic.decision,topic.note,topic.next,topic.status,signal.reply,signal.new \
   --not-by dispatcher --cursor-file ~/.helm/dispatcher-events.cursor
 ```
 
-Příkaz skončí v okamžiku první odpovídající události (Jakub odpověděl, někdo jiný zapsal rozhodnutí, přišla odpověď na ask, nový Signal pro Jakuba), vypíše ji a `since: N`. Zpracuj ji a spusť stejný příkaz znovu: kurzor v souboru zajistí, že se mezitím nic neztratí. Výpadek spojení nebo restart daemonu příkaz sám přečká.
+Příkaz skončí v okamžiku první odpovídající události (Jakub odpověděl, někdo jiný zapsal rozhodnutí, Jakub téma v Helmu uzavřel, odložil nebo znovu otevřel – `topic.status` s `detail {from, to}`, přišla odpověď na ask, nový Signal pro Jakuba), vypíše ji a `since: N`. Zpracuj ji a spusť stejný příkaz znovu: kurzor v souboru zajistí, že se mezitím nic neztratí. Výpadek spojení nebo restart daemonu příkaz sám přečká.
 
 Agent ve worktree, který čeká na odpověď na svou otázku, ji může dostat rovnou do terminálu: `helm topic ask <slug> "…" --deliver` (nebo `--terminal <id>` pro jiný otevřený terminál). Helm odpověď napíše do jeho Okena terminálu přes stejné API jako Reply v docku; výsledek je vidět v `helm topic show` a jako událost `topic.delivery`. Kdo čeká přes `helm events wait`, `--deliver` nepoužívá (dostal by odpověď dvakrát).
 

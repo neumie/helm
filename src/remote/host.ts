@@ -65,6 +65,7 @@ import {
 	TOPICS_REQUEST_BYTES,
 	remoteTopicAnswerRequestSchema,
 	remoteTopicResponseSchema,
+	remoteTopicStatusRequestSchema,
 	remoteTopicsResponseSchema,
 } from './topics-protocol.js'
 import type { RemoteTopics, RemoteTopicsError } from './topics.js'
@@ -933,6 +934,39 @@ export class RemoteHost {
 				topic: result.value,
 			})
 			// The daemon applied it but the answer cannot be shown: the phone re-reads, never retries.
+			if (!response.success) return c.json({ error: 'unknown' }, 504)
+			c.header(TOPICS_HEADER, '1')
+			return c.json(response.data)
+		})
+		// Close, pause or reopen a topic: the same grant as answering (a write as Jakub to Topics).
+		this.browser.post('/v1/topics/:slug/status', async c => {
+			const topics = this.options.topics
+			if (!topics || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			if (c.req.header('X-Helm-Remote') !== '1') return c.json({ error: 'csrf_denied' }, 403)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			const epoch = this.epoch
+			const value = await c.req.json().catch(() => null)
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			const principal = authorization.principal
+			if (!topicAllowed(principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			const slug = slugOf(c.req.param('slug'))
+			const input = remoteTopicStatusRequestSchema.safeParse(value)
+			if (slug === null || !input.success) return c.json({ error: 'invalid' }, 400)
+			if (input.data.hostEpoch !== this.epoch) return c.json({ error: 'stale_target' }, 409)
+			if (!topicAllowed(principal, 'answer')) return c.json({ error: 'forbidden' }, 403)
+			const result = await topics.status(slug, { status: input.data.status, from: input.data.from })
+			const after = current(c.req.raw, admitted, epoch)
+			if (!after) return c.json({ error: 'unauthorized' }, 401)
+			if (!result.ok) {
+				const { body, status } = failure(result.error)
+				return c.json(body, status)
+			}
+			const response = remoteTopicResponseSchema.safeParse({
+				hostEpoch: this.epoch,
+				canAnswer: topicAllowed(after.principal, 'answer'),
+				topic: result.value,
+			})
 			if (!response.success) return c.json({ error: 'unknown' }, 504)
 			c.header(TOPICS_HEADER, '1')
 			return c.json(response.data)

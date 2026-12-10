@@ -1,17 +1,19 @@
 // The Topics column's main-process side: reads `/api/topics` only while some window shows the
 // column (every 5 s, single flight, pushes only on change), reads one topic on demand, saves
 // Jakub's answer to a topic question (the daemon request carries the local control token, so it is
-// recorded as Jakub's and closes the question's Signals ask) and opens a topic's links in the
-// browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses the answer.
+// recorded as Jakub's and closes the question's Signals ask), closes/pauses/reopens a topic as his, and opens a topic's links in the
+// browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses both writes.
 
 import { parseExternalHttpUrl } from './external-url'
 import { TOPICS_IPC, type TopicsBridgeState } from './shared'
-import type { HelmResult, TopicDetail, TopicQuestion, TopicsSnapshot } from './shared-helm'
+import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicsSnapshot } from './shared-helm'
 
 export const TOPICS_POLL_MS = 5_000
 export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
 const ANSWER_MAX = 4_000
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
+const STATUSES: readonly TopicStatus[] = ['active', 'paused', 'done']
+const isStatus = (value: unknown): value is TopicStatus => STATUSES.includes(value as TopicStatus)
 /** `mailto:` with one plain address and nothing else (no query: no prefilled subject, body or copies). */
 const MAILTO = /^mailto:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
 
@@ -141,6 +143,20 @@ export class TopicsMain {
 		return result
 	}
 
+	/**
+	 * Closes, pauses or reopens a topic as Jakub (the control token makes the daemon write it as his).
+	 * `from` is the status the page showed: the daemon refuses (409) when the topic moved meanwhile.
+	 */
+	async setStatus(slug: unknown, status: unknown, from: unknown): Promise<HelmResult<TopicDetail>> {
+		if (this.options.readOnly)
+			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (!isStatus(status) || !isStatus(from) || status === from) return { error: 'Not a status change.', status: 400 }
+		const result = await this.call<TopicDetail>('POST', `/topics/${slug}`, { status, expectStatus: from })
+		void this.refresh()
+		return result
+	}
+
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
 		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
@@ -172,6 +188,9 @@ export class TopicsMain {
 		ipc.handle(TOPICS_IPC.open, (event, url, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.open(url) : refused,
 		)
+		ipc.handle(TOPICS_IPC.setStatus, (event, slug, status, from, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.setStatus(slug, status, from) : refused,
+		)
 	}
 
 	stop(): void {
@@ -198,7 +217,8 @@ export class TopicsMain {
 		do {
 			this.again = false
 			const previous = this.state
-			const result = await this.call<TopicsSnapshot>('GET', '/topics')
+			// Closed topics too: the column folds them under "N closed" at the end of the list.
+			const result = await this.call<TopicsSnapshot>('GET', '/topics?all=1')
 			if (this.stopped) return
 			if (result.data !== undefined && isSnapshot(result.data))
 				this.setState({ snapshot: result.data, error: null, at: this.now() })

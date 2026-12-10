@@ -177,3 +177,41 @@ test('references: the topic keeps web links, meetings and documents; live work i
 		],
 	)
 })
+
+test('status actions per status; closed topics split off newest first', () => {
+	const model = modelModule as Model
+	assert.deepEqual(
+		model.topicStatusActions('active').map(action => [action.label, action.to]),
+		[
+			['Close topic', 'done'],
+			['Pause', 'paused'],
+		],
+	)
+	assert.deepEqual(
+		model.topicStatusActions('paused').map(action => [action.label, action.to]),
+		[
+			['Resume', 'active'],
+			['Close topic', 'done'],
+		],
+	)
+	assert.deepEqual(
+		model.topicStatusActions('done').map(action => [action.label, action.to]),
+		[['Reopen', 'active']],
+	)
+	const at = (minutes: number) => new Date(Date.UTC(2026, 11, 10, 9, minutes)).toISOString()
+	const { open, closed } = model.splitClosed([
+		{ slug: 'a', status: 'active' as const, updatedAt: at(1) },
+		{ slug: 'old', status: 'done' as const, updatedAt: at(2) },
+		{ slug: 'p', status: 'paused' as const, updatedAt: at(3) },
+		{ slug: 'new', status: 'done' as const, updatedAt: at(9) },
+	])
+	assert.deepEqual(
+		open.map(topic => topic.slug),
+		['a', 'p'],
+	)
+	assert.deepEqual(
+		closed.map(topic => topic.slug),
+		['new', 'old'],
+	)
+	assert.equal(model.closedLabel(2), '2 closed')
+})

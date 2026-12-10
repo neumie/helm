@@ -10,7 +10,7 @@ import type {
 	RemoteTopicSummary,
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
-import { TOPIC_LIMITS } from '../../../../src/topics/contract.js'
+import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
 import { HISTORY_FILTERS } from '../topics/model.js'
 import { RemoteAccessError, RemoteTopicsError, type RemoteTransport } from './transport.js'
 
@@ -145,6 +145,15 @@ export interface RemoteTopicsState {
 	detailErrors: ReadonlyMap<string, string>
 	/** Answers in flight or refused, by `<slug>:<question id>`. */
 	answers: ReadonlyMap<string, TopicAnswer>
+	/** Close / pause / reopen in flight or refused, by topic slug. */
+	statusChanges: ReadonlyMap<string, TopicStatusChange>
+}
+
+export interface TopicStatusChange {
+	status: 'sending' | 'failed' | 'unknown'
+	/** The status asked for. */
+	to: TopicStatus
+	message: string
 }
 
 const INITIAL: RemoteTopicsState = {
@@ -155,6 +164,7 @@ const INITIAL: RemoteTopicsState = {
 	details: new Map(),
 	detailErrors: new Map(),
 	answers: new Map(),
+	statusChanges: new Map(),
 }
 
 export const TOPICS_SHOWN_POLL_MS = 5_000
@@ -197,6 +207,27 @@ function answerFailure(error: unknown): TopicAnswer {
 	}
 }
 
+function statusFailure(error: unknown, to: TopicStatus): TopicStatusChange {
+	const reason = error instanceof RemoteTopicsError ? error.reason : error instanceof RemoteAccessError ? '' : 'unknown'
+	const fail = (message: string): TopicStatusChange => ({ status: 'failed', to, message })
+	switch (reason) {
+		case 'unknown':
+			return { status: 'unknown', to, message: 'Not confirmed. Read the topic before trying again.' }
+		case 'stale':
+			return fail('Not changed: the topic changed meanwhile.')
+		case 'stale_target':
+			return fail('Not changed: Helm Remote restarted. Read it again.')
+		case 'not_found':
+			return fail('Not changed: this topic is gone.')
+		case 'forbidden':
+			return fail('This device can only read Topics.')
+		case 'unavailable':
+			return fail('Not changed: Helm on your Mac is unavailable.')
+		default:
+			return fail('Not changed. Read the topic again before retrying.')
+	}
+}
+
 /**
  * Reads the host's Topics list once to learn whether the host has Topics, then every 5 s while the
  * destination is shown and nothing otherwise (Topics adds no navigation count: its questions for
@@ -219,6 +250,7 @@ export class RemoteTopicsController {
 	private details = new Map<string, RemoteTopicDetail>()
 	private detailErrors = new Map<string, string>()
 	private answers = new Map<string, TopicAnswer>()
+	private statusChanges = new Map<string, TopicStatusChange>()
 	private drafts = new Map<string, string>()
 
 	constructor(
@@ -349,6 +381,63 @@ export class RemoteTopicsController {
 		if (status === 'unknown') this.readDetail(slug)
 	}
 
+	/**
+	 * Closes, pauses or reopens a topic as Jakub, from the status the page shows (the daemon refuses
+	 * when it moved meanwhile). False when refused before anything was sent (no grant, nothing read,
+	 * a change for this topic already in flight or unconfirmed, the topic already in that status).
+	 * Single-flight per topic and never retried.
+	 */
+	setStatus(slug: string, to: TopicStatus): false | Promise<TopicStatusChange | null> {
+		const send = this.transport.setTopicStatus
+		const hostEpoch = this.state.response?.hostEpoch
+		const from = this.details.get(slug)?.status
+		const existing = this.statusChanges.get(slug)
+		if (!send || !hostEpoch || this.retired || !this.state.canAnswer || from === undefined || from === to) return false
+		if (existing && existing.status !== 'failed') return false
+		const sending: TopicStatusChange = { status: 'sending', to, message: 'Saving…' }
+		this.statusChanges.set(slug, sending)
+		this.publish()
+		const generation = this.generation
+		return send(slug, { status: to, from, hostEpoch }, new AbortController().signal).then(
+			result => {
+				if (this.retired || this.statusChanges.get(slug) !== sending) return null
+				this.statusChanges.delete(slug)
+				this.detailReads.get(slug)?.abort()
+				this.detailReads.delete(slug)
+				this.details.set(slug, result.topic)
+				this.detailErrors.delete(slug)
+				this.publish()
+				// The topic moved between the open list and the closed ones.
+				if (generation === this.generation && this.shown) {
+					this.stop()
+					this.schedule(0)
+				}
+				return null
+			},
+			(error: unknown) => {
+				if (this.retired || this.statusChanges.get(slug) !== sending) return null
+				if (error instanceof RemoteAccessError && error.status === 401) {
+					this.retire()
+					return null
+				}
+				const failure = statusFailure(error, to)
+				this.statusChanges.set(slug, failure)
+				if (error instanceof RemoteTopicsError && error.reason === 'stale') this.readDetail(slug)
+				this.publish()
+				return failure
+			},
+		)
+	}
+
+	/** Forgets a refused or not-confirmed status change (explicit); after a not-confirmed one, re-reads. */
+	clearStatus(slug: string): void {
+		const status = this.statusChanges.get(slug)?.status
+		if (status === undefined || status === 'sending') return
+		this.statusChanges.delete(slug)
+		this.publish()
+		if (status === 'unknown') this.readDetail(slug)
+	}
+
 	private readDetail(slug: string): void {
 		const read = this.transport.topic
 		if (!read || this.retired) return
@@ -392,6 +481,7 @@ export class RemoteTopicsController {
 		this.details.clear()
 		this.detailErrors.clear()
 		this.answers.clear()
+		this.statusChanges.clear()
 		this.state = { ...INITIAL, status: 'access-ended' }
 		this.emit()
 	}
@@ -428,8 +518,10 @@ export class RemoteTopicsController {
 			// The open page reads again when its topic changed (or left the list).
 			const open = this.open
 			if (open !== null) {
-				const before = previous?.topics.find(topic => topic.slug === open)
-				const after = response.topics.find(topic => topic.slug === open)
+				const find = (list: RemoteTopicsResponse | null | undefined) =>
+					list?.topics.find(topic => topic.slug === open) ?? list?.closed?.find(topic => topic.slug === open)
+				const before = find(previous)
+				const after = find(response)
 				if (!before || !after || before.updatedAt !== after.updatedAt || previous?.observedAt !== response.observedAt)
 					this.readDetail(open)
 			}
@@ -461,6 +553,7 @@ export class RemoteTopicsController {
 			details: new Map(this.details),
 			detailErrors: new Map(this.detailErrors),
 			answers: new Map(this.answers),
+			statusChanges: new Map(this.statusChanges),
 		}
 		this.emit()
 	}

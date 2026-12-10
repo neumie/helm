@@ -46,9 +46,16 @@ the topic (`helm topic show`) and the closed Signals ask.
     `TOPICS_REQUEST_BYTES`) → `{topic}`. The question must belong to the topic (else 404), be for
     Jakub and open (else 409: answered, dropped or for others). Recorded with writer `Jakub`,
     closes the Signals ask with `closedBy: 'jakub'`, refreshes the vault mirror.
+  - `POST /api/topics/remote/:slug/status {status, from}` (strict; protocol 71) → `{topic}`: Close /
+    Pause / Resume / Reopen from the phone, written as `Jakub` (history line + `topic.status` live
+    event). `from` is the status the phone showed: the store refuses with 409 when the topic is in
+    another status now (`expectStatus`, the same compare-and-set Helm's desktop sends). Reopening is
+    refused (409) past the open-topic limit.
   - The slug `remote` is reserved: creating a topic with it is refused (400).
-- **Projection** (`src/topics/remote-projection.ts`, pure): not-done topics only, Jakub's move
-  first then newest update, capped at `TOPICS_LIST_MAX` with `omitted` counted. Counts follow the
+- **Projection** (`src/topics/remote-projection.ts`, pure): not-done topics in `topics`, Jakub's move
+  first then newest update, capped at `TOPICS_LIST_MAX` with `omitted` counted; closed topics (protocol
+  71, optional on the wire) in `closed`, newest first, at most `TOPICS_CLOSED_MAX` within what is left of
+  the list byte budget, with `closedCount` = all of them. A detail is served for a closed topic too. Counts follow the
   desktop tiles (`tileCounts`): questions = open questions for Jakub + open Signals asks of the
   topic, open pull requests = not merged and not closed, plus `working` = worktrees with an agent
   working. Detail: open questions only, oldest first (over the cap, Jakub's are kept first);
@@ -84,6 +91,8 @@ the topic (`helm topic show`) and the closed Signals ask.
   - `GET /v1/topics` → `RemoteTopicsResponse`.
   - `GET /v1/topics/:slug` → `RemoteTopicResponse`.
   - `POST /v1/topics/:slug/questions/:id/answer {text, hostEpoch}` → `RemoteTopicResponse`.
+  - `POST /v1/topics/:slug/status {status, from, hostEpoch}` → `RemoteTopicResponse` (grant
+    `answer`, same guards and error mapping as the answer; `stale` = the topic moved meanwhile).
 - Errors: daemon 409 → `409 {error:'stale'}` (the question is no longer open for Jakub), 404 →
   `404 {error:'not_found'}`, daemon down or capability missing → `503 {error:'unavailable'}`, an
   answer whose response never came or could not be read → `504 {error:'unknown'}` (it may have
@@ -97,6 +106,7 @@ Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Cod
 - **Reads.** `RemoteTopicsController` reads the list once to learn whether the host has Topics, then every 5 s only while the destination is shown and the page is visible. Reads never overlap and are fenced by a generation. An open topic's page is read when it opens and again when the list's `updatedAt` or `observedAt` moves. 401/403 end access; a failed read keeps the last list with a stale note.
 - **Tiles.** One filled tile per topic, grouped by area (Other last): title, whose move, next step, counts, age.
 - **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, For you (with Answer, each question's references under it as new-tab links), References (its own section after For you, design §9 ruling 132), Waiting on others, Live (pull requests), Decisions. Topic text (state, Next, questions, answers, decisions, history) is Markdown through the shared safe renderer: no raw HTML or images, links only credential-free http(s) and plain `mailto:`, opened as new-tab anchors with `noopener noreferrer`; a long state folds to eight lines with Show all (design §3.31 Text, §9 ruling 129). The wire is unchanged: the host still sends the text as written (line breaks kept), the browser renders it. History: the desktop's filters, grouped by day.
+- **Status.** Close topic / Pause / Resume / Reopen under the whose-move line (design §3.31 Status actions, D34): one change per topic at a time, sent with the status on screen; a refusal says `Not changed …`, an unreadable response `Not confirmed …` (never sent again; OK clears it and re-reads). Closed topics fold under `N closed` after the areas (D35). Read-only devices get no actions.
 - **Answers.** Admitted synchronously, one per question; empty or over `TOPIC_LIMITS.answer` is refused before sending. Stale refusals re-read the page. An unknown outcome shows `Not confirmed` and is never sent again by itself; once Jakub has checked, `Answer again` clears it and re-reads the topic. Read-only devices get no Answer.
 - **Proof.** `tests/remote-topics-controller.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts`, stories **Views / Helm Remote / Topics**. Fixture proof, not a physical phone.
 

@@ -9,7 +9,7 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { z } from 'zod'
 import type { DB } from '../../db/client.js'
-import { TOPICS_REQUEST_BYTES, daemonTopicAnswerSchema } from '../../remote/topics-protocol.js'
+import { TOPICS_REQUEST_BYTES, daemonTopicAnswerSchema, daemonTopicStatusSchema } from '../../remote/topics-protocol.js'
 import {
 	EMPTY_TOPIC_LIVE,
 	TOPIC_SLUG,
@@ -209,7 +209,7 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		const refused = remoteRefused(c)
 		if (refused) return refused
 		const list = projectRemoteTopicList({
-			topics: summaries(store().list()),
+			topics: summaries(store().list({ includeDone: true })),
 			observedAt: deps?.live?.observedAt() ?? null,
 			now: now(),
 		})
@@ -244,6 +244,30 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			closeQuestionAsk(db, answered, at, 'jakub')
 			changed(topic.slug)
 			const projected = remoteDetail(store().require(topic.id), at)
+			return projected ? c.json({ data: { topic: projected } }) : c.json({ error: 'Topic not found' }, 404)
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// The phone is Jakub: close, pause or reopen the topic as his. `from` is what the phone showed; a
+	// topic whose status changed meanwhile answers 409 so a tap never undoes someone else's change.
+	routes.post('/remote/:slug/status', remoteBody, async c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const parsed = await parseBody(c, daemonTopicStatusSchema)
+		if ('error' in parsed) return parsed.error
+		const topic = remoteTopic(c.req.param('slug'))
+		if (!topic) return c.json({ error: 'Topic not found' }, 404)
+		try {
+			const at = now()
+			const updated = store().update(
+				topic.id,
+				{ status: parsed.data.status, expectStatus: parsed.data.from, by: 'Jakub' },
+				at,
+			)
+			changed(updated.slug)
+			const projected = remoteDetail(updated, at)
 			return projected ? c.json({ data: { topic: projected } }) : c.json({ error: 'Topic not found' }, 404)
 		} catch (err) {
 			return failure(c, err)

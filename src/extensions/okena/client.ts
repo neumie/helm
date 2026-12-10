@@ -627,3 +627,36 @@ export async function waitForShellOutput(
 // command. okena has no readiness API, so this is a fixed best-effort guard
 // (paired with the ctrl_c line-clear); not worth a config knob.
 const FRESH_TERMINAL_SETTLE_MS = 1500
+
+/**
+ * After an unreachable Okena at daemon startup: checks again every `everyMs` (unref'd, so it never
+ * keeps the process alive) until Okena answers, then logs that it is back, once. The client already
+ * re-reads its token and endpoint per call, so nothing else needs to change; this only stops the
+ * startup warning from being the last word in the log. Returns a stop function.
+ */
+export function watchOkenaReturn(
+	client: Pick<OkenaClient, 'isAvailable'>,
+	onBack: () => void,
+	everyMs = 30_000,
+	maxChecks = 2_880,
+): () => void {
+	let stopped = false
+	let checks = 0
+	let timer: ReturnType<typeof setTimeout> | null = null
+	const arm = () => {
+		if (stopped || checks >= maxChecks) return
+		timer = setTimeout(async () => {
+			checks += 1
+			const back = await client.isAvailable().catch(() => false)
+			if (stopped) return
+			if (back) onBack()
+			else arm()
+		}, everyMs)
+		timer.unref?.()
+	}
+	arm()
+	return () => {
+		stopped = true
+		if (timer) clearTimeout(timer)
+	}
+}
