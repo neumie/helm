@@ -138,6 +138,81 @@ test('status: close, pause, resume, reopen write one history line and one topic.
 	})
 })
 
+test('snooze: paused with a date, one history line; the waker brings it back with a helm topic.status', () => {
+	withDb(db => {
+		const topic = db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		const until = new Date(T0.getTime() + 3 * 24 * 3600_000).toISOString()
+		const before = db.events.latestId()
+		const snoozed = db.topics.update('udrzba', { status: 'paused', until, expectStatus: 'active', by: 'Jakub' }, at(1))
+		assert.equal(snoozed.status, 'paused')
+		assert.equal(snoozed.snoozedUntil, until)
+		const lines = db.topics.events(topic.id).filter(event => event.kind === 'state')
+		assert.equal(lines.length, 1)
+		assert.match(lines[0]?.text ?? '', /^Topic snoozed until \w{3} \d{1,2} \w{3}$/)
+		const [event] = db.events.after(before)
+		assert.equal(event?.kind, 'topic.status')
+		assert.deepEqual([event?.detail.from, event?.detail.to, event?.detail.until], ['active', 'paused', until])
+		// Not yet due: nothing wakes.
+		assert.deepEqual(db.topics.wakeDue(at(60)), [])
+		// Moving the date keeps it paused, one more line; null keeps it paused with no date.
+		const later = new Date(T0.getTime() + 7 * 24 * 3600_000).toISOString()
+		assert.equal(db.topics.update('udrzba', { status: 'paused', until: later }, at(2)).snoozedUntil, later)
+		assert.equal(db.topics.update('udrzba', { until: null }, at(3)).snoozedUntil, null)
+		assert.deepEqual(db.topics.wakeDue(new Date(later)), [])
+		db.topics.update('udrzba', { until }, at(4))
+		const mark = db.events.latestId()
+		assert.deepEqual(db.topics.wakeDue(new Date(Date.parse(until) + 1000)), ['udrzba'])
+		const back = db.topics.require(topic.id)
+		assert.equal(back.status, 'active')
+		assert.equal(back.snoozedUntil, null)
+		const woke = db.events.after(mark)
+		assert.deepEqual(
+			woke.map(item => `${item.kind}:${item.author}:${item.detail.from}>${item.detail.to}:${item.detail.reason}`),
+			['topic.status:helm:paused>active:snooze'],
+		)
+		assert.ok(db.topics.events(topic.id).some(item => item.text === 'Back from snooze' && item.source === 'helm'))
+		// Resuming or closing clears a snooze; a snooze needs a paused result and a future time.
+		db.topics.update('udrzba', { status: 'paused', until: later }, at(5))
+		assert.equal(db.topics.update('udrzba', { status: 'active' }, at(6)).snoozedUntil, null)
+		assert.throws(() => db.topics.update('udrzba', { until: later }, at(7)), TopicInvalidError)
+		assert.throws(
+			() => db.topics.update('udrzba', { status: 'paused', until: at(0).toISOString() }, at(7)),
+			TopicInvalidError,
+		)
+		assert.throws(
+			() => db.topics.update('udrzba', { status: 'paused', until: '2030-01-01T00:00:00Z' }, at(7)),
+			TopicInvalidError,
+		)
+		assert.throws(() => db.topics.update('udrzba', { status: 'paused', until: 'soon' }, at(7)), TopicInvalidError)
+	})
+})
+
+test('snooze: a new question for Jakub wakes a snoozed topic at once; a plain pause stays paused', () => {
+	withDb(db => {
+		const until = new Date(T0.getTime() + 3 * 24 * 3600_000).toISOString()
+		db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)
+		db.topics.create({ slug: 'casova-osa', title: 'Časová osa' }, T0)
+		db.topics.update('udrzba', { status: 'paused', until }, at(1))
+		db.topics.update('casova-osa', { status: 'paused' }, at(1))
+		// A question for others does not wake it.
+		db.topics.ask('udrzba', { text: 'Klient?', for: 'others' }, at(2))
+		assert.equal(db.topics.require('udrzba').status, 'paused')
+		const mark = db.events.latestId()
+		db.topics.ask('udrzba', { text: 'Která varianta?', for: 'jakub', by: 'P6 agent' }, at(3))
+		db.topics.ask('casova-osa', { text: 'Zasazení?', for: 'jakub' }, at(3))
+		assert.equal(db.topics.require('udrzba').status, 'active')
+		assert.equal(db.topics.require('udrzba').snoozedUntil, null)
+		assert.equal(db.topics.require('casova-osa').status, 'paused')
+		assert.deepEqual(
+			db.events
+				.after(mark)
+				.filter(event => event.kind === 'topic.status')
+				.map(event => `${event.topic}:${event.author}:${event.detail.reason}`),
+			['udrzba:helm:question'],
+		)
+	})
+})
+
 test('status: expectStatus refuses a topic that moved; reopening respects the open-topic limit', () => {
 	withDb(db => {
 		db.topics.create({ slug: 'udrzba', title: 'Údržba' }, T0)

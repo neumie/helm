@@ -191,7 +191,7 @@ export class RemoteTopics {
 	/** Close, pause or reopen a topic as Jakub; `from` is the status the phone showed (409 → `stale`). */
 	async status(
 		slug: string,
-		input: { status: TopicStatus; from: TopicStatus },
+		input: { status: TopicStatus; from: TopicStatus; until?: string | null },
 	): Promise<RemoteTopicsResult<RemoteTopicDetail>> {
 		const body = daemonTopicStatusSchema.safeParse(input)
 		if (!validSlug(slug) || !body.success) return fail('invalid')

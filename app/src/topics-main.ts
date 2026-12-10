@@ -157,6 +157,26 @@ export class TopicsMain {
 		return result
 	}
 
+	/**
+	 * Snoozes a topic as Jakub: paused until `until` (an ISO time; null = paused with no date). The daemon
+	 * checks the time (later than now, at most a year); `from` as for setStatus.
+	 */
+	async snooze(slug: unknown, until: unknown, from: unknown): Promise<HelmResult<TopicDetail>> {
+		if (this.options.readOnly)
+			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (!isStatus(from) || from === 'done') return { error: 'Not a snooze.', status: 400 }
+		if (until !== null && (typeof until !== 'string' || until.length > 40 || !Number.isFinite(Date.parse(until))))
+			return { error: 'Not a time.', status: 400 }
+		const result = await this.call<TopicDetail>('POST', `/topics/${slug}`, {
+			status: 'paused',
+			until,
+			expectStatus: from,
+		})
+		void this.refresh()
+		return result
+	}
+
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
 		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
@@ -190,6 +210,9 @@ export class TopicsMain {
 		)
 		ipc.handle(TOPICS_IPC.setStatus, (event, slug, status, from, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.setStatus(slug, status, from) : refused,
+		)
+		ipc.handle(TOPICS_IPC.snooze, (event, slug, until, from, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.snooze(slug, until, from) : refused,
 		)
 	}
 

@@ -153,6 +153,8 @@ export interface TopicStatusChange {
 	status: 'sending' | 'failed' | 'unknown'
 	/** The status asked for. */
 	to: TopicStatus
+	/** A snooze: the time asked for (null = paused with no date); absent for a plain status change. */
+	until?: string | null
 	message: string
 }
 
@@ -387,18 +389,21 @@ export class RemoteTopicsController {
 	 * a change for this topic already in flight or unconfirmed, the topic already in that status).
 	 * Single-flight per topic and never retried.
 	 */
-	setStatus(slug: string, to: TopicStatus): false | Promise<TopicStatusChange | null> {
+	setStatus(slug: string, to: TopicStatus, until?: string | null): false | Promise<TopicStatusChange | null> {
 		const send = this.transport.setTopicStatus
 		const hostEpoch = this.state.response?.hostEpoch
 		const from = this.details.get(slug)?.status
 		const existing = this.statusChanges.get(slug)
-		if (!send || !hostEpoch || this.retired || !this.state.canAnswer || from === undefined || from === to) return false
+		const snooze = until !== undefined
+		if (!send || !hostEpoch || this.retired || !this.state.canAnswer || from === undefined) return false
+		// A snooze keeps a paused topic paused with a new date; any other change must change the status.
+		if (snooze ? to !== 'paused' || from === 'done' : from === to) return false
 		if (existing && existing.status !== 'failed') return false
-		const sending: TopicStatusChange = { status: 'sending', to, message: 'Saving…' }
+		const sending: TopicStatusChange = { status: 'sending', to, ...(snooze ? { until } : {}), message: 'Saving…' }
 		this.statusChanges.set(slug, sending)
 		this.publish()
 		const generation = this.generation
-		return send(slug, { status: to, from, hostEpoch }, new AbortController().signal).then(
+		return send(slug, { status: to, from, hostEpoch, ...(snooze ? { until } : {}) }, new AbortController().signal).then(
 			result => {
 				if (this.retired || this.statusChanges.get(slug) !== sending) return null
 				this.statusChanges.delete(slug)
@@ -420,7 +425,7 @@ export class RemoteTopicsController {
 					this.retire()
 					return null
 				}
-				const failure = statusFailure(error, to)
+				const failure = { ...statusFailure(error, to), ...(snooze ? { until } : {}) }
 				this.statusChanges.set(slug, failure)
 				if (error instanceof RemoteTopicsError && error.reason === 'stale') this.readDetail(slug)
 				this.publish()

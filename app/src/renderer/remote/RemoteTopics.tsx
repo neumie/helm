@@ -22,7 +22,16 @@ import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/TopicAgent.js'
 import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
-import { HISTORY_PREVIEW, STATUS_WORD, closedLabel, latestEvents, questionReferenceItems } from '../topics/model.js'
+import {
+	HISTORY_PREVIEW,
+	STATUS_WORD,
+	closedLabel,
+	latestEvents,
+	pausedLabel,
+	pausedWord,
+	questionReferenceItems,
+	snoozeDay,
+} from '../topics/model.js'
 import { TopicPageLayoutContext } from '../topics/page-layout.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
@@ -91,11 +100,13 @@ function Tile({
 	const unknown = topic.status === 'active' && agentsUnknown(topic.turn, topic.turnText)
 	const label = [
 		topic.title,
-		topic.status !== 'active'
-			? STATUS_WORD[topic.status]
-			: topic.turn === 'agent' || unknown
-				? topic.turnText
-				: `${TOPIC_TURN_WORD[topic.turn]}'s move`,
+		topic.status === 'paused'
+			? pausedWord(topic)
+			: topic.status !== 'active'
+				? STATUS_WORD[topic.status]
+				: topic.turn === 'agent' || unknown
+					? topic.turnText
+					: `${TOPIC_TURN_WORD[topic.turn]}'s move`,
 		topic.next,
 		...counts.map(part => part.words),
 		`updated ${age === 'now' ? 'just now' : `${age} ago`}`,
@@ -127,7 +138,9 @@ function Tile({
 						/>
 					) : (
 						<span className="remote-topic-tile-turn" data-turn={topic.turn}>
-							{STATUS_WORD[topic.status]}
+							{topic.status === 'paused' && topic.snoozedUntil
+								? `Until ${snoozeDay(topic.snoozedUntil)}`
+								: STATUS_WORD[topic.status]}
 						</span>
 					)}
 				</span>
@@ -172,11 +185,16 @@ function TopicList({
 	onOpenNavigation: () => void
 }) {
 	const response = state.response
-	const groups = response ? remoteTopicsByArea(response.topics) : []
+	const active = response ? response.topics.filter(topic => topic.status !== 'paused') : []
+	const paused = response ? response.topics.filter(topic => topic.status === 'paused') : []
+	const groups = remoteTopicsByArea(active)
 	const closed = response?.closed ?? []
 	const closedCount = Math.max(response?.closedCount ?? 0, closed.length)
 	// Closed topics fold under "N closed" (§9 ruling 135); a closed topic that is open stays reachable.
+	// Paused and snoozed ones fold under "N paused" above it (D38); what waits on Jakub there shows on it.
 	const [closedShown, setClosedShown] = useState(false)
+	const [pausedShown, setPausedShown] = useState(false)
+	const pausedQuestions = paused.reduce((sum, topic) => sum + topic.questions, 0)
 	return (
 		<div className="remote-topics-list">
 			<header className="remote-navigation-header">
@@ -203,6 +221,36 @@ function TopicList({
 					))}
 					{response && response.omitted > 0 && (
 						<p className="remote-note remote-topic-status">{response.omitted} not shown. The rest are on your Mac.</p>
+					)}
+					{paused.length > 0 && (
+						<section className="remote-topic-area remote-topic-closed remote-topic-paused" aria-label="Paused topics">
+							<button
+								type="button"
+								className="remote-topic-closed-toggle"
+								aria-expanded={pausedShown}
+								onClick={() => setPausedShown(shown => !shown)}
+							>
+								<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={pausedShown || undefined}>
+									{GLYPH.chevronRight}
+								</span>
+								{pausedLabel(paused.length)}
+								{pausedQuestions > 0 && (
+									<span
+										className="remote-topic-fold-attention"
+										aria-label={`${pausedQuestions} ${pausedQuestions === 1 ? 'question' : 'questions'} for you`}
+									>
+										? {pausedQuestions}
+									</span>
+								)}
+							</button>
+							{pausedShown && (
+								<ul className="remote-topic-tiles">
+									{paused.map(topic => (
+										<Tile key={topic.slug} topic={topic} now={now} open={open === topic.slug} onOpen={onOpen} />
+									))}
+								</ul>
+							)}
+						</section>
 					)}
 					{closedCount > 0 && (
 						<section className="remote-topic-area remote-topic-closed" aria-label="Closed topics">
@@ -657,11 +705,14 @@ function TopicPage({
 	const statusControls = topic ? (
 		<TopicStatusControls
 			status={topic.status}
-			pending={change?.status === 'sending' ? change.to : null}
+			pending={change?.status === 'sending' ? (change.until !== undefined ? 'snooze' : change.to) : null}
 			problem={change && change.status !== 'sending' ? change.message : null}
 			hidden={!state.canAnswer}
 			blocked={change?.status === 'unknown'}
 			onChange={to => void controller.setStatus(topic.slug, to)}
+			onSnooze={until => void controller.setStatus(topic.slug, 'paused', until)}
+			snoozedUntil={topic.snoozedUntil ?? null}
+			now={now}
 			onAcknowledge={() => controller.clearStatus(topic.slug)}
 			className="remote-topic-status-actions"
 		/>

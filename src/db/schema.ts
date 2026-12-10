@@ -1440,4 +1440,12 @@ CREATE INDEX IF NOT EXISTS idx_topic_questions_delivery ON topic_questions(deliv
 ALTER TABLE topic_questions ADD COLUMN links TEXT NOT NULL DEFAULT '[]';
 `,
 	},
+	{
+		// A snoozed topic (`helm topic snooze`): paused with a time it comes back by itself (TopicStore.wakeDue,
+		// or earlier on a new question for Jakub). NULL = not snoozed (a plain pause has no date). Additive.
+		version: 52,
+		sql: `
+ALTER TABLE topics ADD COLUMN snoozed_until TEXT;
+`,
+	},
 ]

@@ -371,6 +371,34 @@ test('a status change reaches the daemon as its narrow body; a read-only device 
 	})
 	assert.equal(stale.status, 409)
 	assert.deepEqual(await stale.json(), { error: 'stale' })
+	// A snooze carries its time to the daemon; a bad time is refused before it.
+	const until = '2026-12-13T07:00:00.000Z'
+	f.daemon.set(() =>
+		json({
+			data: { topic: topicDetail({ status: 'paused', snoozedUntil: until, turn: 'idle', turnText: 'Snoozed' }) },
+		}),
+	)
+	const before = f.daemon.calls.length
+	const snoozed = await f.request(STATUS, device.credential, {
+		hostEpoch: f.host.epoch,
+		status: 'paused',
+		from: 'active',
+		until,
+	})
+	assert.equal(snoozed.status, 200)
+	assert.deepEqual(f.daemon.calls.at(-1)?.body, { status: 'paused', from: 'active', until })
+	assert.equal(
+		(
+			await f.request(STATUS, device.credential, {
+				hostEpoch: f.host.epoch,
+				status: 'paused',
+				from: 'active',
+				until: 'soon',
+			})
+		).status,
+		400,
+	)
+	assert.equal(f.daemon.calls.length, before + 1)
 })
 
 test('daemon outcomes map to stale, not_found, invalid, unavailable and unknown', async t => {

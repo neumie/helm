@@ -642,6 +642,37 @@
 	color: var(--danger);
 }
 
+/* Snooze (D39): the Pause menu's trigger is the same quiet small button; Pick a date… shows a date
+   field with Snooze / Cancel beside the actions. */
+.topic-snooze-pick {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.topic-snooze-date {
+	height: 24px;
+	padding: 0 6px;
+	border: none;
+	border-radius: var(--radius-sm);
+	background: var(--fill-subtle);
+	color: var(--text-0);
+	font: inherit;
+	font-size: calc(12px * var(--ui-scale));
+	color-scheme: dark;
+}
+
+.topic-snooze-date:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 1px;
+}
+
+/* Paused topics fold apart (D38); what waits on Jakub in there shows on the toggle. */
+.topics-fold-attention {
+	margin-left: 8px;
+	color: var(--warn);
+}
+
 .topics-page {
 	--dock-fs: calc(12px * var(--ui-scale));
 	--dock-lh: calc(18px * var(--ui-scale));

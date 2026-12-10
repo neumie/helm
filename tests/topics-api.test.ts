@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { Hono } from 'hono'
-import { runTopicCli } from '../src/cli/topic.js'
+import { runTopicCli, snoozeUntil } from '../src/cli/topic.js'
 import { DB } from '../src/db/client.js'
 import { signalRoutes } from '../src/server/routes/signals.js'
 import { type TopicRouteDependencies, topicRoutes } from '../src/server/routes/topics.js'
@@ -275,4 +275,46 @@ test('only Helm writes as Jakub; topic: ask keys are reserved for Topics', async
 		})
 		assert.equal(res.status, 400)
 	})
+})
+
+test('helm topic snooze and set --until: paused with a date; set --status active resumes', async () => {
+	await withApp(async ({ cli, db }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba'])
+		let r = await cli(['snooze', 'udrzba', '3d'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /Snoozed udrzba until \w{3} \d{1,2} \w{3}\./)
+		const snoozed = db.topics.require('udrzba')
+		assert.equal(snoozed.status, 'paused')
+		assert.ok(snoozed.snoozedUntil)
+		r = await cli(['ls', '--json'])
+		assert.match(r.out, /"snoozedUntil"/)
+		r = await cli(['set', 'udrzba', '--until', 'none'])
+		assert.equal(r.code, 0, r.err)
+		assert.equal(db.topics.require('udrzba').snoozedUntil, null)
+		assert.equal(db.topics.require('udrzba').status, 'paused')
+		r = await cli(['set', 'udrzba', '--status', 'active'])
+		assert.equal(r.code, 0, r.err)
+		r = await cli(['set', 'udrzba', '--until', '1w'])
+		assert.equal(r.code, 0, r.err)
+		assert.equal(db.topics.require('udrzba').status, 'paused')
+		r = await cli(['snooze', 'udrzba', 'someday'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /tomorrow, 3d, 1w/)
+	})
+})
+
+test('snoozeUntil: tomorrow, days, weeks and dates at 8:00 local; ISO as is; none = no date', () => {
+	const now = new Date(2026, 11, 10, 15, 30)
+	const local = (iso: string | null) => {
+		const date = new Date(iso ?? '')
+		return [date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes()]
+	}
+	assert.deepEqual(local(snoozeUntil('tomorrow', now)), [2026, 12, 11, 8, 0])
+	assert.deepEqual(local(snoozeUntil('3d', now)), [2026, 12, 13, 8, 0])
+	assert.deepEqual(local(snoozeUntil('1W', now)), [2026, 12, 17, 8, 0])
+	assert.deepEqual(local(snoozeUntil('2026-12-24', now)), [2026, 12, 24, 8, 0])
+	assert.equal(snoozeUntil('2026-12-24T10:00:00Z', now), '2026-12-24T10:00:00.000Z')
+	assert.equal(snoozeUntil('none', now), null)
+	assert.throws(() => snoozeUntil('2026-02-31', now))
+	assert.throws(() => snoozeUntil('later', now))
 })

@@ -139,6 +139,7 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	answer: 'topics:answer',
 	open: 'topics:open',
 	setStatus: 'topics:set-status',
+	snooze: 'topics:snooze',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -440,6 +441,8 @@ const api: HelmApi = {
 		open: (url: string) => invokeHelm<true>(TOPICS_CHANNELS.open, url),
 		setStatus: (slug: string, status: TopicStatus, from: TopicStatus) =>
 			invokeHelm<TopicDetail>(TOPICS_CHANNELS.setStatus, slug, status, from),
+		snooze: (slug: string, until: string | null, from: TopicStatus) =>
+			invokeHelm<TopicDetail>(TOPICS_CHANNELS.snooze, slug, until, from),
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),

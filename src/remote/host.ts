@@ -955,7 +955,11 @@ export class RemoteHost {
 			if (slug === null || !input.success) return c.json({ error: 'invalid' }, 400)
 			if (input.data.hostEpoch !== this.epoch) return c.json({ error: 'stale_target' }, 409)
 			if (!topicAllowed(principal, 'answer')) return c.json({ error: 'forbidden' }, 403)
-			const result = await topics.status(slug, { status: input.data.status, from: input.data.from })
+			const result = await topics.status(slug, {
+				status: input.data.status,
+				from: input.data.from,
+				...(input.data.until === undefined ? {} : { until: input.data.until }),
+			})
 			const after = current(c.req.raw, admitted, epoch)
 			if (!after) return c.json({ error: 'unauthorized' }, 401)
 			if (!result.ok) {

@@ -32,6 +32,8 @@ import {
 	type TopicTurn,
 	type TopicUpdate,
 	cleanTopicLinkRef,
+	snoozeDay,
+	snoozeRefusal,
 	topicStatusChange,
 } from './contract.js'
 
@@ -63,6 +65,9 @@ export class TopicLimitError extends Error {
 	}
 }
 
+/** Who brings a snoozed topic back (history source and live event author). */
+export const TOPIC_WAKER = 'helm'
+
 /** Who wrote when nobody said: an agent through the CLI. */
 export const TOPIC_DEFAULT_BY = 'agent'
 
@@ -76,6 +81,7 @@ interface TopicRow {
 	next: string
 	turn_override: string | null
 	waiting_on: string
+	snoozed_until: string | null
 	created_at: string
 	updated_at: string
 }
@@ -239,6 +245,7 @@ function toTopic(row: TopicRow): Topic {
 		next: row.next,
 		turnOverride: (row.turn_override as TopicTurn | null) ?? null,
 		waitingOn: row.waiting_on,
+		snoozedUntil: row.snoozed_until ?? null,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	}
@@ -473,6 +480,34 @@ export class TopicStore {
 				status = { from, to: input.status, text: topicStatusChange(from, input.status) }
 				lines.push(['state', status.text])
 			}
+			// Snooze: a paused topic with a time it comes back by itself; any other status clears it.
+			let snoozed: { until: string | null } | null = null
+			if (input.until !== undefined) {
+				if (next.status !== 'paused') throw new TopicInvalidError('Snooze pauses the topic: status paused, or none')
+				let until: string | null = null
+				if (input.until !== null) {
+					const refusal = snoozeRefusal(input.until, now)
+					if (refusal) throw new TopicInvalidError(refusal)
+					until = new Date(Date.parse(input.until)).toISOString()
+				}
+				if (until !== row.snoozed_until || status !== null) {
+					next.snoozed_until = until
+					snoozed = { until }
+				}
+			} else if (next.status !== 'paused') next.snoozed_until = null
+			if (snoozed !== null) {
+				const text = snoozed.until
+					? `${row.status === 'done' ? 'Topic reopened, snoozed' : 'Topic snoozed'} until ${snoozeDay(snoozed.until)}`
+					: status !== null
+						? status.text
+						: 'Snooze cleared, stays paused'
+				if (status !== null) {
+					// One line for the change: "Topic snoozed until Fri 12 Dec" in place of "Topic paused".
+					lines.pop()
+					status.text = text
+				}
+				lines.push(['state', text])
+			}
 			if (input.state !== undefined) {
 				const state = cleanMultiline(input.state, TOPIC_LIMITS.state, TOPIC_LIMITS.stateLines)
 				if (state !== row.state) {
@@ -505,15 +540,31 @@ export class TopicStore {
 			this.db
 				.prepare(
 					`UPDATE topics SET title = ?, area = ?, status = ?, state = ?, next = ?, waiting_on = ?, turn_override = ?,
-					   updated_at = ?
+					   snoozed_until = ?, updated_at = ?
 					 WHERE id = ?`,
 				)
-				.run(next.title, next.area, next.status, next.state, next.next, next.waiting_on, next.turn_override, at, row.id)
+				.run(
+					next.title,
+					next.area,
+					next.status,
+					next.state,
+					next.next,
+					next.waiting_on,
+					next.turn_override,
+					next.snoozed_until,
+					at,
+					row.id,
+				)
 			for (const [kind, text] of lines) {
 				this.insertEvent(row.id, kind, text, by, at)
 				if (kind === 'next') this.emit('topic.next', next, { at, author: by, text: next.next, detail: { line: text } })
 				else if (status !== null && text === status.text)
-					this.emit('topic.status', next, { at, author: by, text, detail: { from: status.from, to: status.to } })
+					this.emit('topic.status', next, {
+						at,
+						author: by,
+						text,
+						detail: { from: status.from, to: status.to, ...(next.snoozed_until ? { until: next.snoozed_until } : {}) },
+					})
 				else this.emit('topic.state', next, { at, author: by, text })
 			}
 			return toTopic(this.requireRow(row.id))
@@ -582,7 +633,41 @@ export class TopicStore {
 				at,
 			)
 			this.touch(topic.id, at)
+			// A snoozed topic does not hide a new question for Jakub: it comes back now (a plain pause stays).
+			if (input.for === 'jakub' && topic.status === 'paused' && topic.snoozed_until)
+				this.wakeRow(topic, 'Back from snooze: a new question for Jakub', at, 'question')
 			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
+	/**
+	 * Snoozed topics whose time has come go back to active, each with a history line and a `topic.status`
+	 * live event by `helm` (dispatchers hear it). Returns their slugs. TopicSnoozeWaker calls it.
+	 */
+	wakeDue(now: Date): string[] {
+		const at = now.toISOString()
+		return this.transaction(() => {
+			const due = this.db
+				.prepare(
+					"SELECT * FROM topics WHERE status = 'paused' AND snoozed_until IS NOT NULL AND snoozed_until <= ? ORDER BY id",
+				)
+				.all(at) as TopicRow[]
+			for (const row of due) this.wakeRow(row, 'Back from snooze', at, 'snooze')
+			return due.map(row => row.slug)
+		})
+	}
+
+	/** A snoozed topic back to active (inside the caller's transaction). */
+	private wakeRow(row: TopicRow, text: string, at: string, reason: 'snooze' | 'question'): void {
+		this.db
+			.prepare("UPDATE topics SET status = 'active', snoozed_until = NULL, updated_at = ? WHERE id = ?")
+			.run(at, row.id)
+		this.insertEvent(row.id, 'state', text, TOPIC_WAKER, at)
+		this.emit('topic.status', row, {
+			at,
+			author: TOPIC_WAKER,
+			text,
+			detail: { from: 'paused', to: 'active', reason, until: row.snoozed_until },
 		})
 	}
 
