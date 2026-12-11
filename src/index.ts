@@ -37,11 +37,17 @@ import { createSpawner } from './spawner/registry.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { TopicSnoozeWaker } from './topics/snooze-waker.js'
+import { scrubAgentSessionEnv } from './util/agent-session-env.js'
 import { log } from './util/logger.js'
 
 async function main() {
 	process.title = 'helm'
 	log.info('helm', 'Starting Helm...')
+	// A daemon started from an agent's terminal (`npm run dev`) must not hand that session's identity and
+	// model proxy to the agents, almanac, gh and okena it spawns. launchd's daemon has none of it.
+	const scrubbedAgentEnv = scrubAgentSessionEnv(process.env)
+	if (scrubbedAgentEnv.length > 0)
+		log.info('helm', `Dropped the launching agent session's environment: ${scrubbedAgentEnv.join(', ')}`)
 
 	const { config, configPath, raw } = loadConfig()
 	log.info('helm', `Loaded config: ${config.projects.length} project(s), poll every ${config.polling.intervalSeconds}s`)

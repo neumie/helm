@@ -25,9 +25,14 @@ try {
 	await run(process.execPath, ['app/scripts/build-remote.mjs'], root)
 	await run('bun', ['run', 'brand-electron'], app)
 	const requireApp = createRequire(new URL('../app/package.json', import.meta.url))
+	// Run from an agent's terminal, this launcher carries that session's environment (CLAUDE_CODE_*,
+	// ANTHROPIC_BASE_URL, OKENA_*, …). Remote and the desktop start without it, as from the Dock.
+	// The build above just compiled the shared rule (src/util/agent-session-env.ts).
+	const { withoutAgentSessionEnv } = await import('../dist/util/agent-session-env.js')
+	const env = withoutAgentSessionEnv(process.env)
 	const workspace = await launchWorkspace({
-		remote: { command: process.execPath, args: ['dist/remote/runtime.js'], cwd: root },
-		desktop: { command: requireApp('electron'), args: [app, ...process.argv.slice(2)], cwd: app },
+		remote: { command: process.execPath, args: ['dist/remote/runtime.js'], cwd: root, env },
+		desktop: { command: requireApp('electron'), args: [app, ...process.argv.slice(2)], cwd: app, env },
 		signal: controller.signal,
 	})
 	const results = await workspace.finished
