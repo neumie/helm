@@ -122,20 +122,18 @@ test('only URLs main opens are links, each exactly as written, its address as th
 		assert.ok(out.includes(literal), literal)
 })
 
-test('a link whose label reads as another address stays text; a file-name label still links', () => {
+test('a link whose label could read as another address stays text; a plain label links', () => {
 	const text = [
 		'[https://github.com/ok](<https://evil.example/x>) [github.com/ok](https://evil.example/y)',
 		'[www.github.com](https://evil.example/z) [github.com](https://evil.example/w) [ok][r]',
 		'[https://github.com/ok][r]',
 		'[r]: https://evil.example/v',
-		'[AGENTS.md](https://github.com/neumie/helm/blob/main/AGENTS.md) [https://a.example/1](<https://a.example/1>)',
+		'[AGENTS.md](https://a.example/2) [github\u2024com](https://a.example/3) [git\u200Bhub.com](https://a.example/4)',
+		'[ｇｉｔｈｕｂ．ｃｏｍ](https://a.example/5) [x@y](https://a.example/6) [PR #640](https://github.com/neumie/helm/pull/640)',
+		'[https://a.example/1](<https://a.example/1>)',
 	].join('\n\n')
 	const hrefs = anchors(signalMarkdown(text, 'topics-md', 'anchor')).map(anchor => anchor.props.href)
-	assert.deepEqual(hrefs, [
-		'https://evil.example/v',
-		'https://github.com/neumie/helm/blob/main/AGENTS.md',
-		'https://a.example/1',
-	])
+	assert.deepEqual(hrefs, ['https://evil.example/v', 'https://github.com/neumie/helm/pull/640', 'https://a.example/1'])
 })
 
 test('on the desktop a link is handed to main and never followed, dragged or opened in a window', () => {
