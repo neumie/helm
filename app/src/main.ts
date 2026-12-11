@@ -87,6 +87,7 @@ import { SignalsMain, createSignalsDaemonRequest } from './signals-main'
 import { SignalsRemoteReplies } from './signals-remote-replies'
 import { isTabGroupColor } from './tab-group-colors'
 import { createForegroundProbe } from './terminal-foreground'
+import { TerminalOpener, readProcessCwds, readProcessTable } from './terminal-open-main'
 import { TerminalPreferencesStore, type TerminalPreferencesUpdate } from './terminal-preferences'
 import { createTerminalTransferIpcGate } from './terminal-transfer-ipc-gate'
 import { TerminalTransferMainAdapter, type TerminalTransferProfileStorage } from './terminal-transfer-main'
@@ -323,6 +324,33 @@ const documentReviewControl = createReviewControl({
 	profileId: () => sessionProfileId,
 	profileToken: () => sessionProfileToken(),
 	allowsToken: token => acceptsSessionIpcToken(token) && !profileSwitchCoordinator?.isSwitching(),
+	terminals: {
+		open: (command, signal) => terminalOpener.open(command, signal),
+		list: signal => terminalOpener.list(signal),
+	},
+})
+// `helm term open`/`ls` (terminal-open-main.ts): a CLI-made launch reaches only main's own pty:spawn below.
+const terminalOpener = new TerminalOpener({
+	profile: () =>
+		sessionIpcAdmissionOpen && !profileSwitchCoordinator?.isSwitching()
+			? { id: sessionProfileId, token: sessionProfileToken() }
+			: null,
+	allowsToken: token => acceptsSessionIpcToken(token) && !profileSwitchCoordinator?.isSwitching(),
+	registry: () => getSessionSupport()?.registry ?? null,
+	socketPath: sessionId => sessions.socketPath(sessionId),
+	newSessionId: () => sessions.newSessionId(),
+	shell: () => defaultShell(),
+	openInRenderer: (open, token) => {
+		const win = mainWindow
+		if (!win || win.isDestroyed() || win.webContents.isLoading() || !sessionIpcAdmissionOpen) return false
+		win.webContents.send('terminal-open:open', open, token)
+		return true
+	},
+	focusWindow: () => focusAndRestoreMainWindow(),
+	probe: socket => sessions.probeSocket(socket),
+	processes: () => readProcessTable(),
+	cwds: pids => readProcessCwds(pids),
+	sleep: ms => new Promise(done => setTimeout(done, ms)),
 })
 let reviewControlStart: Promise<void> | null = null
 let reviewControlStopped = false
@@ -2378,22 +2406,33 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 			throw new Error('The profile changed while the terminal was restoring.')
 		attached = probe === 'dead' ? 'created' : 'existing'
 	}
+	// `helm term open`: main's own one-shot launch for this fresh id (never anything the renderer sent) runs the
+	// CLI's command in the new shell, in the CLI's folder. Every other restore gets the plain login shell.
+	const launch = support && restoring ? terminalOpener.take(args.sessionId as string, owningProfile) : null
+	if (launch) attached = undefined
 	if (support) {
 		sessionId = restoring ? (args.sessionId as string) : sessions.newSessionId()
 		file = support.dtach
-		argv = sessions.buildSessionArgs(sessionId, shell)
+		argv = sessions.buildSessionArgs(sessionId, shell, launch?.shellArgs)
 		if (!restoring) support.registry.add(sessionId)
 	}
 
-	const proc = pty.spawn(file, argv, {
-		name: 'xterm-256color',
-		cols,
-		rows,
-		// cwd is main-owned. The renderer can select it only through the OS folder
-		// picker above and can never smuggle an arbitrary path into pty:spawn.
-		cwd,
-		env: terminalEnv(sessionId, support),
-	})
+	let proc: pty.IPty
+	try {
+		proc = pty.spawn(file, argv, {
+			name: 'xterm-256color',
+			cols,
+			rows,
+			// cwd is main-owned. The renderer can select it only through the OS folder
+			// picker above and can never smuggle an arbitrary path into pty:spawn.
+			cwd: launch?.cwd ?? cwd,
+			env: terminalEnv(sessionId, support),
+		})
+	} catch (error) {
+		if (launch) void terminalOpener.started(launch.sessionId, error instanceof Error ? error : new Error(String(error)))
+		throw error
+	}
+	if (launch) void terminalOpener.started(launch.sessionId)
 	if (!restoring) warmTerminals.ensure()
 	return publishOrdinaryPty(event, args, proc, sessionId, owningProfile, support, undefined, attached)
 })

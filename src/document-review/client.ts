@@ -3,6 +3,8 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { ZodType } from 'zod'
+import { terminalListSchema, terminalOpenedSchema } from '../terminal/protocol.js'
+import type { TerminalList, TerminalOpenCommand, TerminalOpened } from '../terminal/protocol.js'
 import { readPrivateJson } from './private-state.js'
 import {
 	REVIEW_WIRE_BYTES,
@@ -89,9 +91,9 @@ export async function callReview<T>(
 				),
 			command.action === 'next'
 				? command.timeoutMs + 2000
-				: command.action === 'view'
+				: command.action === 'view' || command.action === 'term-open'
 					? 30000
-					: command.action === 'open'
+					: command.action === 'open' || command.action === 'term-list'
 						? 15000
 						: 5000,
 		)
@@ -238,6 +240,18 @@ export async function viewReview(
 	signal?: AbortSignal,
 ): Promise<ReviewViewResult> {
 	return callReview(await readDiscovery(root), { action: 'view', files }, viewResultSchema, signal)
+}
+/** `helm term open`: a new terminal in the desktop (needs the `terminal` hello feature). */
+export async function openTerminal(
+	command: Omit<TerminalOpenCommand, 'action'>,
+	root = defaultReviewRoot(),
+	signal?: AbortSignal,
+): Promise<TerminalOpened> {
+	return callReview(await readDiscovery(root), { action: 'term-open', ...command }, terminalOpenedSchema, signal)
+}
+/** `helm term ls`: the active profile's terminals (needs the `terminal` hello feature). */
+export async function listTerminals(root = defaultReviewRoot(), signal?: AbortSignal): Promise<TerminalList> {
+	return callReview(await readDiscovery(root), { action: 'term-list' }, terminalListSchema, signal)
 }
 export async function loadReviewConnection(file: string): Promise<ReviewConnection> {
 	const descriptor = connectionSchema.parse(await readPrivateJson(file))

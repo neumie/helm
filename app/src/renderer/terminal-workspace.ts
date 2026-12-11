@@ -3388,6 +3388,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		/** Main-only scheduled adoption has already attached this opaque PTY. */
 		placementEligible?: boolean
 		attachedPty?: { id: number; sessionId: string }
+		/** False: join the strip without becoming the selected tab (`helm term open` without --focus). */
+		select?: boolean
 	}
 
 	const earlyPtyOutput = new Map<number, string>()
@@ -3670,7 +3672,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 				activate(tab)
 				fitTab(tab)
 			}
-		} else if (!startParked) {
+		} else if (!startParked && opts?.select !== false) {
 			// Snapshot projection owns the arrays post-hydration; selection is canonical too.
 			void placement.execute({ type: 'select', id: placementId(tab) })
 		}
@@ -4075,6 +4077,20 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		}
 	})
 
+	// `helm term open`: main registered a fresh session and keeps its command; restoring that id here runs it through
+	// the ordinary pty:spawn path. The renderer never sees the command or folder.
+	const unsubscribeExternalOpen = helm.sessions.onExternalOpen(async terminal => {
+		if (disposed) return
+		if (!tabsReady) await tabsReadyPromise
+		if (disposed || tabs.some(tab => tab.sessionId === terminal.sessionId)) return
+		await createTerminal({
+			sessionId: terminal.sessionId,
+			customName: terminal.customName,
+			placementEligible: true,
+			select: terminal.focus,
+		}).catch(() => {})
+	})
+
 	// Startup: restore every durable ordinary workspace. A live dtach master
 	// reattaches; after a machine reboot the same dtach -A call recreates only the
 	// missing shell while retaining tab identity, title, order, group, parked
@@ -4176,6 +4192,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			unsubscribeTabPrevious()
 			unsubscribeTabNext()
 			unsubscribeScheduledOpen()
+			unsubscribeExternalOpen()
 			window.removeEventListener('focus', onWindowFocus)
 			window.removeEventListener('keydown', onWorkspaceKeydown, { capture: true })
 			newTabButton.removeEventListener('click', onNewTabClick)

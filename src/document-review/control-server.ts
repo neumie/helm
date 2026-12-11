@@ -5,6 +5,8 @@ import { createServer } from 'node:net'
 import type { Server, Socket } from 'node:net'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
+import { TERMINAL_FEATURE, TERMINAL_OPEN_RATE } from '../terminal/protocol.js'
+import type { TerminalList, TerminalOpenCommand, TerminalOpened } from '../terminal/protocol.js'
 import {
 	privateDirectory,
 	privateNames,
@@ -82,6 +84,14 @@ export interface ReviewControlBackend {
 	 * Absent on hosts that cannot show plain windows; the server then refuses `view` as a whole.
 	 */
 	view?(files: string[], signal: AbortSignal): Promise<ReviewViewResult>
+	/**
+	 * `helm term` (discovery-token authority): open a terminal in the desktop, list its terminals. Absent on hosts
+	 * without a terminal workspace; hello then does not list the `terminal` feature and both commands are refused.
+	 */
+	terminals?: {
+		open(command: TerminalOpenCommand, signal: AbortSignal): Promise<TerminalOpened>
+		list(signal: AbortSignal): Promise<TerminalList>
+	}
 	disconnect(binding: CallerBinding): void
 	status(): { available: boolean }
 }
@@ -144,7 +154,11 @@ function parseEnvelope(bytes: Buffer) {
 	throw parsed.error
 }
 
-/** Private desktop-only UDS. No daemon, provider process, terminal input, or session-file access. */
+/**
+ * Private desktop-only UDS. Review commands touch no daemon, provider process, terminal input or session file.
+ * `term-open` (`helm term open`) is the one command that starts a process: a new ordinary Helm terminal, run by the
+ * desktop's own terminal backend, never input typed into an existing one.
+ */
 export class ReviewControlServer {
 	readonly epoch = randomUUID()
 	private readonly token = randomBytes(32).toString('hex')
@@ -158,6 +172,9 @@ export class ReviewControlServer {
 	/** Admission times of plain-view files in the last second, and the one view command allowed at a time. */
 	private viewTimes: number[] = []
 	private viewing = false
+	/** Admission times of opened terminals in the last minute, and the one open allowed at a time. */
+	private terminalTimes: number[] = []
+	private openingTerminal = false
 	constructor(
 		readonly root: string,
 		private readonly backend: ReviewControlBackend,
@@ -402,9 +419,19 @@ export class ReviewControlServer {
 				throw refuse('The review discovery token is not current. Nothing was done; connect again.')
 			// Synchronous, effect-free and without a generic-error path: a new CLI must never mistake a transient
 			// failure here for an old host and quietly downgrade.
-			if (message.command.action === 'hello') return { protocol: REVIEW_PROTOCOL, features: [...REVIEW_FEATURES] }
+			if (message.command.action === 'hello')
+				return {
+					protocol: REVIEW_PROTOCOL,
+					features: [...REVIEW_FEATURES, ...(this.backend.terminals ? [TERMINAL_FEATURE] : [])],
+				}
 			if (message.command.action === 'status') return { version: 1, epoch: this.epoch, ...this.backend.status() }
 			if (message.command.action === 'view') return this.view(message.command.files, signal)
+			if (message.command.action === 'term-open') return this.openTerminal(message.command, signal)
+			if (message.command.action === 'term-list') {
+				const terminals = this.backend.terminals
+				if (!terminals) throw refuse('This Helm desktop cannot list terminals for helm term. Update it.')
+				return terminals.list(signal)
+			}
 			if (message.command.action !== 'connect') throw refuse('Connect first; nothing was done.')
 			for (const binding of this.bindings.values())
 				if (binding.operations === 0 && !this.backend.current(binding)) await this.retire(binding)
@@ -471,6 +498,8 @@ export class ReviewControlServer {
 			message.command.action === 'connect' ||
 			message.command.action === 'hello' ||
 			message.command.action === 'view' ||
+			message.command.action === 'term-open' ||
+			message.command.action === 'term-list' ||
 			!this.backend.current(binding)
 		)
 			throw refuse(
@@ -515,6 +544,27 @@ export class ReviewControlServer {
 			return { opened: result.opened, refused: [...result.refused, ...late] }
 		} finally {
 			this.viewing = false
+		}
+	}
+	/** One terminal opens at a time, and at most TERMINAL_OPEN_RATE a minute for the whole host. */
+	private async openTerminal(command: TerminalOpenCommand, signal: AbortSignal): Promise<TerminalOpened> {
+		const terminals = this.backend.terminals
+		if (!terminals)
+			throw refuse('This Helm desktop cannot open terminals for helm term. Nothing was opened; update it.')
+		if (this.openingTerminal)
+			throw refuse('Helm is still opening a terminal from another helm term open. Nothing was opened; try again.')
+		const now = Date.now()
+		this.terminalTimes = this.terminalTimes.filter(time => now - time < 60_000)
+		if (this.terminalTimes.length >= TERMINAL_OPEN_RATE)
+			throw refuse(
+				`Helm opens at most ${TERMINAL_OPEN_RATE} terminals a minute from helm term. Nothing was opened; try again shortly.`,
+			)
+		this.terminalTimes.push(now)
+		this.openingTerminal = true
+		try {
+			return await terminals.open(command, signal)
+		} finally {
+			this.openingTerminal = false
 		}
 	}
 	private async retire(binding: Binding): Promise<void> {

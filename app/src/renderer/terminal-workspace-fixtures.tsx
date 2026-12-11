@@ -459,6 +459,7 @@ export function createTerminalWorkspaceFixture(
 			list: async () => sessions.map(copySession),
 			placementCommit,
 			onScheduledOpen: () => noOpUnsubscribe,
+			onExternalOpen: () => noOpUnsubscribe,
 			groups: tabGroups,
 			setTitle: () => {},
 			setCustomName: () => {},
