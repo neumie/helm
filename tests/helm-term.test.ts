@@ -252,7 +252,7 @@ test('open refuses without a profile, dtach, a folder or a ready window, and lea
 	await assert.rejects(opener({ registry: () => null }).opener.open(command(), signal), /dtach is missing/)
 	await assert.rejects(
 		opener().opener.open(command({ cwd: '/no/such/folder' }), signal),
-		/Folder folder does not exist/,
+		/Folder "\/no\/such\/folder" does not exist/,
 	)
 	const file = opener()
 	await assert.rejects(file.opener.open(command({ cwd: '/etc/hosts' }), signal), /does not exist or cannot be opened/)

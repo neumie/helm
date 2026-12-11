@@ -136,7 +136,7 @@ export class TerminalOpener {
 		const cwd = await canonicalDirectory(command.cwd)
 		if (cwd === null)
 			throw refuse(
-				`Folder ${basename(command.cwd) || command.cwd} does not exist or cannot be opened. Nothing was opened.`,
+				`Folder ${JSON.stringify(command.cwd)} does not exist or cannot be opened. Nothing was opened.`,
 			)
 		if (signal.aborted) throw refuse('helm term open was cancelled. Nothing was opened.')
 		const current = this.#deps.profile()
