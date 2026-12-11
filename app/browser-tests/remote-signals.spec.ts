@@ -302,7 +302,10 @@ test.describe('page', () => {
 		await expect(detail.locator('.remote-signal-title')).toHaveText('Servisy před 2. 11.: jak je uzavřít?')
 		const body = detail.locator('.remote-signal-body .remote-topic-md')
 		await expect(body.locator('table th')).toHaveText(['', 'Servisy', 'Co udělat'])
-		await expect(body.locator('table tbody tr')).toHaveCount(3)
+		// The list carries only the body's opening; the page shows the single read's whole body.
+		await expect(body.locator('table tbody tr')).toHaveCount(6)
+		await expect(body.locator('table tbody tr').last()).toContainText('33 údržeb před 2. 11.')
+		await expect(body).toContainText('Doporučení: vše dle návrhu.')
 		await expect(body.locator('td strong').first()).toHaveText('Nerealizováno')
 		await expect(body.locator('li code').first()).toHaveText('<b>')
 		await expect(body.locator('b, img, script')).toHaveCount(0)

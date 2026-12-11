@@ -97,8 +97,15 @@ export const TOPIC_LIMITS = {
 	stateLines: 20,
 	next: 500,
 	waitingOn: 60,
-	question: 1000,
-	questionLines: 12,
+	/** A question is read whole on the topic page and in its Signals ask (a table + recommendation fits). */
+	question: 8000,
+	questionLines: 200,
+	/**
+	 * A question repeated as context (a decision's question, the question in a history row): its
+	 * opening only, so a long question is not copied into every answer and decision.
+	 */
+	questionContext: 1000,
+	questionContextLines: 12,
 	answer: 2000,
 	answerLines: 40,
 	source: 120,

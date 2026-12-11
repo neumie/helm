@@ -88,18 +88,21 @@ export const SIGNAL_LIMITS = {
 	detail: 300,
 	activityKey: 512,
 	threadKey: 512,
-	/** Agent asks: one-line title, short body (line breaks kept), links, the caller's key. */
+	/**
+	 * Agent asks: one-line title, a body read whole in the detail (line breaks kept, Markdown: a
+	 * table with its recommendation must fit), links, the caller's key. Rows show only its first line.
+	 */
 	askTitle: 200,
-	askBody: 1000,
-	askBodyLines: 12,
+	askBody: 8000,
+	askBodyLines: 200,
 	askLinks: 8,
 	askKey: 200,
 	/** An ask's quick answers (`--choice`): one-line each, sent as Jakub's reply when picked. */
 	askChoices: 6,
 	askChoice: 80,
-	/** An agent answer is read, not acted on: its body may be longer than an ask's (line breaks kept). */
-	answerBody: 4000,
-	answerBodyLines: 60,
+	/** An agent answer is read, not acted on: the same bound as an ask's body (line breaks kept). */
+	answerBody: 8000,
+	answerBodyLines: 200,
 	/** Jakub's answer to an agent ask (line breaks kept). */
 	reply: 2000,
 	/** A Slack reply (chat.postMessage) text (UTF-16 units). */
@@ -236,7 +239,7 @@ export interface SignalThread {
 	/**
 	 * Agent asks and answers only (null for GitHub/Mail/Slack): the body, line breaks kept, bounded by
 	 * `askBody`/`askBodyLines` (an answer: `answerBody`/`answerBodyLines`). Written by a local agent;
-	 * shown as plain untrusted text.
+	 * untrusted, shown as bounded Markdown in the detail and as plain words in rows.
 	 */
 	body: string | null
 	/** Agent asks only ([] otherwise): http(s) links (Storybook stories, PRs), see `signalAskLinkUrl`. */

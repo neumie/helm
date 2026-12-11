@@ -143,7 +143,7 @@ export const remoteTopicDecisionSchema = z
 	.object({
 		text: line(TOPIC_LIMITS.decision),
 		/** What was being decided. Optional: sent only when said; older daemons send none. */
-		question: line(TOPIC_LIMITS.question).optional(),
+		question: line(TOPIC_LIMITS.questionContext).optional(),
 		/** Who decided when not the writer (`by`). Optional, as `question`. */
 		decidedBy: line(TOPIC_LIMITS.by).optional(),
 		by: line(TOPIC_LIMITS.by),
@@ -159,7 +159,7 @@ export const remoteTopicEventSchema = z
 		kind: z.enum(TOPIC_EVENT_KINDS),
 		text: line(TOPIC_LIMITS.eventText),
 		/** The question an answer or a decision replies to. Optional: sent only when there is one. */
-		context: line(TOPIC_LIMITS.question).optional(),
+		context: line(TOPIC_LIMITS.questionContext).optional(),
 		source: line(TOPIC_LIMITS.source),
 	})
 	.strict()

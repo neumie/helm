@@ -233,6 +233,45 @@ test('a question for Jakub shows in Signals; his reply there answers it and clos
 	})
 })
 
+test('a long Markdown question (ask #77 as written) is kept whole in the topic and its Signals ask', async () => {
+	const question = [
+		'**Servisy před 2. 11.: jak je uzavřít?**',
+		'',
+		'16 otevřených servisů. Náhled je hotový, nic se nezapsalo.',
+		'',
+		'**Návrh:**',
+		'',
+		'| | Servisy | Co udělat |',
+		'|---|---|---|',
+		'| a | 7 naplánovaných | **Nerealizováno** |',
+		'| b | 5× Neopraveno | doplnit stav jeřábu **plně provozní** |',
+		'| c | 0274 | vrátit na **Opraveno 13. 10.** |',
+		'| d | 0212, 0256 | nechat dokončit provozní v Adminu |',
+		'| e | 0329 Myčka Žatec | „Dokončit bez odeslání“ v Adminu |',
+		'| f | 33 údržeb před 2. 11. | vynechat |',
+		'',
+		'**Doporučení:** vše dle návrhu. Stačí odpovědět „ok“, nebo napsat, co změnit.',
+		...Array.from({ length: 60 }, (_, row) => `- poznámka ${row}`),
+	].join('\n')
+	assert.ok(question.split('\n').length > 12 && question.length > 1000)
+	await withApp(async ({ cli, db }) => {
+		await cli(['add', 'jvs', '--title', 'JVS – uzavřít servisy před 2. 11.'])
+		const r = await cli(['ask', 'jvs', question, '--by', 'dispecer'])
+		assert.equal(r.code, 0, r.err)
+		assert.equal(db.topics.question(1)?.text, question)
+		const ask = db.signals.getAskByKey(topicQuestionAskKey('jvs', 1))
+		assert.ok(ask?.body?.includes('| f | 33 údržeb před 2. 11. | vynechat |'))
+		assert.ok(ask?.body?.includes('**Doporučení:** vše dle návrhu.'))
+		assert.ok(ask?.body?.includes('- poznámka 59'))
+		assert.ok(ask?.body?.endsWith('Topic: JVS – uzavřít servisy před 2. 11.'))
+		// A decision repeats only the question's opening, not the whole table.
+		const d = await cli(['decide', 'jvs', 'Dle návrhu', '--question', '1'])
+		assert.equal(d.code, 0, d.err)
+		const decision = db.topics.decisions(db.topics.require('jvs').id)[0]
+		assert.ok(decision && decision.question.split('\n').length <= 12 && decision.question.length <= 1000)
+	})
+})
+
 test('answering in Topics closes the Signals ask; Jakub asking in Helm files no ask', async () => {
 	await withApp(async ({ cli, db, app }) => {
 		await cli(['add', 'udrzba', '--title', 'Údržba'])

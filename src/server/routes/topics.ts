@@ -65,7 +65,8 @@ export interface TopicRouteDependencies {
 	now?: () => Date
 }
 
-const MAX_TOPIC_BODY_BYTES = 40 * 1024
+// An 8000-unit question (TOPIC_LIMITS.question) escaped in JSON plus eight references.
+const MAX_TOPIC_BODY_BYTES = 96 * 1024
 /** `/api/topics/remote` belongs to Helm Remote, so no topic may take that slug. */
 const RESERVED_SLUGS = new Set(['remote'])
 

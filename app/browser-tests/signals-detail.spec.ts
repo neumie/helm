@@ -168,7 +168,10 @@ test('an ask written in Markdown reads as Markdown; its row and title are plain 
 	const body = view.detail.locator('.signals-ask-body .topics-md')
 	await expect(body.locator('strong').first()).toHaveText('Návrh:')
 	await expect(body.locator('table th')).toHaveText(['', 'Servisy', 'Co udělat'])
-	await expect(body.locator('table tbody tr')).toHaveCount(3)
+	// The whole ask: all six rows and the recommendation after the table (the old 12-line bound cut it).
+	await expect(body.locator('table tbody tr')).toHaveCount(6)
+	await expect(body.locator('table tbody tr').last()).toContainText('33 údržeb před 2. 11.')
+	await expect(body).toContainText('Doporučení: vše dle návrhu.')
 	await expect(body.locator('td strong').first()).toHaveText('Nerealizováno')
 	await expect(body.locator('li')).toHaveCount(2)
 	// Raw HTML is text: the `<b>` in the list is a code span, never an element; no image is ever made.
