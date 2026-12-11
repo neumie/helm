@@ -39,6 +39,11 @@ export const REMOTE_DONE_WINDOW_MS = 24 * 60 * 60 * 1000
 const LIST_ENVELOPE_BYTES = 8 * 1024
 /** Room left in the single-thread byte cap for the `{"data":{"thread":…}}` envelope. */
 const THREAD_ENVELOPE_BYTES = 1024
+/**
+ * An ask's body in the list (the page shows it until the single read brings the whole body): the
+ * opening, so fifty long asks never crowd other threads out of the list's byte cap.
+ */
+export const REMOTE_LIST_ASK_BODY = 1000
 const ISO_MAX = 40
 /** Bidi overrides/isolates and marks: they could reorder text where it is shown. */
 const BIDI = /[‎‏‪-‮⁦-⁩]/g
@@ -164,7 +169,7 @@ export function projectRemoteSignalThread(
 	const replyState = remoteReplyState(thread, new Date(generatedAt))
 	const withBody = agent && !options.head && (options.full || ask)
 	const body = withBody
-		? text(thread.body, ask && !options.full ? SIGNAL_LIMITS.askBody : SIGNAL_LIMITS.answerBody)
+		? text(thread.body, ask && !options.full ? REMOTE_LIST_ASK_BODY : SIGNAL_LIMITS.answerBody)
 		: null
 	const preview =
 		agent && typeof thread.body === 'string'

@@ -102,8 +102,8 @@ Options:
 Asks and answers (add, answer):
   --kind K           add: ask (default) or answer
   --title "…"        Required. One line, at most 200 characters
-  --body "…"         Short context, at most 1000 characters and 12 lines; an
-                     answer at most 4000 characters and 60 lines
+  --body "…"         Context, Markdown (tables, lists, bold), at most 8000
+                     characters and 200 lines; rows show only its first line
   --body-file F      Read the body from file F, or from stdin with -
                      (at most 64 KiB read; the same body limits apply)
   --link URL         An http(s) link Jakub opens from the row (Storybook story,

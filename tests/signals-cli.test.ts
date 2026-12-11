@@ -25,6 +25,7 @@ import type {
 	SignalThread,
 	SignalsSnapshot,
 } from '../src/signals/contract.js'
+import { SIGNAL_LIMITS } from '../src/signals/contract.js'
 import { until } from './helpers/agent-dock.js'
 
 const NOW = new Date('2026-11-05T10:00:00.000Z')
@@ -922,8 +923,14 @@ test('add refuses bad input before any request', async () => {
 		['add', '--title', '   '],
 		['add', '--title', 'one\ntwo'],
 		['add', '--title', 'x'.repeat(201)],
-		['add', '--title', 'x', '--body', 'b'.repeat(1001)],
-		['add', '--title', 'x', '--body', Array.from({ length: 13 }, (_, i) => `line ${i}`).join('\n')],
+		['add', '--title', 'x', '--body', 'b'.repeat(SIGNAL_LIMITS.askBody + 1)],
+		[
+			'add',
+			'--title',
+			'x',
+			'--body',
+			Array.from({ length: SIGNAL_LIMITS.askBodyLines + 1 }, (_, i) => `line ${i}`).join('\n'),
+		],
 		['add', '--title', 'x', '--link', 'javascript:alert(1)'],
 		['add', '--title', 'x', '--link', 'https://user:pw@example.com/'],
 		['add', '--title', 'x', '--link', '/relative/path'],
@@ -931,8 +938,20 @@ test('add refuses bad input before any request', async () => {
 		['add', '--title', 'x', '--link', 'http:evil.com'],
 		['add', '--title', 'x', '--link', 'https:/\\evil.com'],
 		['add', '--title', 'x', '--link', 'https:///evil.com'],
-		['add', '--title', 'x', '--body', Array.from({ length: 13 }, (_, i) => `line ${i}`).join('\u2028')],
-		['add', '--title', 'x', '--body', Array.from({ length: 13 }, (_, i) => `line ${i}`).join('\u2029')],
+		[
+			'add',
+			'--title',
+			'x',
+			'--body',
+			Array.from({ length: SIGNAL_LIMITS.askBodyLines + 1 }, (_, i) => `line ${i}`).join('\u2028'),
+		],
+		[
+			'add',
+			'--title',
+			'x',
+			'--body',
+			Array.from({ length: SIGNAL_LIMITS.askBodyLines + 1 }, (_, i) => `line ${i}`).join('\u2029'),
+		],
 		['add', '--title', 'x', ...Array.from({ length: 9 }, (_, i) => ['--link', `https://example.com/${i}`]).flat()],
 		['add', '--title', 'x', '--key', 'has space'],
 		['add', '--title', 'x', '--key', '-leading'],
@@ -971,13 +990,13 @@ test('add refuses bad input before any request', async () => {
 
 test('add counts body lines as the store keeps them', async () => {
 	const daemon = askDaemon()
-	// Twelve lines once blank runs collapse and leading/trailing blank lines drop: accepted.
-	const lines = Array.from({ length: 11 }, (_, i) => `line ${i}`)
+	// askBodyLines lines once blank runs collapse and leading/trailing blank lines drop: accepted.
+	const lines = Array.from({ length: SIGNAL_LIMITS.askBodyLines - 1 }, (_, i) => `line ${i}`)
 	const body = `\n\u2028 \u0007\n${lines.slice(0, 5).join('\u2028')}\n\n\u202e\n${lines.slice(5).join('\u2029')}\r\n\n`
 	const run = capture(daemon.fetch)
 	assert.equal(await runSignalCli(['add', '--title', 'x', '--body', body], run.deps), 0, run.err.join('\n'))
 	assert.equal(daemon.calls.length, 1)
-	// A thirteenth line separated by U+2028 is refused before any request.
+	// One line more, separated by U+2028, is refused before any request.
 	const over = capture(daemon.fetch)
 	assert.equal(await runSignalCli(['add', '--title', 'x', '--body', `${body}\u2028line 12`], over.deps), 1)
 	assert.match(over.err[0] ?? '', /Run helm signal help\.$/)
@@ -1209,7 +1228,7 @@ test('answer files an answer: kind answer, named after the terminal, but no term
 	assert.deepEqual(daemon.calls.at(-1)?.body, { title: 'Merge?', from: 'agent' })
 })
 
-test('answer refuses --terminal, a bad --kind, and allows a longer body than an ask', async () => {
+test('answer refuses --terminal and a bad --kind; its body has the bounds of an ask body', async () => {
 	const daemon = askDaemon()
 	const refuse = async (args: string[], pattern: RegExp) => {
 		const run = capture(daemon.fetch)
@@ -1224,16 +1243,26 @@ test('answer refuses --terminal, a bad --kind, and allows a longer body than an 
 	await refuse(['answer', 'stray', '--title', 'x'], /answer takes no arguments/)
 	assert.equal(daemon.calls.length, 0, 'nothing reaches the daemon')
 
-	// 2000 characters and 30 lines: too long for an ask, fine for an answer.
-	const long = Array.from({ length: 30 }, (_, i) => `Line ${i}: ${'x'.repeat(58)}`).join('\n')
-	await refuse(['add', '--title', 'x', '--body', long], /at most 1000 characters/)
-	const ok = capture(daemon.fetch)
-	assert.equal(await runSignalCli(['answer', '--title', 'x', '--body', long], ok.deps), 0)
-	assert.equal((daemon.calls.at(-1)?.body as SignalAsk).body, long)
-	await refuse(['answer', '--title', 'x', '--body', 'y'.repeat(4001)], /at most 4000 characters/)
+	// 6000 characters and 100 lines (a long Markdown table): fine for an ask and for an answer.
+	const long = Array.from({ length: 100 }, (_, i) => `| ${i} | ${'x'.repeat(52)} |`).join('\n')
+	for (const kind of ['add', 'answer']) {
+		const ok = capture(daemon.fetch)
+		assert.equal(await runSignalCli([kind, '--title', 'x', '--body', long], ok.deps), 0, ok.err.join('\n'))
+		assert.equal((daemon.calls.at(-1)?.body as SignalAsk).body, long)
+	}
 	await refuse(
-		['answer', '--title', 'x', '--body', Array.from({ length: 61 }, (_, i) => `l${i}`).join('\n')],
-		/at most 60 lines/,
+		['answer', '--title', 'x', '--body', 'y'.repeat(SIGNAL_LIMITS.answerBody + 1)],
+		new RegExp(`at most ${SIGNAL_LIMITS.answerBody} characters`),
+	)
+	await refuse(
+		[
+			'answer',
+			'--title',
+			'x',
+			'--body',
+			Array.from({ length: SIGNAL_LIMITS.answerBodyLines + 1 }, (_, i) => `l${i}`).join('\n'),
+		],
+		new RegExp(`at most ${SIGNAL_LIMITS.answerBodyLines} lines`),
 	)
 })
 

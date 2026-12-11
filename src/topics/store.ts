@@ -797,7 +797,7 @@ export class TopicStore {
 		if (text === '') throw new TopicInvalidError('The decision is empty')
 		const by = byOf(input.by)
 		const decidedAt = whenOf(input.at, at)
-		const given = cleanMultiline(input.questionText, TOPIC_LIMITS.question, TOPIC_LIMITS.questionLines)
+		const given = cleanMultiline(input.questionText, TOPIC_LIMITS.questionContext, TOPIC_LIMITS.questionContextLines)
 		return this.transaction(() => {
 			const topic = this.requireRow(ref)
 			let asked = given
@@ -809,7 +809,8 @@ export class TopicStore {
 				// Whoever answered the question decided (Jakub in Helm), unless the caller said otherwise.
 				if (question.state === 'open') this.answerQuestion(question.id, text, by, now, false)
 				else if (!decidedBy && question.state === 'answered' && question.resolved_by) decidedBy = question.resolved_by
-				if (!asked) asked = question.text
+				if (!asked)
+					asked = cleanMultiline(question.text, TOPIC_LIMITS.questionContext, TOPIC_LIMITS.questionContextLines)
 			}
 			// The writer deciding is said once: `decidedBy` only when someone else decided.
 			if (authorKey(decidedBy) === authorKey(by)) decidedBy = ''
@@ -1177,7 +1178,7 @@ export class TopicStore {
 				at,
 				kind,
 				cleanMultiline(text, TOPIC_LIMITS.eventText, TOPIC_LIMITS.eventLines) || kind,
-				cleanMultiline(context, TOPIC_LIMITS.question, TOPIC_LIMITS.questionLines),
+				cleanMultiline(context, TOPIC_LIMITS.questionContext, TOPIC_LIMITS.questionContextLines),
 				clean(source, TOPIC_LIMITS.by),
 				new Date().toISOString(),
 			)

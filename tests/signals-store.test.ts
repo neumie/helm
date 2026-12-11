@@ -13,6 +13,7 @@ import type {
 	SignalPollResult,
 	SignalPollSource,
 } from '../src/signals/contract.js'
+import { SIGNAL_LIMITS } from '../src/signals/contract.js'
 import {
 	SIGNAL_ASK_ANSWERED_REASON,
 	SIGNAL_ASK_CLOSED_REASON,
@@ -1107,7 +1108,7 @@ test('ask input is cleaned and bounded before it is stored', () => {
 			'',
 			'',
 			'\tthird',
-			...Array.from({ length: 20 }, (_, n) => `line ${n}`),
+			...Array.from({ length: SIGNAL_LIMITS.askBodyLines + 8 }, (_, n) => `line ${n}`),
 		].join('\r\n')
 		const { thread } = db.signals.upsertAsk(
 			{
@@ -1133,19 +1134,22 @@ test('ask input is cleaned and bounded before it is stored', () => {
 		assert.ok(thread.title.startsWith('A title xxx'))
 		assert.ok(thread.title.endsWith('…'))
 		const lines = (thread.body ?? '').split('\n')
-		assert.equal(lines.length, 12)
+		assert.equal(lines.length, SIGNAL_LIMITS.askBodyLines)
 		assert.equal(lines[0], 'first line')
 		assert.equal(lines[1], '', 'runs of blank lines collapse to one')
 		assert.equal(lines[2], ' third', 'tabs become spaces')
-		assert.ok(lines[11]?.endsWith('…'))
+		assert.ok(lines.at(-1)?.endsWith('…'))
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: asserting controls are gone
 		assert.equal(/[\u0000-\u0009\u000b-\u001f\u202e]/.test(thread.body ?? ''), false)
 		assert.deepEqual(thread.links, ['https://ok.test/a', 'https://ok.test/b'])
 		assert.equal(thread.ref, 'Fix widget pane')
 		assert.equal(thread.askTerminal, null)
 
-		const long = db.signals.upsertAsk({ title: 'Long', body: `${'y'.repeat(999)}\n${'z'.repeat(5)}` }, T0).thread
-		assert.ok((long.body ?? '').length <= 1000)
+		const long = db.signals.upsertAsk(
+			{ title: 'Long', body: `${'y'.repeat(SIGNAL_LIMITS.askBody - 1)}\n${'z'.repeat(5)}` },
+			T0,
+		).thread
+		assert.ok((long.body ?? '').length <= SIGNAL_LIMITS.askBody)
 		assert.ok(long.body?.endsWith('…'))
 		const many = Array.from({ length: 12 }, (_, n) => `https://ok.test/${n}`)
 		assert.equal(db.signals.upsertAsk({ title: 'Links', links: many }, T0).thread.links.length, 8)
@@ -1597,7 +1601,7 @@ test('an answer is an agent thread of kind answer: no terminal, no reply, a long
 		assert.deepEqual(answer.reasons, ['answer'])
 		assert.equal(answer.state, 'new')
 		assert.equal(answer.owner, 'jakub')
-		assert.equal(answer.body, body, 'an answer keeps more than an ask body')
+		assert.equal(answer.body, body, 'an answer keeps its whole body')
 		assert.equal(answer.askTerminal, null)
 		assert.equal(db.signals.getAskByKey('remote-proxy')?.id, answer.id)
 		assert.deepEqual(
@@ -1605,14 +1609,14 @@ test('an answer is an agent thread of kind answer: no terminal, no reply, a long
 			[['created', { owner: 'jakub', kind: 'answer', head: 'Proxy blocks Remote' }]],
 		)
 
-		// An answer is bounded by its own limits (60 lines, 4000 units), an ask by the ask's.
-		const huge = db.signals.upsertAsk(
-			{ kind: 'answer', title: 'Long', body: Array.from({ length: 80 }, (_, i) => `l${i}`).join('\n') },
-			T0,
-		).thread
-		assert.equal((huge.body ?? '').split('\n').length, 60)
-		const asked = db.signals.upsertAsk({ title: 'Ask', body: body }, T0).thread
-		assert.ok((asked.body ?? '').length <= 1000)
+		// An answer is bounded by its limits (answerBodyLines, answerBody), an ask by the ask's.
+		const many = Array.from({ length: SIGNAL_LIMITS.answerBodyLines + 20 }, (_, i) => `l${i}`).join('\n')
+		const huge = db.signals.upsertAsk({ kind: 'answer', title: 'Long', body: many }, T0).thread
+		assert.equal((huge.body ?? '').split('\n').length, SIGNAL_LIMITS.answerBodyLines)
+		const asked = db.signals.upsertAsk({ title: 'Ask', body: 'y'.repeat(SIGNAL_LIMITS.askBody + 50) }, T0).thread
+		assert.equal((asked.body ?? '').length, SIGNAL_LIMITS.askBody)
+		// A 30-line Markdown body (ask #77's table and recommendation) stays whole in an ask too.
+		assert.equal(db.signals.upsertAsk({ title: 'Ask', key: 'whole', body }, T0).thread.body, body)
 
 		// It takes no terminal and no reply; it never closes from a terminal.
 		assert.throws(

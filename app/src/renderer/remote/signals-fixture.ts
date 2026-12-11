@@ -10,6 +10,9 @@ import type {
 import { SIGNAL_MARKDOWN_ASK } from '../signals/signal-markdown-fixture.js'
 import { RemoteSignalsError, type RemoteTransport } from './transport.js'
 
+/** The host's list bound for an ask's body (`REMOTE_LIST_ASK_BODY` in src/signals/remote-projection.ts). */
+const LIST_ASK_BODY = 1000
+
 export interface SignalsFixtureOptions {
 	hostEpoch?: string
 	/** Mail needs permission, Slack failed. */
@@ -404,8 +407,14 @@ export function enableSignalsFixture(transport: RemoteTransport, options: Signal
 		threads = threads.map(thread => (thread.id === id ? { ...thread, ...patch } : thread))
 		return find(id)
 	}
+	// As the host lists them (remote-projection.ts): an answer without its body, an ask's body only up
+	// to its opening (REMOTE_LIST_ASK_BODY); the single read has the whole body.
 	const listed = (thread: RemoteSignalThread): RemoteSignalThread =>
-		thread.source === 'agent' && thread.kind === 'answer' ? { ...thread, body: null } : thread
+		thread.source === 'agent' && thread.kind === 'answer'
+			? { ...thread, body: null }
+			: thread.source === 'agent' && thread.body !== null && thread.body.length > LIST_ASK_BODY
+				? { ...thread, body: `${thread.body.slice(0, LIST_ASK_BODY - 1)}…` }
+				: thread
 	const response = (thread: RemoteSignalThread): RemoteSignalThreadResponse => ({ thread, hostEpoch })
 	const admit = (id: number, expectedActivityAt: string | undefined, requestEpoch: string) => {
 		if (requestEpoch !== hostEpoch) throw new RemoteSignalsError(409, 'stale_target')

@@ -506,7 +506,14 @@ export class RemoteSignalsController {
 		const listed = this.state.threads.find(thread => thread.id === id)
 		const detail = this.details.get(id)
 		if (!listed) return detail ?? null
-		if (listed.body === null && detail && detail.lastActivityAt === listed.lastActivityAt)
+		// The list carries an answer without its body and an ask's body only up to its opening
+		// (REMOTE_LIST_ASK_BODY); the single read of the same activity has the whole body.
+		if (
+			detail &&
+			detail.lastActivityAt === listed.lastActivityAt &&
+			detail.body !== null &&
+			detail.body !== listed.body
+		)
 			return { ...listed, body: detail.body }
 		return listed
 	}

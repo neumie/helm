@@ -227,7 +227,7 @@ function projectEvents(detail: TopicDetail, generatedAt: string): RemoteTopicEve
 			at: iso(event.at, generatedAt),
 			kind: event.kind,
 			text: text(event.text, TOPIC_LIMITS.eventText),
-			...optionalText('context', text(event.context, TOPIC_LIMITS.question)),
+			...optionalText('context', text(event.context, TOPIC_LIMITS.questionContext)),
 			source: line(event.source, TOPIC_LIMITS.source),
 		}))
 }
@@ -254,7 +254,7 @@ export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): Remote
 			.slice(0, TOPICS_DECISIONS_MAX)
 			.map(decision => ({
 				text: text(decision.text, TOPIC_LIMITS.decision),
-				...optionalText('question', text(decision.question, TOPIC_LIMITS.question)),
+				...optionalText('question', text(decision.question, TOPIC_LIMITS.questionContext)),
 				...optionalText('decidedBy', line(decision.decidedBy, TOPIC_LIMITS.by)),
 				by: line(decision.by, TOPIC_LIMITS.by),
 				at: iso(decision.at, generatedAt),

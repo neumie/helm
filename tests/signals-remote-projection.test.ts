@@ -14,6 +14,7 @@ import {
 } from '../src/remote/signals-protocol.js'
 import { SIGNAL_LIMITS, type SignalSourceHealth, type SignalThread } from '../src/signals/contract.js'
 import {
+	REMOTE_LIST_ASK_BODY,
 	projectRemoteSignalList,
 	projectRemoteSignalThread,
 	projectRemoteSignalThreadResult,
@@ -168,6 +169,32 @@ test('an ask whose body opens with its title previews the line after it', () => 
 	assert.equal(plain.preview, 'Dál.')
 })
 
+test('a long ask: the list carries its opening, the single read the whole Markdown body', () => {
+	const rows = Array.from({ length: 40 }, (_, row) => `| ${row} | servis ${row} | **uzavřít** jako Nerealizováno |`)
+	const body = [
+		'**Návrh:**',
+		'',
+		'| | Servisy | Co udělat |',
+		'|---|---|---|',
+		...rows,
+		'',
+		'**Doporučení:** vše dle návrhu.',
+	].join('\n')
+	assert.ok(body.length > REMOTE_LIST_ASK_BODY && body.length <= SIGNAL_LIMITS.askBody)
+	const listed = projectRemoteSignalThread(ask({ id: 615, body }), NOW.toISOString())
+	assert.equal(listed.body?.length, REMOTE_LIST_ASK_BODY)
+	const read = projectRemoteSignalThreadResult(ask({ id: 615, body }), NOW.toISOString())
+	remoteSignalThreadSchema.parse(read)
+	assert.equal(read.body, body)
+	// The longest body there can be still reads whole within the single-thread byte cap.
+	const longest = projectRemoteSignalThreadResult(
+		ask({ id: 616, body: '語'.repeat(SIGNAL_LIMITS.askBody) }),
+		NOW.toISOString(),
+	)
+	assert.equal(longest.body?.length, SIGNAL_LIMITS.askBody)
+	assert.ok(Buffer.byteLength(JSON.stringify({ data: { thread: longest } })) <= SIGNALS_THREAD_BYTES)
+})
+
 test('an ask carries its body, links, choices and preview in the list; an answer only in the single read', () => {
 	const projected = projectRemoteSignalThread(ask({ id: 610 }), NOW.toISOString())
 	remoteSignalThreadSchema.parse(projected)
@@ -228,7 +255,8 @@ test('every string is clipped to its schema bound; bidi and controls never reach
 	assert.ok(!projected.title.includes('‮') && !projected.title.includes('\u0007'))
 	assert.equal(projected.title.length, SIGNAL_LIMITS.title)
 	assert.ok((projected.closedReason?.length ?? 0) <= 120)
-	assert.equal(projected.body?.length, SIGNAL_LIMITS.askBody)
+	// The list carries an ask body's opening only; the single read carries it whole (below).
+	assert.equal(projected.body?.length, REMOTE_LIST_ASK_BODY)
 	assert.ok((projected.preview?.length ?? 0) <= SIGNALS_PREVIEW_MAX)
 	assert.equal(projected.reply?.length, SIGNAL_LIMITS.reply)
 	assert.equal(projected.choices.length, SIGNAL_LIMITS.askChoices)

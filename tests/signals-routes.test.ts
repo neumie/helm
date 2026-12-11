@@ -19,6 +19,7 @@ import type {
 	SignalThread,
 	SignalsSnapshot,
 } from '../src/signals/contract.js'
+import { SIGNAL_LIMITS } from '../src/signals/contract.js'
 import {
 	type CanUnmuteSender,
 	type IncludeSender,
@@ -219,7 +220,7 @@ test('single thread reads and writes validate ids and bodies', async () => {
 		assert.equal((await post(`/signals/${id}`, '{not json')).status, 400)
 		assert.equal((await post(`/signals/${id}`, { state: 'snoozed' })).status, 400, 'snooze needs a time')
 		assert.equal((await post('/signals/9999', { state: 'seen' })).status, 404)
-		const big = await post(`/signals/${id}`, { managedBy: 'x'.repeat(50_000) })
+		const big = await post(`/signals/${id}`, { managedBy: 'x'.repeat(120_000) })
 		assert.equal(big.status, 413)
 
 		const managed = await data<SignalThread>(await post(`/signals/${id}`, { owner: 'managed', managedBy: 'agent-a' }))
@@ -761,7 +762,7 @@ test('agent ask routes validate their bodies and map errors', async () => {
 		await bad('/signals/asks', { title: '' })
 		await bad('/signals/asks', { title: 'two\nlines' })
 		await bad('/signals/asks', { title: 'x'.repeat(201) })
-		await bad('/signals/asks', { title: 'T', body: 'b'.repeat(1001) })
+		await bad('/signals/asks', { title: 'T', body: 'b'.repeat(SIGNAL_LIMITS.askBody + 1) })
 		await bad('/signals/asks', { title: 'T', links: ['javascript:alert(1)'] })
 		for (const link of ['https://evil.com\\.github.com/x', 'http:evil.com', 'https:/\\evil.com'])
 			await bad('/signals/asks', { title: 'T', links: [link] })
@@ -770,8 +771,8 @@ test('agent ask routes validate their bodies and map errors', async () => {
 		await bad('/signals/asks', { title: 'T', terminal: 'pane-1' })
 		await bad('/signals/asks', { title: 'T', extra: true })
 		await bad('/signals/asks', '{not json')
-		await bad('/signals/asks', { title: 'T', body: 'x'.repeat(50_000) }, 413)
-		await bad('/signals/asks', { title: 'T', body: 'x'.repeat(4001), kind: 'answer' })
+		await bad('/signals/asks', { title: 'T', body: 'x'.repeat(120_000) }, 413)
+		await bad('/signals/asks', { title: 'T', body: 'x'.repeat(SIGNAL_LIMITS.answerBody + 1), kind: 'answer' })
 		await bad('/signals/asks', { title: 'T', kind: 'reply' })
 		await bad('/signals/asks', { title: 'T', choices: ['two\nlines'] })
 		await bad('/signals/asks', { title: 'T', choices: ['x'.repeat(81)] })
