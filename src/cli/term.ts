@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import {
 	defaultReviewRoot,
 	helloReview,
@@ -111,7 +111,11 @@ export interface TermCliDependencies {
 	stderr(text: string): void
 }
 const write = (text: string) =>
-	new Promise<void>((done, fail) => process.stdout.write(text, error => (error ? fail(error) : done())))
+	new Promise<void>((done, fail) => {
+		// A reader that went away (EPIPE) must not crash the CLI after Helm already acted.
+		process.stdout.once('error', fail)
+		process.stdout.write(text, error => (error ? fail(error) : done()))
+	})
 const defaults = (): TermCliDependencies => ({
 	root: defaultReviewRoot(),
 	cwd: () => process.cwd(),
@@ -129,11 +133,11 @@ const NOT_RUNNING =
 	'The Helm desktop is not running (or is still starting). Start Helm, then run helm term again. Nothing was opened.'
 
 function explain(error: unknown, opening: boolean): string {
-	const code = (error as NodeJS.ErrnoException)?.code
-	if (code === 'ENOENT') return NOT_RUNNING
 	const failure = reviewCallFailure(error)
+	// No discovery file (readDiscovery) or nothing listening: the desktop is not there.
+	if (failure === null && (error as NodeJS.ErrnoException)?.code === 'ENOENT') return NOT_RUNNING
 	if (failure === 'unreachable') return NOT_RUNNING
-	if (opening && (failure === 'lost' || failure === 'timeout'))
+	if (opening && (failure === 'lost' || failure === 'timeout' || failure === 'malformed'))
 		return 'Helm did not confirm the terminal; it may still have opened. Check with helm term ls before opening it again.'
 	if (failure === 'restarting') return 'Helm is restarting. Nothing was opened; try again once it is back.'
 	return oneLine(error instanceof Error ? error.message : String(error))
@@ -188,7 +192,16 @@ export async function runTermCli(args: string[], deps: TermCliDependencies = def
 			await deps.stdout(parsed.json ? `${JSON.stringify(list)}\n` : formatList(list))
 			return 0
 		}
-		const cwd = resolve(deps.cwd(), parsed.cwd ?? '.')
+		let cwd: string
+		if (parsed.cwd !== null && isAbsolute(parsed.cwd)) cwd = resolve(parsed.cwd)
+		else {
+			try {
+				cwd = resolve(deps.cwd(), parsed.cwd ?? '.')
+			} catch {
+				deps.stderr('The current folder no longer exists; pass --cwd DIR. Nothing was opened.\n')
+				return 2
+			}
+		}
 		if (cwd.length > TERMINAL_LIMITS.path || hasControl(cwd)) {
 			deps.stderr('The folder path is too long or has control characters. Nothing was opened.\n')
 			return 2
@@ -200,7 +213,13 @@ export async function runTermCli(args: string[], deps: TermCliDependencies = def
 			...(parsed.focus ? { focus: true } : {}),
 		}
 		const opened: TerminalOpened = await openTerminal(command, deps.root)
-		await deps.stdout(parsed.json ? `${JSON.stringify(opened)}\n` : `${opened.sessionId}\n`)
+		try {
+			await deps.stdout(parsed.json ? `${JSON.stringify(opened)}\n` : `${opened.sessionId}\n`)
+		} catch {
+			// The terminal runs; only printing its id failed (closed pipe).
+			deps.stderr(`Opened Helm terminal ${opened.sessionId}, but its id could not be printed.\n`)
+			return 0
+		}
 		if (!parsed.json)
 			deps.stderr(
 				`Opened Helm terminal ${opened.sessionId}${opened.title ? ` "${opened.title}"` : ''} in ${opened.cwd}${

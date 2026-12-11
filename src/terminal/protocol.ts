@@ -30,8 +30,8 @@ export const terminalOpenCommandSchema = z
 		cwd: path,
 		title: title.optional(),
 		/**
-		 * argv of the command to run in the new shell; absent = just a shell. Each argument is quoted for the shell,
-		 * so it reaches the program as it is (no shell syntax).
+		 * argv of the command to run in the new shell; absent = just a shell. The shell gets it as positional
+		 * parameters, never as shell text, so each argument reaches the program as it is (no shell syntax).
 		 */
 		command: z
 			.array(

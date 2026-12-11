@@ -18,7 +18,16 @@ import { refuse } from '../src/document-review/refusal.js'
 import { terminalOpenedSchema } from '../src/terminal/protocol.js'
 import type { TerminalOpenCommand } from '../src/terminal/protocol.js'
 
-const { TerminalOpener, LAUNCH_SCRIPT, launchShellArgs, shellsBySocket, canonicalDirectory } = openerModule
+const {
+	TerminalOpener,
+	LAUNCH_SCRIPT,
+	launchShellArgs,
+	shellsBySocket,
+	canonicalDirectory,
+	settleWithin,
+	decodeLsofName,
+	printableTitle,
+} = openerModule
 const run = promisify(execFile)
 
 // ---- CLI arguments ------------------------------------------------------------------------------------------------
@@ -122,13 +131,22 @@ test('the shell of a session is the child of its dtach master, never a client', 
 		[30, { ppid: 1, command: '/opt/homebrew/bin/dtach -A /tmp/helm-501/bbbbbbbb.sock -E -r winch /bin/zsh -l' }],
 		[40, { ppid: 1, command: 'dtachx -A /tmp/helm-501/cccccccc.sock' }],
 		[41, { ppid: 40, command: 'zsh' }],
+		[50, { ppid: 1, command: 'dtach -A /tmp/my sock/dddddddd.sock -E -r winch /bin/zsh -l' }],
+		[51, { ppid: 50, command: '-zsh' }],
 	])
 	const shells = shellsBySocket(table, [
 		'/tmp/helm-501/aaaaaaaa.sock',
 		'/tmp/helm-501/bbbbbbbb.sock',
 		'/tmp/helm-501/cccccccc.sock',
+		'/tmp/my sock/dddddddd.sock',
 	])
-	assert.deepEqual([...shells], [['/tmp/helm-501/aaaaaaaa.sock', 11]])
+	assert.deepEqual(
+		[...shells],
+		[
+			['/tmp/helm-501/aaaaaaaa.sock', 11],
+			['/tmp/my sock/dddddddd.sock', 51],
+		],
+	)
 })
 
 // ---- TerminalOpener -----------------------------------------------------------------------------------------------
@@ -165,7 +183,12 @@ function opener(overrides: Partial<TerminalOpenDependencies> = {}) {
 		profile: () => ({ id: 'work', token: 'work:0' }),
 		allowsToken: token => token === 'work:0',
 		registry: () => registry,
-		socketPath: id => `/tmp/helm-test/${id}.sock`,
+		socketPath: id => {
+			if (!/^[a-z0-9-]{1,64}$/i.test(id)) throw new Error(`invalid session id: ${id}`)
+			return `/tmp/helm-test/${id}.sock`
+		},
+		isValidSessionId: id => /^[a-z0-9-]{1,64}$/i.test(id),
+		transferAllows: () => true,
 		newSessionId: () => `s000000${next++}`,
 		shell: () => '/bin/zsh',
 		openInRenderer: (open, token) => {
@@ -187,7 +210,7 @@ function opener(overrides: Partial<TerminalOpenDependencies> = {}) {
 		...overrides,
 	}
 	const value = new TerminalOpener(deps)
-	return { opener: value, registry, sent, focused: () => focused }
+	return { opener: value, registry, deps, sent, focused: () => focused }
 }
 async function until(ready: () => boolean) {
 	for (let tries = 0; !ready(); tries++) {
@@ -279,6 +302,77 @@ test('open refuses without a profile, dtach, a folder or a ready window, and lea
 	await assert.rejects(failed, /could not start terminal s0000000: posix_spawnp failed/)
 })
 
+test('a given-up open is withdrawn: its row goes and main refuses a late restore of it, never a plain shell', async () => {
+	const signal = new AbortController().signal
+	const late = opener()
+	await assert.rejects(late.opener.open(command({ command: ['true'] }), signal), /did not open the terminal in time/)
+	assert.equal(late.opener.withdrawn('s0000000'), true)
+	assert.equal(late.opener.withdrawn('s9999999'), false)
+	// A spawn that failed outright is withdrawn too.
+	const failing = opener()
+	const failed = failing.opener.open(command(), signal)
+	await until(() => failing.sent.length > 0)
+	failing.opener.take('s0000000', 'work')
+	await failing.opener.started('s0000000', new Error('posix_spawnp failed'))
+	await assert.rejects(failed, /could not start terminal/)
+	assert.equal(failing.registry.rows.size, 0)
+	assert.equal(failing.opener.withdrawn('s0000000'), true)
+	// Taken and running but unconfirmed: the row stays (the terminal may run), nothing is withdrawn.
+	const slow = opener()
+	const unconfirmed = slow.opener.open(command(), signal)
+	await until(() => slow.sent.length > 0)
+	slow.opener.take('s0000000', 'work')
+	await assert.rejects(unconfirmed, /did not confirm it in time/)
+	assert.equal(slow.registry.rows.size, 1)
+	assert.equal(slow.opener.withdrawn('s0000000'), false)
+})
+
+test('a withdrawn open removes its row only through the registry that is still current for that profile', async () => {
+	const signal = new AbortController().signal
+	let current: 'work' | 'personal' = 'work'
+	const fresh = new FakeRegistry()
+	const value = opener({
+		profile: () => ({ id: current, token: `${current}:0` }),
+		allowsToken: () => true,
+	})
+	const opening = value.opener.open(command(), signal)
+	await until(() => value.sent.length > 0)
+	current = 'personal'
+	value.deps.registry = () => fresh
+	await assert.rejects(opening, /did not open the terminal in time/)
+	// The stale 'work' instance is left alone (it would save its old document over sessions.json).
+	assert.equal(value.registry.rows.size, 1)
+	assert.equal(value.opener.withdrawn('s0000000'), true)
+})
+
+test('quitting gives up opens still waiting for the window; a folder that hangs or a transfer refuses up front', async () => {
+	const signal = new AbortController().signal
+	const quitting = opener()
+	const opening = quitting.opener.open(command(), signal)
+	await until(() => quitting.sent.length > 0)
+	quitting.opener.dispose()
+	await assert.rejects(opening, /did not open the terminal in time/)
+	assert.equal(quitting.registry.rows.size, 0)
+	assert.equal(quitting.opener.withdrawn('s0000000'), true)
+	const transfer = opener({ transferAllows: () => false })
+	await assert.rejects(transfer.opener.open(command(), signal), /recovering a terminal transfer/)
+	assert.equal(transfer.registry.rows.size, 0)
+	assert.equal(await settleWithin(new Promise(() => {}), 10, signal), 'timeout')
+	assert.equal(await settleWithin(Promise.resolve('/x'), 1000, signal), '/x')
+	const aborted = new AbortController()
+	aborted.abort()
+	assert.equal(await settleWithin(new Promise(() => {}), 1000, aborted.signal), 'aborted')
+})
+
+test('ls output is printable and lsof names decode back to text', () => {
+	assert.equal(printableTitle(' a\u202Eb\u0007c\u009b\u200Bd '), 'abcd')
+	assert.equal(decodeLsofName('/Users/x/N\\xc3\\xa1kupy a v\\xc4\\x9bci'), '/Users/x/Nákupy a věci')
+	assert.equal(decodeLsofName('/Users/x/Nákupy'), '/Users/x/Nákupy')
+	assert.equal(decodeLsofName('/bad/\\xff'), null)
+	assert.equal(decodeLsofName('/line\\nbreak'), null)
+	assert.equal(decodeLsofName('/ctl^A'), null)
+})
+
 test('a folder is passed on by its canonical path; symlinks resolve, files do not count', async () => {
 	const root = await realpath(await mkdtemp('/tmp/hterm-'))
 	try {
@@ -298,6 +392,10 @@ test('ls lists ordinary terminals in order with place, liveness, title and the s
 	registry.rows.set('s0000000', { createdAt: '2026-12-11T10:00:00.000Z', order: 2, customName: 'Nákupy' })
 	registry.rows.set('dead0000', { createdAt: '2026-12-11T09:00:00.000Z', order: 1, parked: true })
 	registry.rows.set('run00000', { createdAt: '2026-12-11T08:00:00.000Z', backing: 'run-owned' })
+	registry.rows.set('review:7071acfc-4a18-482d-89e6-06f3a1f1daaf', {
+		createdAt: '2026-12-11T07:00:00.000Z',
+		backing: 'document-review',
+	})
 	assert.deepEqual(await value.list(new AbortController().signal), {
 		profileId: 'work',
 		terminals: [
@@ -463,4 +561,29 @@ test('an older desktop without terminals says update; no desktop says start Helm
 	const help = capture('/nonexistent')
 	assert.equal(await runTermCli(['help'], help.deps), 0)
 	assert.match(help.out.join(''), /helm term open \[--cwd DIR\]/)
+})
+
+test('a deleted current folder needs --cwd; an absolute --cwd never asks for it; a lost print still exits 0', async () => {
+	const fresh = await host({
+		open: async value => ({ sessionId: 'abcd1234', profileId: 'work', title: null, cwd: value.cwd, pid: null }),
+		list: async () => ({ profileId: 'work', terminals: [] }),
+	})
+	try {
+		const gone = capture(fresh.root)
+		gone.deps.cwd = () => {
+			throw Object.assign(new Error('uv_cwd'), { code: 'ENOENT' })
+		}
+		assert.equal(await runTermCli(['open', '--', 'true'], gone.deps), 2)
+		assert.match(gone.err.join(''), /current folder no longer exists; pass --cwd/)
+		assert.equal(await runTermCli(['open', '--cwd', '/tmp/../tmp', '--', 'true'], gone.deps), 0)
+		assert.deepEqual(gone.out, ['abcd1234\n'])
+		const closed = capture(fresh.root)
+		closed.deps.stdout = async () => {
+			throw Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })
+		}
+		assert.equal(await runTermCli(['open', '--cwd', '/tmp'], closed.deps), 0)
+		assert.match(closed.err.join(''), /Opened Helm terminal abcd1234, but its id could not be printed/)
+	} finally {
+		await fresh.close()
+	}
 })

@@ -3388,7 +3388,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		/** Main-only scheduled adoption has already attached this opaque PTY. */
 		placementEligible?: boolean
 		attachedPty?: { id: number; sessionId: string }
-		/** False: join the strip without becoming the selected tab (`helm term open` without --focus). */
+		/** Set only by `helm term open`: false joins the strip without becoming the selected tab (no --focus), and a
+		 * refused spawn drops the tab. */
 		select?: boolean
 	}
 
@@ -3707,6 +3708,11 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		// Spawn with the best-known size, but treat it as provisional: layout can
 		// settle during the await (activate()'s rAF fit, fonts, first paint), and
 		// any term.resize in that window is LOST — onResize is attached only below.
+		// A tab that joins the strip without being shown (`helm term open` without --focus) stays 0x0 until it is
+		// selected: start its command at the shown terminal's size, not xterm's 80x24, so output is not laid out narrow.
+		const shown = activeTab
+		if (opts?.select === false && shown && shown !== tab && !shown.closed && !tab.closed)
+			term.resize(shown.term.cols, shown.term.rows)
 		const spawnCols = earlySpawn ? 120 : term.cols
 		const spawnRows = earlySpawn ? 40 : term.rows
 		let spawned: PtySpawnResult
@@ -3715,7 +3721,15 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			const result = await earlySpawn
 			if (result instanceof Error) throw result
 			spawned = result
-		} else spawned = await helm.pty.spawn(spawnCols, spawnRows, opts?.sessionId)
+		} else {
+			try {
+				spawned = await helm.pty.spawn(spawnCols, spawnRows, opts?.sessionId)
+			} catch (error) {
+				// An external open main refused (withdrawn, profile changed): drop the empty tab instead of keeping it.
+				if (opts?.select !== undefined) closeTab(tab)
+				throw error
+			}
+		}
 		if (tab.closed) {
 			helm.pty.kill(spawned.id)
 			return

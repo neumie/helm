@@ -55,6 +55,9 @@ export interface TerminalOpenDependencies {
 	/** Persistent terminal support of the active profile; null without dtach. */
 	registry(): TerminalRegistryView | null
 	socketPath(sessionId: string): string
+	isValidSessionId(sessionId: string): boolean
+	/** Ordinary terminals of this profile may start (no unresolved terminal-transfer recovery). */
+	transferAllows(profileId: string): boolean
 	newSessionId(): string
 	shell(): string
 	/** Ask the current renderer to restore this session; false when no ready window takes it. */
@@ -68,9 +71,10 @@ export interface TerminalOpenDependencies {
 	sleep(ms: number): Promise<void>
 	/** How long the renderer has to start the terminal. */
 	timeoutMs?: number
+	/** How long a folder may take to answer (a hung network mount must not hold the one open slot). */
+	folderTimeoutMs?: number
 }
 
-/** The exact shell argv for one launch (pure). Without a command: the same login shell as New terminal. */
 /** Shells whose `-c SCRIPT ARG0 ARGS…` sets `$0` and `"$@"` the POSIX way. */
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'yash'])
 /**
@@ -113,6 +117,13 @@ const hasControl = (text: string) => {
 	return false
 }
 
+/** C0/C1 controls, bidi overrides/isolates and other invisible format characters: never printed to a caller's TTY. */
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
+export const printableTitle = (title: string) => title.replace(UNPRINTABLE, '').trim().slice(0, 200)
+
+/** At most this many withdrawn ids are remembered; each id is fresh, so an old one never comes back. */
+const WITHDRAWN_MAX = 256
+
 interface PendingOpen {
 	launch: TerminalLaunch
 	taken: boolean
@@ -122,6 +133,8 @@ interface PendingOpen {
 export class TerminalOpener {
 	readonly #deps: TerminalOpenDependencies
 	readonly #pending = new Map<string, PendingOpen>()
+	/** Opens given up before their pty:spawn: a late restore of one must not start a plain shell in their place. */
+	readonly #withdrawn = new Set<string>()
 	constructor(deps: TerminalOpenDependencies) {
 		this.#deps = deps
 	}
@@ -133,15 +146,25 @@ export class TerminalOpener {
 		const registry = this.#deps.registry()
 		if (!registry)
 			throw refuse('Persistent Helm terminals are unavailable here (dtach is missing). Nothing was opened.')
-		const cwd = await canonicalDirectory(command.cwd)
+		const folder = await settleWithin(canonicalDirectory(command.cwd), this.#deps.folderTimeoutMs ?? 5000, signal)
+		if (folder === 'timeout')
+			throw refuse(`Folder ${JSON.stringify(command.cwd)} did not answer in time. Nothing was opened.`)
+		if (signal.aborted || folder === 'aborted') throw refuse('helm term open was cancelled. Nothing was opened.')
+		const cwd = folder
 		if (cwd === null)
-			throw refuse(
-				`Folder ${JSON.stringify(command.cwd)} does not exist or cannot be opened. Nothing was opened.`,
-			)
-		if (signal.aborted) throw refuse('helm term open was cancelled. Nothing was opened.')
+			throw refuse(`Folder ${JSON.stringify(command.cwd)} does not exist or cannot be opened. Nothing was opened.`)
+		if (cwd.length > 2048 || hasControl(cwd))
+			throw refuse("That folder's real path is too long or has control characters. Nothing was opened.")
 		const current = this.#deps.profile()
-		if (!current || current.id !== profile.id || !this.#deps.allowsToken(profile.token))
+		if (
+			!current ||
+			current.id !== profile.id ||
+			!this.#deps.allowsToken(profile.token) ||
+			this.#deps.registry() !== registry
+		)
 			throw refuse('The active Helm profile changed. Nothing was opened; try again.')
+		if (!this.#deps.transferAllows(profile.id))
+			throw refuse('Helm is still recovering a terminal transfer. Nothing was opened; try again in a moment.')
 		const sessionId = this.#deps.newSessionId()
 		const title = command.title?.trim() || null
 		const launch: TerminalLaunch = {
@@ -163,7 +186,7 @@ export class TerminalOpener {
 			profile.token,
 		)
 		if (!sent) {
-			this.#forget(sessionId, registry)
+			this.#withdraw(sessionId, registry, profile.id)
 			throw refuse('The Helm window is not ready (it is starting, reloading or closed). Nothing was opened; try again.')
 		}
 		const timer = setTimeout(() => pending.settle(new Error('timeout')), this.#deps.timeoutMs ?? 20_000)
@@ -171,15 +194,18 @@ export class TerminalOpener {
 		clearTimeout(timer)
 		if (result instanceof Error) {
 			if (!pending.taken) {
-				// The renderer never asked for it: nothing runs. Drop the row so no plain shell appears later.
-				this.#forget(sessionId, registry)
+				// The renderer never asked for it: nothing runs, and a late restore of this id is refused (withdrawn).
+				this.#withdraw(sessionId, registry, profile.id)
 				throw refuse('The Helm window did not open the terminal in time. Nothing was started; try again.')
 			}
-			this.#pending.delete(sessionId)
-			if (result.message === 'timeout')
+			if (result.message === 'timeout') {
+				this.#pending.delete(sessionId)
 				throw refuse(
 					`Helm started terminal ${sessionId} but did not confirm it in time. Check helm term ls before opening it again.`,
 				)
+			}
+			// pty.spawn itself failed: dtach never ran, so the row would only come back as a plain shell later.
+			this.#withdraw(sessionId, registry, profile.id)
 			throw refuse(`Helm could not start terminal ${sessionId}: ${result.message.slice(0, 160)}`)
 		}
 		this.#pending.delete(sessionId)
@@ -209,9 +235,37 @@ export class TerminalOpener {
 		pending.settle({ pid: await this.#shellPid(this.#deps.socketPath(sessionId)) })
 	}
 
-	#forget(sessionId: string, registry: TerminalRegistryView): void {
+	/** A restore of this id must not run (main refuses it in pty:spawn): its open was given up. */
+	withdrawn(sessionId: string): boolean {
+		return this.#withdrawn.has(sessionId)
+	}
+
+	/** Helm quits: opens still waiting for the renderer are given up, so their rows do not restore as plain shells. */
+	dispose(): void {
+		for (const [sessionId, pending] of this.#pending) {
+			if (pending.taken) continue
+			const registry = this.#deps.registry()
+			const profile = this.#deps.profile()
+			if (registry && profile) this.#withdraw(sessionId, registry, profile.id)
+			else this.#remember(sessionId)
+			pending.settle(new Error('quit'))
+		}
+	}
+
+	#withdraw(sessionId: string, registry: TerminalRegistryView, profileId: string): void {
 		this.#pending.delete(sessionId)
-		registry.remove(sessionId)
+		this.#remember(sessionId)
+		// Only through the registry that is current for the same profile: a stale instance (profile switched meanwhile)
+		// would save its old document over the profile's sessions.json.
+		if (this.#deps.registry() === registry && this.#deps.profile()?.id === profileId) registry.remove(sessionId)
+	}
+
+	#remember(sessionId: string): void {
+		this.#withdrawn.add(sessionId)
+		if (this.#withdrawn.size > WITHDRAWN_MAX) {
+			const oldest = this.#withdrawn.values().next().value
+			if (oldest !== undefined) this.#withdrawn.delete(oldest)
+		}
 	}
 
 	/** The dtach master forks the shell; dtach -A clients have no children. A few tries: the fork is not instant. */
@@ -237,7 +291,11 @@ export class TerminalOpener {
 			.ids()
 			.flatMap(sessionId => {
 				const meta = registry.get(sessionId)
-				return meta && meta.backing !== 'run-owned' && !meta.scheduledClosePending ? [{ sessionId, meta }] : []
+				// Ordinary terminals only: scheduled run-owned sessions and legacy `review:<uuid>` rows are not tabs.
+				const ordinary = (meta?.backing ?? 'ordinary') === 'ordinary'
+				return meta && ordinary && !meta.scheduledClosePending && this.#deps.isValidSessionId(sessionId)
+					? [{ sessionId, meta }]
+					: []
 			})
 			.sort(
 				(a, b) =>
@@ -257,7 +315,7 @@ export class TerminalOpener {
 			const socket = sockets[index] as string
 			const pid = shells.get(socket)
 			const cwd = pid !== undefined ? (cwds.get(pid) ?? null) : null
-			const title = (row.meta.customName ?? row.meta.lastTitle ?? '').slice(0, 200) || null
+			const title = printableTitle(row.meta.customName ?? row.meta.lastTitle ?? '') || null
 			return {
 				sessionId: row.sessionId,
 				title,
@@ -279,14 +337,15 @@ export function shellsBySocket(
 	table: Map<number, { ppid: number; command: string }>,
 	sockets: readonly string[],
 ): Map<string, number> {
-	const wanted = new Set(sockets)
 	const dtachBySocket = new Map<number, string>()
 	for (const [pid, entry] of table) {
-		const words = entry.command.split(/\s+/)
-		if (!/(^|\/)dtach$/.test(words[0] ?? '')) continue
-		const flag = words.findIndex(word => word === '-A' || word === '-a' || word === '-n' || word === '-c')
-		const socket = flag >= 0 ? words[flag + 1] : undefined
-		if (socket && wanted.has(socket)) dtachBySocket.set(pid, socket)
+		// ps joins argv with spaces, so a socket path is matched whole after its flag, never by splitting words.
+		if (!/^(?:\S*\/)?dtach /.test(entry.command)) continue
+		const command = `${entry.command} `
+		const socket = sockets.find(path =>
+			[' -A ', ' -a ', ' -n ', ' -c '].some(flag => command.includes(`${flag}${path} `)),
+		)
+		if (socket) dtachBySocket.set(pid, socket)
 	}
 	const result = new Map<string, number>()
 	for (const [pid, entry] of table) {
@@ -296,11 +355,58 @@ export function shellsBySocket(
 	return result
 }
 
-const run = (file: string, args: string[]) =>
+/** The promise's value, or 'timeout' / 'aborted' if it does not settle in time (its late result is ignored). */
+export function settleWithin<T>(
+	promise: Promise<T>,
+	ms: number,
+	signal: AbortSignal,
+): Promise<T | 'timeout' | 'aborted'> {
+	return new Promise(resolve => {
+		const timer = setTimeout(() => finish('timeout'), ms)
+		const onAbort = () => finish('aborted')
+		const finish = (value: T | 'timeout' | 'aborted') => {
+			clearTimeout(timer)
+			signal.removeEventListener('abort', onAbort)
+			resolve(value)
+		}
+		if (signal.aborted) return finish('aborted')
+		signal.addEventListener('abort', onAbort, { once: true })
+		promise.then(finish, () => finish(null as T))
+	})
+}
+
+/** lsof prints bytes it will not show as `\xNN` (and controls as `\n`, `\t`, … or `^X`): back to text, or null. */
+export function decodeLsofName(name: string): string | null {
+	if (/\\[^x\\]|\^[@-_]/.test(name)) return null
+	const bytes: number[] = []
+	for (let index = 0; index < name.length; ) {
+		if (name.startsWith('\\\\', index)) {
+			bytes.push(0x5c)
+			index += 2
+		} else if (name[index] === '\\' && /^x[0-9a-fA-F]{2}$/.test(name.slice(index + 1, index + 4))) {
+			bytes.push(Number.parseInt(name.slice(index + 2, index + 4), 16))
+			index += 4
+		} else {
+			const point = name.codePointAt(index) as number
+			bytes.push(...Buffer.from(String.fromCodePoint(point), 'utf8'))
+			index += point > 0xffff ? 2 : 1
+		}
+	}
+	try {
+		return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes))
+	} catch {
+		return null
+	}
+}
+
+const run = (file: string, args: string[], env?: NodeJS.ProcessEnv) =>
 	new Promise<string | null>(resolve => {
-		execFile(file, args, { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-			// lsof exits 1 when one of several pids is gone; its output is still the answer.
-			resolve(error && !stdout ? null : stdout)
+		execFile(file, args, { timeout: 3000, maxBuffer: 8 * 1024 * 1024, env }, (error, stdout) => {
+			if (!error) return resolve(stdout)
+			// lsof exits 1 when one of several pids is gone; its output is still the answer. A timeout, signal or full
+			// buffer is not: its output may be cut off.
+			const exitedOne = (error as { code?: unknown }).code === 1 && !(error as { killed?: boolean }).killed
+			resolve(exitedOne && stdout ? stdout : null)
 		})
 	})
 
@@ -320,12 +426,19 @@ export async function readProcessTable(): Promise<Map<number, { ppid: number; co
 export async function readProcessCwds(pids: number[]): Promise<Map<number, string>> {
 	const result = new Map<number, string>()
 	if (!pids.length) return result
-	const out = await run('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')])
+	// A UTF-8 locale makes lsof print non-ASCII names as they are (Helm from the Dock has no LANG).
+	const out = await run('/usr/sbin/lsof', ['-a', '-d', 'cwd', '-Fpn', '-p', pids.join(',')], {
+		...process.env,
+		LC_ALL: 'en_US.UTF-8',
+	})
 	if (out === null) return result
 	let pid: number | null = null
 	for (const line of out.split('\n')) {
 		if (line.startsWith('p')) pid = Number(line.slice(1)) || null
-		else if (line.startsWith('n') && pid !== null && !result.has(pid)) result.set(pid, line.slice(1))
+		else if (line.startsWith('n') && pid !== null && !result.has(pid)) {
+			const name = decodeLsofName(line.slice(1))
+			if (name !== null) result.set(pid, name)
+		}
 	}
 	return result
 }
@@ -336,6 +449,9 @@ export default {
 	launchShellArgs,
 	canonicalDirectory,
 	shellsBySocket,
+	settleWithin,
+	decodeLsofName,
+	printableTitle,
 	readProcessTable,
 	readProcessCwds,
 }

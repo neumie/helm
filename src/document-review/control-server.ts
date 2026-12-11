@@ -175,6 +175,7 @@ export class ReviewControlServer {
 	/** Admission times of opened terminals in the last minute, and the one open allowed at a time. */
 	private terminalTimes: number[] = []
 	private openingTerminal = false
+	private listingTerminals = false
 	constructor(
 		readonly root: string,
 		private readonly backend: ReviewControlBackend,
@@ -430,7 +431,14 @@ export class ReviewControlServer {
 			if (message.command.action === 'term-list') {
 				const terminals = this.backend.terminals
 				if (!terminals) throw refuse('This Helm desktop cannot list terminals for helm term. Update it.')
-				return terminals.list(signal)
+				// One listing at a time: each runs ps, lsof and a socket probe per terminal.
+				if (this.listingTerminals) throw refuse('Helm is already listing terminals; try again in a moment.')
+				this.listingTerminals = true
+				try {
+					return await terminals.list(signal)
+				} finally {
+					this.listingTerminals = false
+				}
 			}
 			if (message.command.action !== 'connect') throw refuse('Connect first; nothing was done.')
 			for (const binding of this.bindings.values())

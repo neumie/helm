@@ -338,6 +338,8 @@ const terminalOpener = new TerminalOpener({
 	allowsToken: token => acceptsSessionIpcToken(token) && !profileSwitchCoordinator?.isSwitching(),
 	registry: () => getSessionSupport()?.registry ?? null,
 	socketPath: sessionId => sessions.socketPath(sessionId),
+	isValidSessionId: sessionId => sessions.isValidSessionId(sessionId),
+	transferAllows: profileId => !terminalTransferMain?.isBusy() && ordinarySessionAllowed(undefined, profileId),
 	newSessionId: () => sessions.newSessionId(),
 	shell: () => defaultShell(),
 	openInRenderer: (open, token) => {
@@ -2353,6 +2355,8 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 	const rows = Math.max(2, Math.floor(args.rows) || 24)
 	const cwd = terminalPreferences.snapshot().effectiveCwd
 	const restoring = sessions.isValidSessionId(args.sessionId)
+	// A `helm term open` that main gave up on (the CLI was told nothing started): never a plain shell in its place.
+	if (restoring && terminalOpener.withdrawn(args.sessionId as string)) throw new Error('This terminal was withdrawn.')
 	if (!restoring && support) {
 		const claimed = warmTerminals.claim(args.profileToken, cwd)
 		if (claimed) {
@@ -3459,6 +3463,8 @@ app.on('before-quit', event => {
 		})
 		return
 	}
+	// The control host is stopped: opens still waiting for the window are given up before the registry's last flush.
+	terminalOpener.dispose()
 	quitRequested = true
 })
 
