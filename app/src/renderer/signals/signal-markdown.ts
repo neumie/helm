@@ -32,18 +32,18 @@ export function signalMarkdown(text: string, className: string, links: SignalLin
 }
 
 /**
- * A label that itself reads as an address (`https://…`, `www.…`, `github.com/…`) but is not the one the
- * link opens: `[https://github.com/ok](https://evil.example)` would show one place and open another.
- * Such a link stays its label as text; the address it would open is still written in the body.
+ * A label that could read as an address other than the one the link opens:
+ * `[https://github.com/ok](https://evil.example)` would show one place and open another. Fail closed:
+ * after NFKC, any invisible format character, slash, colon, `@`, `www` or dot-like mark between letters
+ * or digits (`github.com`, `AGENTS.md`, `github․com` with a one-dot leader) keeps the link its label as
+ * text. Only a plain label (`PR #640`, `návrh`) or the address itself links.
  */
 function misleads(label: string, destination: string): boolean {
-	const shown = label.trim()
+	const shown = label.normalize('NFKC').trim()
 	if (shown === destination) return false
-	// A scheme, `www.`, a host with a path (`github.com/x`) or a bare well-known host (`github.com`);
-	// a file name such as `AGENTS.md` stays a link label.
 	return (
-		/:\/\/|\bwww\.|[\p{L}\p{N}-]+\.[\p{L}]{2,}(:\d+)?\//iu.test(shown) ||
-		/^[\p{L}\p{N}.-]+\.(com|net|org|io|dev|app|cz|sk|eu|ai|co)$/iu.test(shown)
+		/[\p{Cf}\p{Cc}/\\:@]|www/iu.test(shown) ||
+		/[\p{L}\p{N}][.\u00B7\u2024\u2027\u2219\u22C5\u3002\u30FB\uFE52\uFF0E\uFF61][\p{L}\p{N}]/u.test(shown)
 	)
 }
 
