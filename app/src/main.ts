@@ -25,7 +25,7 @@ import { REVIEW_NAMESPACE_HELD } from '../../src/document-review/control-server'
 import { PlanWorkspace } from '../../src/plan/workspace'
 import { remoteTerminalEnvironment } from '../../src/remote/terminal-metadata'
 import { scheduledSessionId, scheduledSocketPath } from '../../src/scheduled-runs/session-path'
-import { isAgentSessionEnv, scrubAgentSessionEnv } from '../../src/util/agent-session-env'
+import { agentSessionEnvFilter, scrubAgentSessionEnv } from '../../src/util/agent-session-env'
 import { createAgentDockMain } from './agent-dock-main'
 import { agentDockNotifyOptions } from './agent-dock-notify-main'
 import { APP_NAME, macApplicationMenu } from './app-menu'
@@ -193,7 +193,8 @@ const windowSizeArg = parseWindowSize()
 
 // Helm restarted from an agent's terminal inherits that agent session's environment (CLAUDE_CODE_*,
 // ANTHROPIC_BASE_URL, OKENA_*, …). Drop it before anything spawns, so terminals, dtach, the okena CLI
-// and every other child start as if Helm had been opened from the Dock (src/util/agent-session-env.ts).
+// and every other child start as if Helm had been opened from the Dock (src/util/agent-session-env.ts;
+// a Dock launch keeps its launchctl configuration, only session identity goes).
 const scrubbedAgentEnv = scrubAgentSessionEnv(process.env)
 if (scrubbedAgentEnv.length > 0)
 	console.log(`[helm] dropped the launching agent session's environment: ${scrubbedAgentEnv.join(', ')}`)
@@ -1846,6 +1847,7 @@ interface SpawnArgs {
 // Terminal.app session. Spawn shells with a scrubbed environment instead.
 function shellEnv(): Record<string, string> {
 	const env: Record<string, string> = {}
+	const agentSessionEnv = agentSessionEnvFilter(process.env)
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value === undefined) continue
 		if (key.startsWith('npm_') || key.startsWith('BUN_') || key === 'NODE_ENV' || key === 'INIT_CWD') continue
@@ -1857,7 +1859,7 @@ function shellEnv(): Record<string, string> {
 		// (no Remote Control) against the parent's ANTHROPIC_BASE_URL proxy, the Claude hooks preload
 		// would skip it, and `helm dock watch` would register the launcher's session.
 		// main scrubs process.env at startup too; this keeps shells clean whatever set it later.
-		if (isAgentSessionEnv(key, value)) continue
+		if (agentSessionEnv(key, value)) continue
 		// Inherited terminal-session identity makes every new shell restore and save
 		// the parent Terminal.app/iTerm session. That is slow and wrong for Helm.
 		if (

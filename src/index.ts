@@ -44,7 +44,8 @@ async function main() {
 	process.title = 'helm'
 	log.info('helm', 'Starting Helm...')
 	// A daemon started from an agent's terminal (`npm run dev`) must not hand that session's identity and
-	// model proxy to the agents, almanac, gh and okena it spawns. launchd's daemon has none of it.
+	// model proxy to the agents, almanac, gh and okena it spawns. launchd's daemon has none of it, and one
+	// started from Jakub's own shell keeps its Claude/Anthropic configuration (no session identity there).
 	const scrubbedAgentEnv = scrubAgentSessionEnv(process.env)
 	if (scrubbedAgentEnv.length > 0)
 		log.info('helm', `Dropped the launching agent session's environment: ${scrubbedAgentEnv.join(', ')}`)

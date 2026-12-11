@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { isAgentSessionEnv, scrubAgentSessionEnv, withoutAgentSessionEnv } from '../src/util/agent-session-env.ts'
+import {
+	agentSessionEnvFilter,
+	launchedFromAgentSession,
+	scrubAgentSessionEnv,
+	withoutAgentSessionEnv,
+} from '../src/util/agent-session-env.ts'
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
 
@@ -10,6 +15,7 @@ const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.ur
 // of that session: no /remote-control, no /rc.
 const leaked = {
 	ANTHROPIC_BASE_URL: 'http://127.0.0.1:55717/0888f49f/p/0ef0c81e',
+	BUN_OPTIONS: '--preload=/var/folders/q_/T/okena-default/claude-remote/preload.js',
 	CLAUDE_CODE_BRIDGE_SESSION_ID: 'session_01AahqhXPHYoVcegaWTpmpwL',
 	CLAUDE_CODE_CHILD_NOTES_DIR: '/private/tmp/claude-501/x/started',
 	CLAUDE_CODE_CHILD_SESSION: '1',
@@ -33,10 +39,9 @@ const leaked = {
 	OKENA_TERMINAL_ID: '5f554c94-bcb8-4ec5-a217-41d3ce0c4805',
 	OKENA_TTY: '/dev/ttys073',
 	OKENA_TTY_FILE: '/tmp/okena-501/ttys/5f554c94',
-	CODEX_THREAD_ID: 'thread',
 }
 
-// The user's own configuration and Helm's knobs, which must survive.
+// The user's own configuration and Helm's knobs, which must survive any launch.
 const kept = {
 	HOME: '/Users/u',
 	PATH: '/usr/bin:/bin',
@@ -47,29 +52,69 @@ const kept = {
 	CODEX_HOME: '/Users/u/.codex',
 	ANTHROPIC_API_KEY: 'sk-user',
 	ANTHROPIC_MODEL: 'claude-opus-5-5',
-	GIT_EDITOR_USER: 'x',
 	HELM_SOCKET_DIR: '/tmp/helm-test',
 	HELM_CONFIG: '/Users/u/helm.config.json',
 }
 
-test('drops every variable the parent agent session handed Helm', () => {
+// Claude/Anthropic configuration a user may set through launchctl or an rc file. Kept unless an agent
+// session launched the process (it then cannot be told apart from what that session set for its children).
+const userClaudeConfig = {
+	CLAUDE_CODE_USE_BEDROCK: '1',
+	CLAUDE_CODE_OAUTH_TOKEN: 'oauth',
+	CLAUDE_CODE_MAX_OUTPUT_TOKENS: '32000',
+	ANTHROPIC_BASE_URL: 'https://gateway.example.com',
+	ANTHROPIC_AUTH_TOKEN: 'gateway-token',
+	GIT_EDITOR: 'vim',
+	BUN_OPTIONS: '--smol',
+}
+
+test('an agent-launched environment loses everything the parent session handed down', () => {
+	assert.equal(launchedFromAgentSession(leaked), true)
 	assert.deepEqual(withoutAgentSessionEnv({ ...leaked, ...kept }), kept)
-	for (const [key, value] of Object.entries(leaked)) assert.ok(isAgentSessionEnv(key, value), key)
 })
 
-test('a new CLAUDE_CODE_* or OKENA_* variable is dropped without being listed', () => {
-	assert.ok(isAgentSessionEnv('CLAUDE_CODE_SOMETHING_NEXT_RELEASE', '1'))
-	assert.ok(isAgentSessionEnv('OKENA_NEW_THING', 'x'))
+test('a launch with no agent session keeps Claude and Anthropic configuration', () => {
+	const env = { ...kept, ...userClaudeConfig }
+	assert.equal(launchedFromAgentSession(env), false)
+	assert.deepEqual(withoutAgentSessionEnv(env), env)
 })
 
-test("keeps the user's own configuration", () => {
-	for (const [key, value] of Object.entries(kept)) assert.equal(isAgentSessionEnv(key, value), false, key)
-	// Only Claude Code's non-interactive editor goes; an editor the user chose stays.
-	assert.equal(isAgentSessionEnv('GIT_EDITOR', 'vim'), false)
-	assert.equal(isAgentSessionEnv('GIT_EDITOR', 'true'), true)
-	// Similar names that are not session identity.
-	assert.equal(isAgentSessionEnv('CLAUDE_CODE', '1'), false)
-	assert.equal(isAgentSessionEnv('MY_OKENA_TOOL', 'x'), false)
+test('session identity alone is dropped even without the rest, and marks the launch', () => {
+	for (const key of [
+		'CLAUDECODE',
+		'CLAUDE_CODE_SESSION_ID',
+		'CODEX_THREAD_ID',
+		'PI_CODING_AGENT',
+		'PI_SUBAGENT_CHILD',
+		'OKENA_TERMINAL_ID',
+		'OKENA_SOMETHING_NEW',
+		'HELM_CLAUDE_REMOTE_TOKEN',
+		'HELM_REMOTE_TERMINAL_ID',
+		'HELM_TERMINAL_AGENT_STATUS',
+	]) {
+		const env = { ...kept, [key]: '1' }
+		assert.equal(launchedFromAgentSession(env), true, key)
+		assert.deepEqual(withoutAgentSessionEnv(env), kept, key)
+	}
+})
+
+test('after an agent launch, new CLAUDE_CODE_* names and Pi/Codex child settings go too', () => {
+	const drop = agentSessionEnvFilter({ CLAUDECODE: '1' })
+	for (const key of [
+		'CLAUDE_CODE_SOMETHING_NEXT_RELEASE',
+		'CLAUDE_CODE_USE_BEDROCK',
+		'PI_MODEL',
+		'PI_PROVIDER',
+		'CODEX_SANDBOX',
+		'CODEX_NETWORK_PROXY_ACTIVE',
+	])
+		assert.equal(drop(key, '1'), true, key)
+	// A chosen editor and an unrelated Bun option stay; similar names are not session identity.
+	assert.equal(drop('GIT_EDITOR', 'vim'), false)
+	assert.equal(drop('BUN_OPTIONS', '--smol'), false)
+	assert.equal(drop('CLAUDE_CODE', '1'), false)
+	assert.equal(drop('MY_OKENA_TOOL', 'x'), false)
+	assert.equal(drop('PI_LENS_TS_IDLE_EVICT_MS', '300000'), false)
 })
 
 test('unset entries are dropped from the copy', () => {
@@ -82,12 +127,15 @@ test('scrubs a live environment in place and names only what it removed', () => 
 	assert.deepEqual(removed, Object.keys(leaked).sort())
 	assert.deepEqual(env, kept)
 	assert.deepEqual(scrubAgentSessionEnv(env), [])
+	const user: Record<string, string | undefined> = { ...kept, ...userClaudeConfig }
+	assert.deepEqual(scrubAgentSessionEnv(user), [])
 })
 
 test('every Helm process that spawns others uses the rule', () => {
 	const main = read('app/src/main.ts')
 	const shellEnv = main.slice(main.indexOf('function shellEnv()'), main.indexOf('const scheduledOpenAcks'))
-	assert.match(shellEnv, /if \(isAgentSessionEnv\(key, value\)\) continue/)
+	assert.match(shellEnv, /agentSessionEnvFilter\(process\.env\)/)
+	assert.match(shellEnv, /if \(agentSessionEnv\(key, value\)\) continue/)
 	// Electron main scrubs its own environment before anything (dtach, okena, terminals) is spawned.
 	const scrubAt = main.indexOf('scrubAgentSessionEnv(process.env)')
 	assert.notEqual(scrubAt, -1)
