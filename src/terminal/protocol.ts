@@ -85,9 +85,3 @@ export const terminalListSchema = z
 	})
 	.strict()
 export type TerminalList = z.infer<typeof terminalListSchema>
-
-/** POSIX single-quote quoting: the shell passes the word through unchanged (no expansion of any kind). */
-export function shellQuote(word: string): string {
-	if (word !== '' && /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word
-	return `'${word.replace(/'/g, `'\\''`)}'`
-}

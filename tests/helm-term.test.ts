@@ -15,10 +15,10 @@ import { ReviewControlServer } from '../src/document-review/control-server.js'
 import type { ReviewControlBackend } from '../src/document-review/control-server.js'
 import { readPrivateJson } from '../src/document-review/private-state.js'
 import { refuse } from '../src/document-review/refusal.js'
-import { shellQuote, terminalOpenedSchema } from '../src/terminal/protocol.js'
+import { terminalOpenedSchema } from '../src/terminal/protocol.js'
 import type { TerminalOpenCommand } from '../src/terminal/protocol.js'
 
-const { TerminalOpener, launchShellArgs, shellsBySocket, canonicalDirectory } = openerModule
+const { TerminalOpener, LAUNCH_SCRIPT, launchShellArgs, shellsBySocket, canonicalDirectory } = openerModule
 const run = promisify(execFile)
 
 // ---- CLI arguments ------------------------------------------------------------------------------------------------
@@ -70,7 +70,7 @@ test('helm term open parses options up to the first command word or --, and refu
 
 // ---- quoting ------------------------------------------------------------------------------------------------------
 
-test('every argument reaches the command exactly as given, then the shell continues (real sh)', async () => {
+test('every argument reaches the command word for word, never parsed as shell text, then the shell continues', async () => {
 	const tricky = [
 		'plain',
 		'two words',
@@ -83,20 +83,32 @@ test('every argument reaches the command exactly as given, then the shell contin
 		'~',
 		'"quoted"',
 		'back\\slash',
+		'double\\\\back',
 		'line\nbreak',
 		'',
 		'-n',
 		'Nákupy 🛒',
 	]
-	assert.equal(shellQuote('c429d71e-ced1-4d87-8456-f6921df4f27a'), 'c429d71e-ced1-4d87-8456-f6921df4f27a')
-	assert.equal(shellQuote("it's"), `'it'\\''s'`)
-	assert.deepEqual(launchShellArgs('/bin/zsh', undefined), ['-l'])
-	assert.deepEqual(launchShellArgs('/bin/zsh', []), ['-l'])
-	// The "shell" the script execs at the end is echo here, so the test sees that step too.
-	const args = launchShellArgs('/bin/echo', ['/usr/bin/printf', '[%s]\\n', ...tricky])
-	assert.deepEqual(args.slice(0, 3), ['-l', '-i', '-c'])
-	const { stdout } = await run('/bin/sh', ['-c', args[3] as string])
-	assert.equal(stdout, `${tricky.map(word => `[${word}]\n`).join('')}-l\n`)
+	assert.deepEqual(launchShellArgs('/bin/zsh', undefined), { program: '/bin/zsh', shellArgs: ['-l'] })
+	assert.deepEqual(launchShellArgs('/bin/zsh', []), { program: '/bin/zsh', shellArgs: ['-l'] })
+	assert.deepEqual(launchShellArgs('/bin/zsh', ['claude', '--resume', 'x']), {
+		program: '/bin/zsh',
+		shellArgs: ['-l', '-i', '-c', LAUNCH_SCRIPT, '/bin/zsh', 'claude', '--resume', 'x'],
+	})
+	// fish/nu do not take POSIX `-c SCRIPT ARG0 ARGS`: /bin/sh runs the command, then execs the user's shell.
+	assert.deepEqual(launchShellArgs('/opt/homebrew/bin/fish', ['claude']), {
+		program: '/bin/sh',
+		shellArgs: ['-l', '-c', LAUNCH_SCRIPT, '/opt/homebrew/bin/fish', 'claude'],
+	})
+	// The real shells, without login/interactive startup files: the script itself is what is under test.
+	for (const shell of ['/bin/sh', '/bin/bash', '/bin/zsh']) {
+		const { shellArgs } = launchShellArgs(shell, ['/usr/bin/printf', '[%s]\\n', ...tricky])
+		const script = shellArgs.slice(shellArgs.indexOf('-c'))
+		// "$0" is the shell itself here; swap in echo to see that the tab continues as `<shell> -l`.
+		script[2] = '/bin/echo'
+		const { stdout } = await run(shell, script)
+		assert.equal(stdout, `${tricky.map(word => `[${word}]\n`).join('')}-l\n`, shell)
+	}
 })
 
 // ---- process table ------------------------------------------------------------------------------------------------
@@ -207,7 +219,8 @@ test('open registers a fresh pinned terminal, hands its launch to pty:spawn once
 		sessionId: 's0000000',
 		profileId: 'work',
 		cwd,
-		shellArgs: ['-l', '-i', '-c', 'claude --resume x; exec /bin/zsh -l'],
+		program: '/bin/zsh',
+		shellArgs: ['-l', '-i', '-c', LAUNCH_SCRIPT, '/bin/zsh', 'claude', '--resume', 'x'],
 	})
 	// Exactly once: a second spawn of the same id is a plain restore.
 	assert.equal(value.take('s0000000', 'work'), null)

@@ -2413,7 +2413,7 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 	if (support) {
 		sessionId = restoring ? (args.sessionId as string) : sessions.newSessionId()
 		file = support.dtach
-		argv = sessions.buildSessionArgs(sessionId, shell, launch?.shellArgs)
+		argv = sessions.buildSessionArgs(sessionId, launch?.program ?? shell, launch?.shellArgs)
 		if (!restoring) support.registry.add(sessionId)
 	}
 

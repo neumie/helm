@@ -3,7 +3,6 @@ import { constants } from 'node:fs'
 import { access, realpath, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { refuse } from '../../src/document-review/refusal'
-import { shellQuote } from '../../src/terminal/protocol'
 import type { TerminalEntry, TerminalList, TerminalOpenCommand, TerminalOpened } from '../../src/terminal/protocol'
 
 /**
@@ -19,7 +18,9 @@ export interface TerminalLaunch {
 	sessionId: string
 	profileId: string
 	cwd: string
-	/** Arguments after the shell, e.g. ['-l'] or ['-l', '-i', '-c', script]. */
+	/** The program dtach runs: the user's shell, or /bin/sh for a shell that is not POSIX (fish, nu, …). */
+	program: string
+	/** Its arguments, e.g. ['-l'] or ['-l', '-i', '-c', LAUNCH_SCRIPT, shell, ...command]. */
 	shellArgs: string[]
 }
 
@@ -70,12 +71,26 @@ export interface TerminalOpenDependencies {
 }
 
 /** The exact shell argv for one launch (pure). Without a command: the same login shell as New terminal. */
-export function launchShellArgs(shell: string, command: string[] | undefined): string[] {
-	if (!command?.length) return ['-l']
-	// An interactive login shell reads the same startup files as any Helm terminal (PATH, aliases), runs the
-	// command, then the tab continues as an ordinary shell in the same folder.
-	const script = `${command.map(shellQuote).join(' ')}; exec ${shellQuote(shell)} -l`
-	return ['-l', '-i', '-c', script]
+/** Shells whose `-c SCRIPT ARG0 ARGS…` sets `$0` and `"$@"` the POSIX way. */
+const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'yash'])
+/**
+ * Runs the command word for word from the positional parameters (never parsed as shell text, so nothing in it can
+ * be quoted wrongly), then the tab continues as an ordinary login shell ($0) in the same folder.
+ */
+export const LAUNCH_SCRIPT = '"$@"; exec "$0" -l'
+
+export function launchShellArgs(
+	shell: string,
+	command: string[] | undefined,
+): { program: string; shellArgs: string[] } {
+	if (!command?.length) return { program: shell, shellArgs: ['-l'] }
+	// An interactive login shell reads the same startup files as any Helm terminal (PATH, aliases). A shell that is
+	// not POSIX runs the command through /bin/sh instead, then still becomes itself.
+	const posix = POSIX_SHELLS.has(basename(shell).replace(/^-/, ''))
+	return {
+		program: posix ? shell : '/bin/sh',
+		shellArgs: [...(posix ? ['-l', '-i'] : ['-l']), '-c', LAUNCH_SCRIPT, shell, ...command],
+	}
 }
 
 /** A real, accessible folder, by its canonical path; null otherwise. */
@@ -133,7 +148,7 @@ export class TerminalOpener {
 			sessionId,
 			profileId: profile.id,
 			cwd,
-			shellArgs: launchShellArgs(this.#deps.shell(), command.command),
+			...launchShellArgs(this.#deps.shell(), command.command),
 		}
 		let settle!: PendingOpen['settle']
 		const started = new Promise<{ pid: number | null } | Error>(resolve => {
@@ -317,6 +332,7 @@ export async function readProcessCwds(pids: number[]): Promise<Map<number, strin
 
 export default {
 	TerminalOpener,
+	LAUNCH_SCRIPT,
 	launchShellArgs,
 	canonicalDirectory,
 	shellsBySocket,
