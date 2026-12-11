@@ -1,7 +1,10 @@
 // What the Topics column reads and does, as an injected service: production wraps the preload bridge
 // (window.helm.topics); stories and browser tests pass the in-memory fixture (topics-fixtures.ts).
-import type { TopicsApi, TopicsBridgeState } from '../../shared'
-import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus } from '../../shared-helm'
+import type { AgentDockApi, TopicsApi, TopicsBridgeState } from '../../shared'
+import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicWorktreeTerminal } from '../../shared-helm'
+
+/** "Show in Okena": done, or why not (one quiet line under the worktree). */
+export type TopicRevealResult = { ok: true; note?: string } | { ok: false; detail: string }
 
 export interface TopicsService {
 	getState(): TopicsBridgeState
@@ -15,7 +18,12 @@ export interface TopicsService {
 	setStatus(slug: string, status: TopicStatus, from: TopicStatus): Promise<HelmResult<TopicDetail>>
 	/** Snooze as Jakub: paused until `until` (null = no date); `from` as for setStatus. */
 	snooze(slug: string, until: string | null, from: TopicStatus): Promise<HelmResult<TopicDetail>>
+	/** Focus a worktree agent's Okena terminal and raise Okena (the agent dock's reveal: focus only, never input). */
+	reveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
 }
+
+/** Without the agent dock (a run with it off) nothing can focus Okena. */
+export const REVEAL_UNAVAILABLE = 'Okena terminals cannot be shown in this run.'
 
 const INITIAL: TopicsBridgeState = { snapshot: null, error: null, at: null }
 
@@ -23,7 +31,10 @@ const failure = (error: unknown): { error: string } => ({
 	error: error instanceof Error ? error.message : String(error),
 })
 
-export function createTopicsService(api: TopicsApi): TopicsService & { dispose(): void } {
+export function createTopicsService(
+	api: TopicsApi,
+	dock?: Pick<AgentDockApi, 'reveal'>,
+): TopicsService & { dispose(): void } {
 	let state = INITIAL
 	const listeners = new Set<() => void>()
 	const set = (next: TopicsBridgeState) => {
@@ -47,6 +58,16 @@ export function createTopicsService(api: TopicsApi): TopicsService & { dispose()
 		open: url => api.open(url).catch(failure),
 		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
+		reveal: async terminal => {
+			if (!dock) return { ok: false, detail: REVEAL_UNAVAILABLE }
+			try {
+				// The dock's session key: `<okena profile>:<terminal id>`; main re-reads Okena before focusing.
+				const result = await dock.reveal(`${terminal.profile}:${terminal.id}`)
+				return result.ok ? (result.note ? { ok: true, note: result.note } : { ok: true }) : result
+			} catch (error) {
+				return { ok: false, detail: failure(error).error }
+			}
+		},
 		dispose: unsubscribe,
 	}
 }

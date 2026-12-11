@@ -377,3 +377,40 @@ test('topics waiting on others close their own area under a dim label, say on wh
 	await expect(jvsWaiting).toHaveCount(0)
 	await expect(view.topics.locator('section[aria-label="JVS"] .topics-tile[data-slug="balicky-jvs"]')).toBeVisible()
 })
+
+test('a worktree in Human says why: its agent’s last message as Markdown and Show in Okena (Jakub 2026-12-11)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--agent-waiting')
+	await expect(view.page).toBeVisible()
+	const live = view.page.getByRole('region', { name: 'Live' })
+	const waiting = live.locator('.topics-link[data-kind="worktree"][data-waits="true"]')
+	await expect(waiting).toHaveCount(1)
+	await expect(waiting).toContainText('p6-udrzba-design')
+	// Markdown: the table and the bold recommendation, not literal pipes or asterisks.
+	await expect(waiting.locator('table tr')).toHaveCount(4)
+	await expect(waiting.locator('strong')).toHaveText('Doporučuji B')
+	await expect(waiting).not.toContainText('**')
+	// The working worktree carries nothing.
+	await expect(live.locator('.topics-link[data-kind="worktree"]:not([data-waits]) .topics-link-agent')).toHaveCount(0)
+	await waiting.getByRole('button', { name: 'Show in Okena' }).click()
+	await expect
+		.poll(() => page.evaluate(() => window.__topicsFixture?.reveals ?? []))
+		.toEqual([{ profile: 'default', id: 'term-p6-design' }])
+	await page.screenshot({ path: test.info().outputPath('agent-waiting.png') })
+})
+
+test('a long last message shows its end; an unread one still says the agent waits, never an empty You', async ({
+	page,
+}) => {
+	let view = await open(page, 'views-topics--agent-waiting-long')
+	let waiting = view.page.locator('.topics-link[data-waits="true"]')
+	await expect(waiting).toContainText('… earlier part in the terminal')
+	await expect(waiting).toContainText('Napiš A, B nebo C')
+	await expect(waiting).not.toContainText('Krok 1:')
+	view = await open(page, 'views-topics--agent-waiting-unread')
+	waiting = view.page.locator('.topics-link[data-waits="true"]')
+	await expect(waiting.locator('.topics-link-message')).toHaveText('The agent is waiting for you: open its terminal.')
+	await expect(waiting.getByRole('button', { name: 'Show in Okena' })).toBeVisible()
+	await page.screenshot({ path: test.info().outputPath('agent-waiting-unread.png') })
+})

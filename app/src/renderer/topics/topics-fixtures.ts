@@ -15,6 +15,7 @@ import type {
 	TopicStatus,
 	TopicSummary,
 	TopicTurn,
+	TopicWorktreeTerminal,
 } from '../../shared-helm'
 import { snoozeAfter, snoozeDay } from './model'
 import type { TopicsService } from './services'
@@ -690,8 +691,24 @@ export function summaryOf(detail: TopicDetail): TopicSummary {
 	return summary
 }
 
+/**
+ * What the P6 design agent said last in its terminal before it moved its worktree to Human (its real
+ * shape: a short summary, a table and the ask at the end).
+ */
+export const WAITING_AGENT_MESSAGE = `Návrhy P6 jsou ve Storybooku (Proposals / P6 semafor), tři varianty žluté:
+
+| Varianta | Barva | Kontrast na kartě |
+| --- | --- | --- |
+| A | nová \`--semafor-yellow\` | 7,1 : 1 |
+| B | posunutý \`--warn\` | 5,4 : 1 |
+| C | žlutá jen jako tečka | 8,3 : 1 |
+
+**Doporučuji B**: jedna barva méně a warning se v aplikaci jinde nepoužívá. Napiš A, B nebo C, pak pokračuji fází P1.`
+
 export interface TopicsFixture {
 	service: TopicsService
+	/** Terminals Show in Okena asked to focus. */
+	reveals: TopicWorktreeTerminal[]
 	/** What the column asked main for: answers sent, status changes, links opened, visibility. */
 	answers: { slug: string; questionId: number; text: string }[]
 	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus }[]
@@ -707,6 +724,14 @@ export interface TopicsFixtureOptions {
 	scenario?: 'topics' | 'empty' | 'error' | 'reading'
 	/** Answers and status changes take this long (the sending state shows meanwhile). */
 	answerDelay?: number
+	/**
+	 * Údržba's Human worktree with its agent waiting: `message` = its last message read from the terminal,
+	 * `unread` = Okena could not give it (the page still says the agent waits), `no-terminal` = nothing to
+	 * focus either. Absent = as an older daemon (no message field).
+	 */
+	agentWaits?: 'message' | 'long' | 'unread' | 'no-terminal'
+	/** Show in Okena fails with this (e.g. the terminal closed meanwhile). */
+	revealFails?: string
 }
 
 const STATUS_HISTORY: Record<TopicStatus, string> = {
@@ -715,12 +740,31 @@ const STATUS_HISTORY: Record<TopicStatus, string> = {
 	active: 'Topic reopened',
 }
 
+const LONG_PREAMBLE = Array.from(
+	{ length: 30 },
+	(_, index) => `Krok ${index + 1}: prošel jsem obrazovku servisů a porovnal ji s náhledem P6, bez rozdílů.`,
+).join('\n')
+
 export function createTopicsFixture({
 	scenario = 'topics',
 	answerDelay = 0,
+	agentWaits,
+	revealFails,
 }: TopicsFixtureOptions = {}): TopicsFixture {
 	const now = Date.now()
 	const details = scenario === 'topics' ? topicDetailFixtures(now) : []
+	const waiting = agentWaits
+		? details.find(item => item.slug === 'udrzba')?.live.worktrees.find(item => item.column === 'Human')
+		: undefined
+	if (waiting) {
+		waiting.terminal = agentWaits === 'no-terminal' ? null : { profile: 'default', id: 'term-p6-design' }
+		waiting.message =
+			agentWaits === 'message'
+				? { text: WAITING_AGENT_MESSAGE, clipped: false }
+				: agentWaits === 'long'
+					? { text: `${LONG_PREAMBLE.split('\n').slice(-4).join('\n')}\n\n${WAITING_AGENT_MESSAGE}`, clipped: true }
+					: null
+	}
 	const listeners = new Set<() => void>()
 	const snapshot = () => ({ topics: details.map(summaryOf), observedAt: new Date(now - 20_000).toISOString() })
 	let state: TopicsBridgeState =
@@ -734,6 +778,7 @@ export function createTopicsFixture({
 		for (const listener of listeners) listener()
 	}
 	const fixture: TopicsFixture = {
+		reveals: [],
 		answers: [],
 		statusChanges: [],
 		snoozes: [],
@@ -781,6 +826,10 @@ export function createTopicsFixture({
 			open: async url => {
 				fixture.opened.push(url)
 				return { data: true }
+			},
+			reveal: async terminal => {
+				fixture.reveals.push(terminal)
+				return revealFails ? { ok: false, detail: revealFails } : { ok: true }
 			},
 			setStatus: async (slug, status, from): Promise<HelmResult<TopicDetail>> => {
 				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))

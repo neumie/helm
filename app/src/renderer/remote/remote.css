@@ -2569,6 +2569,9 @@ body.remote-page {
 	border-collapse: collapse;
 }
 .remote-topic-md :is(th, td) {
+	/* Not the text's `anywhere`: it lowers a column's min-content and splits words mid-way; a table
+	 * wider than the phone scrolls in its .remote-topic-md-table instead. */
+	overflow-wrap: break-word;
 	padding: 4px 12px 4px 0;
 	text-align: left;
 	vertical-align: top;
@@ -2783,6 +2786,24 @@ a.remote-topic-question-links-label::after {
 	color: var(--text-2);
 	font-size: calc(12px * var(--ui-scale, 1));
 	line-height: 1.5;
+}
+/* Under a worktree whose agent waits for Jakub: its last message, read like a question, and Open Okena. */
+.remote-topic-agent {
+	white-space: normal;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 4px;
+	min-width: 0;
+}
+.remote-topic-agent-message {
+	color: var(--text-0);
+}
+.remote-topic-agent a {
+	align-self: flex-start;
+	min-height: 44px;
+	display: inline-flex;
+	align-items: center;
 }
 .remote-topic-live li,
 .remote-topic-events li {

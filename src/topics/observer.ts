@@ -13,14 +13,17 @@ import { promisify } from 'node:util'
 import type { DB } from '../db/client.js'
 import type { TaskProvider } from '../providers/provider.js'
 import { log } from '../util/logger.js'
+import { type ClaudeTerminalReader, createClaudeTerminalReader } from './claude-session.js'
 import {
 	EMPTY_TOPIC_LIVE,
 	type Topic,
+	type TopicAgentMessage,
 	type TopicLink,
 	type TopicLive,
 	type TopicPullRequest,
 	type TopicTask,
 	type TopicWorktree,
+	agentMessageExcerpt,
 	branchLinkMatches,
 	columnTurn,
 	parseBranchLink,
@@ -48,6 +51,13 @@ export interface ObservedWorktree {
 	working: boolean
 	/** The name of its working agent's terminal (else of its first named terminal), '' when none. */
 	agent: string
+	/** The Okena profile it is in (absent: older fixtures; no terminal link then). */
+	profile?: string
+	/**
+	 * Its live terminals where an agent may be, best first: one an agent works in, then those with an
+	 * agent lifecycle, then the rest (at most `AGENT_TERMINALS_MAX`). The first is "its terminal".
+	 */
+	terminals?: readonly string[]
 	/** Pull requests Okena saw its agents open (claude_pr_links of its terminals). */
 	pullRequests: string[]
 }
@@ -58,9 +68,17 @@ export interface ObservedPullRequest {
 	draft: boolean
 }
 
+/**
+ * A terminal's last agent message: its text, `null` when it has none (no assistant message yet, or the
+ * terminal is not a Claude pane Okena knows). Throws when Okena could not be read.
+ */
+export type AgentMessageReader = (profile: string, terminalId: string) => Promise<string | null>
+
 export interface TopicsObserverDeps {
 	/** Every Okena worktree/project across Okena profiles; throws when Okena cannot be read at all. */
 	worktrees?(): Promise<ObservedWorktree[]>
+	/** The last agent message in an Okena terminal (default: Okena's Claude Remote transcript). */
+	agentMessage?: AgentMessageReader
 	pullRequest?(url: string): Promise<ObservedPullRequest | null>
 	task?(id: string): Promise<{ title: string; status: string } | null>
 	/** The `origin` remote URL of a checkout, null when it has none (default: `git config`). */
@@ -85,6 +103,10 @@ const PRS_PER_TOPIC = 12
 const REMOTE_TTL_MS = 10 * 60_000
 /** At most this many `git config` reads per tick (the rest keep their cached or folder names). */
 const REMOTE_CALLS_PER_TICK = 16
+/** At most this many transcript reads per tick (the rest keep what the last read said). */
+const MESSAGE_CALLS_PER_TICK = 8
+/** A worktree's terminals tried for its agent's message, best first. */
+export const AGENT_TERMINALS_MAX = 3
 
 interface Cached<T> {
 	value: T | null
@@ -104,6 +126,8 @@ export class TopicsObserver {
 	private readonly remotes = new Map<string, Cached<readonly string[]>>()
 	/** Last column seen per worktree key (process memory): a change is a history line. */
 	private readonly columns = new Map<string, string | null>()
+	/** Each waiting worktree's last read message, by worktree key (dropped once it no longer waits). */
+	private readonly messages = new Map<string, TopicAgentMessage | null>()
 	private readonly intervalMs: number
 	private readonly now: () => Date
 	/** Consecutive ticks that could not read Okena (0 = the last one could, or none needed it). */
@@ -207,6 +231,7 @@ export class TopicsObserver {
 		// A `repo:` prefix may name the GitHub repository (owner/repo): read origin only when a link has one.
 		if (links.some(link => link.kind === 'branch' && parseBranchLink(link.ref).repo !== null))
 			worktrees = await this.withRemoteNames(worktrees, at.getTime())
+		const messages = await this.agentMessages(worktrees, links)
 		let prCalls = 0
 		let taskCalls = 0
 		const nowMs = at.getTime()
@@ -216,15 +241,20 @@ export class TopicsObserver {
 			// Okena only matters to a topic that follows branches.
 			const topicUnavailable = globs.length > 0 ? [...unavailable] : unavailable.filter(item => item !== 'Okena')
 			const matched = worktrees.filter(worktree => globs.some(ref => branchLinkMatches(ref, worktree)))
-			const liveWorktrees: TopicWorktree[] = matched.map(worktree => ({
-				name: worktree.name,
-				branch: worktree.branch,
-				repo: worktree.repo,
-				column: worktree.column,
-				columnTurn: columnTurn(worktree.column),
-				working: worktree.working,
-				agent: worktree.agent,
-			}))
+			const liveWorktrees: TopicWorktree[] = matched.map(worktree => {
+				const first = worktree.terminals?.[0]
+				return {
+					name: worktree.name,
+					branch: worktree.branch,
+					repo: worktree.repo,
+					column: worktree.column,
+					columnTurn: columnTurn(worktree.column),
+					working: worktree.working,
+					agent: worktree.agent,
+					terminal: worktree.profile && first ? { profile: worktree.profile, id: first } : null,
+					...(waitsForJakub(worktree) ? { message: messages.get(worktree.key) ?? null } : {}),
+				}
+			})
 			for (const worktree of matched) this.observeWorktree(topicId, worktree, at)
 
 			const prUrls = [
@@ -309,6 +339,49 @@ export class TopicsObserver {
 		this.lastObservedAt = at.toISOString()
 	}
 
+	/**
+	 * The last agent message of each worktree some topic follows that waits for Jakub (bounded reads per
+	 * tick; the rest keep their last read, a worktree not read yet has none). Never throws.
+	 */
+	private async agentMessages(
+		worktrees: readonly ObservedWorktree[],
+		links: readonly TopicLink[],
+	): Promise<Map<string, TopicAgentMessage | null>> {
+		const globs = links.filter(link => link.kind === 'branch').map(link => link.ref)
+		const waiting = worktrees.filter(
+			worktree => waitsForJakub(worktree) && globs.some(ref => branchLinkMatches(ref, worktree)),
+		)
+		const keys = new Set(waiting.map(worktree => worktree.key))
+		for (const key of [...this.messages.keys()]) if (!keys.has(key)) this.messages.delete(key)
+		const read = this.deps.agentMessage ?? readAgentMessage
+		let calls = 0
+		// Not read yet first, so a worktree that just moved to Human gets its message this tick.
+		const order = [...waiting].sort((a, b) => Number(this.messages.has(a.key)) - Number(this.messages.has(b.key)))
+		for (const worktree of order) {
+			if (!worktree.profile || !worktree.terminals?.length) {
+				this.messages.set(worktree.key, null)
+				continue
+			}
+			let message: TopicAgentMessage | null = null
+			let answered = false
+			for (const terminal of worktree.terminals.slice(0, AGENT_TERMINALS_MAX)) {
+				if (calls >= MESSAGE_CALLS_PER_TICK) break
+				calls += 1
+				try {
+					const text = await read(worktree.profile, terminal)
+					answered = true
+					message = text === null ? null : agentMessageExcerpt(text)
+					if (message) break
+				} catch {
+					// Unreadable this time: the next terminal, else the last read stays.
+				}
+			}
+			if (answered) this.messages.set(worktree.key, message)
+			else if (!this.messages.has(worktree.key) && calls < MESSAGE_CALLS_PER_TICK) this.messages.set(worktree.key, null)
+		}
+		return this.messages
+	}
+
 	/** Each worktree's repository names plus `owner/repo` and `repo` from its checkout's origin (cached, bounded). */
 	private async withRemoteNames(worktrees: ObservedWorktree[], nowMs: number): Promise<ObservedWorktree[]> {
 		let calls = 0
@@ -391,6 +464,52 @@ export class TopicsObserver {
 				at,
 			)
 	}
+}
+
+/** It sits in a column that means Jakub (Human) and no agent works in it: its agent waits for him. */
+export function waitsForJakub(worktree: Pick<ObservedWorktree, 'column' | 'working'>): boolean {
+	return columnTurn(worktree.column) === 'jakub' && !worktree.working
+}
+
+/**
+ * Pure: the text of the last assistant entry of an Okena Claude Remote transcript page (the first page
+ * is the session's end), null when it has none. Odd shapes are skipped, never guessed.
+ */
+export function lastAssistantText(page: unknown): string | null {
+	const entries = record(page)?.entries
+	if (!Array.isArray(entries)) return null
+	for (let index = entries.length - 1; index >= 0; index -= 1) {
+		const entry = record(entries[index])
+		if (entry?.kind === 'assistant' && typeof entry.text === 'string' && entry.text.trim() !== '') return entry.text
+	}
+	return null
+}
+
+let claudeTerminals: ClaudeTerminalReader | null = null
+
+/**
+ * A terminal's last agent message, read-only: Okena's Claude Remote transcript first (404 = Okena knows no
+ * Claude there), else Claude Code's own transcript of the session running in that terminal
+ * (`claude-session.ts`: exact pid + `OKENA_TERMINAL_ID` identity; Okena lists only sessions whose hooks
+ * reach it). Throws only when neither could be read and Okena failed.
+ */
+export async function readAgentMessage(profile: string, terminalId: string): Promise<string | null> {
+	// Dynamic import: core code never hard-imports an extension.
+	const { OkenaClient } = await import('../extensions/okena/client.js')
+	let okenaFailure: unknown = null
+	try {
+		const page = await new OkenaClient(okenaBaseDir())
+			.forProfile(profile)
+			.getClaudeTranscript(terminalId, {}, { timeoutMs: 4000, maxBytes: 4 * 1024 * 1024 })
+		const text = lastAssistantText(page)
+		if (text !== null) return text
+	} catch (err) {
+		if ((err as { status?: unknown }).status !== 404) okenaFailure = err
+	}
+	claudeTerminals ??= createClaudeTerminalReader()
+	const text = await claudeTerminals.lastMessage(terminalId).catch(() => null)
+	if (text !== null || okenaFailure === null) return text
+	throw okenaFailure
 }
 
 /** The provider read the observer uses for `task` links: title and status only. */
@@ -497,6 +616,12 @@ export function okenaWorktreesFromState(
 			terminals.find(id => record(agents[id])?.lifecycle === 'working' && nameOf(id)) ??
 			terminals.find(id => record(agents[id]) && nameOf(id)) ??
 			terminals.find(id => nameOf(id))
+		const lifecycle = (id: string) => record(agents[id])?.lifecycle
+		const ordered = [
+			...terminals.filter(id => lifecycle(id) === 'working'),
+			...terminals.filter(id => record(agents[id]) && lifecycle(id) !== 'working'),
+			...terminals.filter(id => !record(agents[id])),
+		]
 		const pullRequests: string[] = []
 		for (const terminal of terminals) {
 			const list = prLinks[terminal]
@@ -519,6 +644,8 @@ export function okenaWorktreesFromState(
 			column: status ? (columnNames.get(status) ?? null) : null,
 			working,
 			agent: agentTerminal ? nameOf(agentTerminal) : '',
+			profile,
+			terminals: [...new Set(ordered)].slice(0, AGENT_TERMINALS_MAX),
 			pullRequests: pullRequests.slice(0, 20),
 		})
 	}

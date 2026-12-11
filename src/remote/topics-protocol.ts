@@ -12,6 +12,7 @@
 import { z } from 'zod'
 import { signalAskLinkUrl } from '../signals/contract.js'
 import {
+	AGENT_MESSAGE_LIMITS,
 	TOPIC_EVENT_KINDS,
 	TOPIC_LIMITS,
 	TOPIC_QUESTION_FOR,
@@ -56,6 +57,10 @@ export const TOPICS_DECISIONS_MAX = 60
 export const TOPICS_QUESTIONS_MAX = 60
 export const TOPICS_LIVE_MAX = 30
 export const TOPICS_TEXT_MAX = 300
+/** An agent's last message on the page: `AGENT_MESSAGE_LIMITS.chars` plus a reopened code fence. */
+export const TOPICS_AGENT_MESSAGE_MAX = AGENT_MESSAGE_LIMITS.chars + 300
+/** At most this many waiting worktrees carry their agent's message (the rest say only that it waits). */
+export const TOPICS_AGENT_MESSAGES_MAX = 6
 /** A reference's URL on the wire (the stored cap is 2048: longer ones are left out, never cut). */
 export const TOPICS_URL_MAX = 2048
 
@@ -175,6 +180,15 @@ export const remoteTopicWorktreeSchema = z
 		/** The column means it is Jakub's move. */
 		attention: z.boolean(),
 		working: z.boolean(),
+		/**
+		 * Its agent waits for Jakub (attention, nobody working): its last message as bounded Markdown, null
+		 * when unreadable. Optional: sent only while it waits; older daemons send none.
+		 */
+		message: z
+			.object({ text: line(TOPICS_AGENT_MESSAGE_MAX), clipped: z.boolean() })
+			.strict()
+			.nullable()
+			.optional(),
 	})
 	.strict()
 
@@ -229,6 +243,11 @@ export const remoteTopicDetailSchema = z
 		 * page. Optional: older daemons send none.
 		 */
 		references: z.array(remoteTopicReferenceSchema).max(TOPICS_LIVE_MAX).optional(),
+		/**
+		 * Where the phone opens Okena (`topics.okenaWebUrl`, credential-free http(s)): linked when an agent
+		 * waits. Optional: sent only when set and some agent waits; older daemons send none.
+		 */
+		okenaUrl: line(TOPICS_URL_MAX).optional(),
 	})
 	.strict()
 export type RemoteTopicDetail = z.infer<typeof remoteTopicDetailSchema>

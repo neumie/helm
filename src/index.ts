@@ -208,6 +208,7 @@ async function main() {
 					? c => remoteSignalsAuthorized(c.req.header('Authorization'), remoteSignalsCapability)
 					: undefined,
 				onChanged: () => topicsMirror.changed(),
+				okenaWebUrl: () => config.topics.okenaWebUrl,
 				live: {
 					live: topic => topicsObserver.liveFor(topic),
 					observedAt: () => topicsObserver.observedAt(),

@@ -54,3 +54,16 @@ export const LongStateHighContrast: Story = {
 
 /** Markdown in history and decisions: a note with code, a list and a link; a bold decision. */
 export const MarkdownHistory: Story = { args: { topics: { start: 'topics', open: 'helm-temata' } } }
+
+/**
+ * Údržba on You because its design worktree sits in Okena's Human column (Jakub 2026-12-11: "it must
+ * always say why"): under that worktree in Live, what its agent last said in its terminal as Markdown,
+ * and Show in Okena, which focuses that terminal.
+ */
+export const AgentWaiting: Story = { args: { topics: { start: 'topics', open: 'udrzba', agentWaits: 'message' } } }
+
+/** A long last message: its end (the ask) with a note that the earlier part is in the terminal. */
+export const AgentWaitingLong: Story = { args: { topics: { start: 'topics', open: 'udrzba', agentWaits: 'long' } } }
+
+/** Okena could not give the message: the page still says the agent waits, with Show in Okena. */
+export const AgentWaitingUnread: Story = { args: { topics: { start: 'topics', open: 'udrzba', agentWaits: 'unread' } } }

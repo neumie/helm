@@ -455,6 +455,32 @@
 	color: var(--warn);
 }
 
+/* Under a worktree whose agent waits for Jakub: its last message (read like a question, 13/20) and
+ * Show in Okena. */
+.topics-link-agent {
+	grid-column: 2 / 4;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 4px;
+	min-width: 0;
+}
+
+.topics-link-agent p {
+	margin: 0;
+}
+
+.topics-link-message {
+	color: var(--text-0);
+	font-size: var(--dock-prose-fs, calc(13px * var(--ui-scale)));
+	line-height: var(--dock-prose-lh, calc(20px * var(--ui-scale)));
+}
+
+.topics-inline-btn:disabled {
+	color: var(--dock-dim, var(--text-2));
+	cursor: default;
+}
+
 .topics-timeline {
 	display: flex;
 	flex-direction: column;
