@@ -72,6 +72,9 @@ test('okenaWorktreesFromState: branch, repo, column name, working agent, PRs of 
 		working: true,
 		// The working agent's terminal, control characters dropped; never a pane gone from the layout.
 		agent: 'Údržba  agent',
+		// Where its agent may be: the working one first; "Show in Okena" goes to the first.
+		profile: 'default',
+		terminals: ['t2', 't1'],
 		pullRequests: ['https://github.com/contember/crane/pull/12'],
 	})
 	// A project that is no worktree is its own repository.

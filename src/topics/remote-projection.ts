@@ -17,6 +17,8 @@ import {
 	type RemoteTopicQuestion,
 	type RemoteTopicReference,
 	type RemoteTopicSummary,
+	TOPICS_AGENT_MESSAGES_MAX,
+	TOPICS_AGENT_MESSAGE_MAX,
 	TOPICS_CLOSED_MAX,
 	TOPICS_DECISIONS_MAX,
 	TOPICS_DETAIL_BYTES,
@@ -238,11 +240,26 @@ function optionalText<K extends string>(key: K, value: string): Partial<Record<K
 }
 
 /** `GET /api/topics/remote/:slug`: one topic's page, within `TOPICS_DETAIL_BYTES`. Null for a bad slug. */
-export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): RemoteTopicDetail | null {
+/**
+ * The phone's Okena address: `topics.okenaWebUrl` when it is a credential-free http(s) URL (the same rule as
+ * an ask's links), else none.
+ */
+export function remoteOkenaUrl(value: string | undefined): string | null {
+	const url = value?.trim() ? signalAskLinkUrl(value.trim()) : null
+	return url && url.length <= TOPICS_URL_MAX ? url : null
+}
+
+export function projectRemoteTopicDetail(
+	detail: TopicDetail,
+	now: Date,
+	options: { okenaWebUrl?: string } = {},
+): RemoteTopicDetail | null {
 	const generatedAt = now.toISOString()
 	const summary = projectRemoteTopicSummary(detail, generatedAt)
 	if (summary === null) return null
 	const { questions, worktrees, working, pullRequests, tasks, ...head } = summary
+	// Messages carried so far (TOPICS_AGENT_MESSAGES_MAX): a page about many waiting agents stays bounded.
+	let messages = 0
 	const projected: RemoteTopicDetail = {
 		...head,
 		state: text(detail.state, TOPIC_LIMITS.state),
@@ -261,14 +278,28 @@ export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): Remote
 				source: line(decision.source, TOPIC_LIMITS.source),
 			})),
 		events: projectEvents(detail, generatedAt),
-		worktrees: detail.live.worktrees.slice(0, TOPICS_LIVE_MAX).map(worktree => ({
-			name: line(worktree.name, TOPICS_TEXT_MAX),
-			branch: line(worktree.branch, 255),
-			repo: line(worktree.repo, TOPICS_TEXT_MAX),
-			column: line(worktree.column, 60) || null,
-			attention: columnTurn(worktree.column) === 'jakub',
-			working: worktree.working === true,
-		})),
+		worktrees: detail.live.worktrees.slice(0, TOPICS_LIVE_MAX).map(worktree => {
+			const attention = columnTurn(worktree.column) === 'jakub'
+			const working = worktree.working === true
+			const waits = attention && !working && worktree.message !== undefined
+			let message: { text: string; clipped: boolean } | null = null
+			if (waits && worktree.message && messages < TOPICS_AGENT_MESSAGES_MAX) {
+				const said = text(worktree.message.text, TOPICS_AGENT_MESSAGE_MAX)
+				if (said) {
+					messages += 1
+					message = { text: said, clipped: worktree.message.clipped === true }
+				}
+			}
+			return {
+				name: line(worktree.name, TOPICS_TEXT_MAX),
+				branch: line(worktree.branch, 255),
+				repo: line(worktree.repo, TOPICS_TEXT_MAX),
+				column: line(worktree.column, 60) || null,
+				attention,
+				working,
+				...(waits ? { message } : {}),
+			}
+		}),
 		pullRequests: detail.live.pullRequests
 			.filter(pr => typeof pr.url === 'string' && PULL_REQUEST_URL.test(pr.url) && positive(pr.number))
 			.slice(0, TOPICS_LIVE_MAX)
@@ -290,6 +321,8 @@ export function projectRemoteTopicDetail(detail: TopicDetail, now: Date): Remote
 			.slice(0, UNAVAILABLE_MAX),
 		references: topicReferences(detail.links),
 	}
+	const okenaUrl = remoteOkenaUrl(options.okenaWebUrl)
+	if (okenaUrl && projected.worktrees.some(worktree => worktree.message !== undefined)) projected.okenaUrl = okenaUrl
 	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the topic's last
 	// references and the newest questions' references, then the newest questions (open questions are
 	// what the page is for). Each array entry costs its own bytes plus at most one comma.

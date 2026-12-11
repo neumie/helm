@@ -16,7 +16,14 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { TopicDetail, TopicEvent, TopicQuestion, TopicStatus, TopicSummary } from '../../shared-helm'
+import type {
+	TopicDetail,
+	TopicEvent,
+	TopicQuestion,
+	TopicStatus,
+	TopicSummary,
+	TopicWorktreeTerminal,
+} from '../../shared-helm'
 import { Btn } from '../button'
 import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
@@ -52,7 +59,7 @@ import {
 	topicsByArea,
 	waitingWords,
 } from './model'
-import type { TopicsService } from './services'
+import type { TopicRevealResult, TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
 
 const AGE_TICK_MS = 30_000
@@ -319,22 +326,100 @@ function WorktreeState({ worktree }: { worktree: TopicDetail['live']['worktrees'
 	)
 }
 
+type LiveWorktree = TopicDetail['live']['worktrees'][number]
+
+/** It sits in a column that means Jakub and no agent works in it: its agent waits for him. */
+export function worktreeWaits(worktree: LiveWorktree): boolean {
+	return worktree.columnTurn === 'jakub' && !worktree.working
+}
+
+/**
+ * Under a worktree whose agent waits for Jakub: what the agent last said in its terminal (Markdown, its
+ * end when long), else that it waits; and Show in Okena, which focuses that terminal (never types). The
+ * tile's `You: 1 worktree` always has its reason here.
+ */
+function WorktreeAgent({
+	worktree,
+	links,
+	onReveal,
+}: {
+	worktree: LiveWorktree
+	links: TopicLinks
+	onReveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
+}) {
+	const [problem, setProblem] = useState<string | null>(null)
+	const [busy, setBusy] = useState(false)
+	const message = worktree.message ?? null
+	const terminal = worktree.terminal ?? null
+	const reveal = async () => {
+		if (!terminal || busy) return
+		setBusy(true)
+		setProblem(null)
+		const result = await onReveal(terminal)
+		setBusy(false)
+		setProblem(result.ok ? (result.note ?? null) : result.detail)
+	}
+	return (
+		<div className="topics-link-agent">
+			{message ? (
+				<>
+					{message.clipped ? <p className="topics-dim">… earlier part in the terminal</p> : null}
+					<TopicText text={message.text} className={`${MD} topics-link-message`} links={links} />
+				</>
+			) : (
+				<p className="topics-link-message">
+					{terminal ? 'The agent is waiting for you: open its terminal.' : 'The agent is waiting for you in Okena.'}
+				</p>
+			)}
+			{terminal ? (
+				<p className="topics-link-actions">
+					<button type="button" className="topics-inline-btn" disabled={busy} onClick={() => void reveal()}>
+						Show in Okena
+					</button>
+					{problem ? (
+						<output className="topics-dim">
+							{' · '}
+							{problem}
+						</output>
+					) : null}
+				</p>
+			) : null}
+		</div>
+	)
+}
+
 function liveCount(detail: TopicDetail): number {
 	return detail.live.worktrees.length + detail.live.pullRequests.length + detail.live.tasks.length
 }
 
-function LiveList({ detail, onOpen }: { detail: TopicDetail; onOpen(url: string): void }) {
+function LiveList({
+	detail,
+	onOpen,
+	links,
+	onReveal,
+}: {
+	detail: TopicDetail
+	onOpen(url: string): void
+	links: TopicLinks
+	onReveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
+}) {
 	const { worktrees, pullRequests, tasks } = detail.live
 	const rows: ReactNode[] = []
 	for (const worktree of worktrees)
 		rows.push(
-			<li key={`w-${worktree.branch}-${worktree.name}`} className="topics-link" data-kind="worktree">
+			<li
+				key={`w-${worktree.branch}-${worktree.name}`}
+				className="topics-link"
+				data-kind="worktree"
+				data-waits={worktreeWaits(worktree) ? 'true' : undefined}
+			>
 				<span className="topics-link-glyph" aria-hidden="true">
 					⎇
 				</span>
 				<span className="topics-link-label">{worktree.name}</span>
 				<WorktreeState worktree={worktree} />
 				<span className="topics-link-detail">{[worktree.repo, worktree.branch].filter(Boolean).join(' · ')}</span>
+				{worktreeWaits(worktree) ? <WorktreeAgent worktree={worktree} links={links} onReveal={onReveal} /> : null}
 			</li>,
 		)
 	for (const pr of pullRequests)
@@ -550,6 +635,7 @@ function TopicPage({
 	)
 	// Links in topic text go to main like the pull request links (TopicsMain.open checks them again).
 	const links = useMemo<TopicLinks>(() => ({ open }), [open])
+	const reveal = useCallback((terminal: TopicWorktreeTerminal) => service.reveal(terminal), [service])
 	// What waits on Jakub and what is live is the page (§9 ruling 136): a section only when it has something. The
 	// topic's references (web links, meetings, vault documents) follow For you, as on the phone.
 	const forYou = shown ? openQuestions(shown, 'jakub') : []
@@ -578,7 +664,7 @@ function TopicPage({
 	const liveSection =
 		shown && live ? (
 			<Section key="live" title="Live" count={liveCount(shown)}>
-				<LiveList detail={shown} onOpen={open} />
+				<LiveList detail={shown} onOpen={open} links={links} onReveal={reveal} />
 			</Section>
 		) : null
 	const decisionsSection =

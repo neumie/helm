@@ -322,3 +322,31 @@ test('topics waiting on others close their own area under a dim label and say on
 	await page.setViewportSize(NARROW)
 	await noHorizontalScroll(page)
 })
+
+test('a worktree in Human says why on the phone: its agent’s last message as Markdown and Open Okena', async ({
+	page,
+}) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('agent-waiting'))
+	const topic = page.getByRole('region', { name: 'Topics' }).getByRole('region', { name: UDRZBA })
+	const live = topic.getByRole('region', { name: 'Live' })
+	const agent = live.locator('.remote-topic-agent')
+	await expect(agent).toHaveCount(1)
+	await expect(agent.locator('table tr')).toHaveCount(4)
+	await expect(agent.locator('strong')).toHaveText('Doporučuji B')
+	const okena = agent.getByRole('link', { name: 'Open Okena' })
+	await expect(okena).toHaveAttribute('href', 'https://okena.example.ts.net:8443/')
+	await expect(okena).toHaveAttribute('target', '_blank')
+	await expect(okena).toHaveAttribute('rel', 'noopener noreferrer')
+	expect((await okena.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
+	await noHorizontalScroll(page)
+	await page.screenshot({ path: test.info().outputPath('agent-waiting.png'), fullPage: true })
+	// Unread and no Okena address: it still says the agent waits.
+	await page.goto(story('agent-waiting-unread'))
+	const unread = page
+		.getByRole('region', { name: 'Topics' })
+		.getByRole('region', { name: UDRZBA })
+		.locator('.remote-topic-agent')
+	await expect(unread).toHaveText('The agent is waiting for you: open its terminal.')
+	await expect(unread.getByRole('link')).toHaveCount(0)
+})

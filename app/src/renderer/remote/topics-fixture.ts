@@ -9,7 +9,7 @@ import type {
 } from '../../../../src/remote/topics-protocol.js'
 import type { TopicDetail } from '../../shared-helm'
 import { snoozeDay, tileCounts } from '../topics/model.js'
-import { topicDetailFixtures } from '../topics/topics-fixtures.js'
+import { WAITING_AGENT_MESSAGE, topicDetailFixtures } from '../topics/topics-fixtures.js'
 import { RemoteTopicsError, type RemoteTransport } from './transport.js'
 
 export interface TopicsFixtureOptions {
@@ -22,6 +22,13 @@ export interface TopicsFixtureOptions {
 	stale?: boolean
 	/** The next answer applies but its response is lost. */
 	unknown?: boolean
+	/**
+	 * Údržba's Human worktree with its agent waiting (as the desktop fixture): `message` its last message,
+	 * `unread` none could be read. Without `okenaUrl` the page has no Open Okena link.
+	 */
+	agentWaits?: 'message' | 'unread'
+	/** The host's `topics.okenaWebUrl`. */
+	okenaUrl?: string
 }
 
 export interface TopicsFixtureAnswer {
@@ -56,7 +63,7 @@ function summary(detail: TopicDetail): RemoteTopicSummary {
 	}
 }
 
-function detailOf(detail: TopicDetail): RemoteTopicDetail {
+function detailOf(detail: TopicDetail, okenaUrl?: string): RemoteTopicDetail {
 	const head = summary(detail)
 	return {
 		slug: head.slug,
@@ -111,6 +118,7 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 			column: worktree.column,
 			attention: worktree.columnTurn === 'jakub',
 			working: worktree.working,
+			...(worktree.message !== undefined ? { message: worktree.message } : {}),
 		})),
 		pullRequests: detail.live.pullRequests
 			.filter(pr => PULL_REQUEST.test(pr.url))
@@ -127,6 +135,7 @@ function detailOf(detail: TopicDetail): RemoteTopicDetail {
 		references: detail.links
 			.filter(link => link.kind === 'url' && WEB.test(link.ref))
 			.map(link => ({ url: link.ref, label: link.label })),
+		...(okenaUrl && detail.live.worktrees.some(worktree => worktree.message !== undefined) ? { okenaUrl } : {}),
 	}
 }
 
@@ -138,6 +147,11 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	const hostEpoch = options.hostEpoch ?? EPOCH
 	const latency = options.latencyMs ?? 150
 	let details = options.empty ? [] : topicDetailFixtures(Date.now())
+	const waiting = options.agentWaits
+		? details.find(item => item.slug === 'udrzba')?.live.worktrees.find(item => item.column === 'Human')
+		: undefined
+	if (waiting)
+		waiting.message = options.agentWaits === 'message' ? { text: WAITING_AGENT_MESSAGE, clipped: false } : null
 	const answers: TopicsFixtureAnswer[] = []
 	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string; until?: string | null }[] = []
 	const next = { stale: options.stale === true, unknown: options.unknown === true }
@@ -188,7 +202,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	}
 	transport.topic = async (slug, signal) => {
 		await wait(signal)
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) } satisfies RemoteTopicResponse
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) } satisfies RemoteTopicResponse
 	}
 	transport.answerTopic = async (slug, questionId, request, signal) => {
 		answers.push({ slug, questionId, text: request.text, hostEpoch: request.hostEpoch })
@@ -238,7 +252,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			next.unknown = false
 			throw new RemoteTopicsError(504, 'unknown')
 		}
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
 	}
 	transport.setTopicStatus = async (slug, request, signal) => {
 		statusChanges.push({
@@ -303,7 +317,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			next.unknown = false
 			throw new RemoteTopicsError(504, 'unknown')
 		}
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug)) }
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
 	}
 	return {
 		answers,

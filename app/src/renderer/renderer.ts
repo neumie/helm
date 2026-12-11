@@ -61,7 +61,7 @@ const column = mountLeftColumn({
 		? {
 				mountTopics: (host: HTMLElement) =>
 					mountTopics(host, {
-						service: createTopicsService(topicsApi),
+						service: createTopicsService(topicsApi, window.helm.agentDock),
 						onOpenSettings: () => openSettings('topics'),
 						onSwitchColumn: view => columnMode.set(view),
 						onLeave: () => focusActiveTerminal(document),

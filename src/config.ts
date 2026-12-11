@@ -64,6 +64,11 @@ export const DEFAULT_SIGNAL_INCLUDE_SENDERS = '*@sentry.io\n*@*.sentry.io\n*@get
 const topicsSchema = z
 	.object({
 		mirrorDir: z.string().default(''),
+		/**
+		 * Where the phone opens Okena (its web client, e.g. published on the tailnet): Helm Remote's topic
+		 * page links an agent that waits for Jakub there. Empty = no link (the page says to open the terminal).
+		 */
+		okenaWebUrl: z.string().default(''),
 	})
 	.default({})
 

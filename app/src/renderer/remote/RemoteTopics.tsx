@@ -414,6 +414,37 @@ function RemoteWorktreeState({ worktree }: { worktree: RemoteTopicDetail['worktr
 	return worktree.column ? <span title={title}> · {worktree.column}</span> : null
 }
 
+/**
+ * Under a worktree whose agent waits for Jakub (sent only while it waits): what the agent last said in its
+ * terminal, else that it waits; and Open Okena (the host's `topics.okenaWebUrl`, Okena's web client) when set.
+ */
+function RemoteWorktreeAgent({
+	worktree,
+	okenaUrl,
+}: {
+	worktree: RemoteTopicDetail['worktrees'][number]
+	okenaUrl: string | undefined
+}) {
+	const message = worktree.message ?? null
+	return (
+		<span className="remote-topic-agent">
+			{message ? (
+				<>
+					{message.clipped ? <span className="remote-topic-dim">… earlier part in the terminal</span> : null}
+					<TopicText text={message.text} className={`${MD} remote-topic-agent-message`} links="anchor" />
+				</>
+			) : (
+				<span className="remote-topic-agent-message">The agent is waiting for you: open its terminal.</span>
+			)}
+			{okenaUrl ? (
+				<a href={okenaUrl} target="_blank" rel="noopener noreferrer">
+					Open Okena
+				</a>
+			) : null}
+		</span>
+	)
+}
+
 function Overview({
 	topic,
 	state,
@@ -536,6 +567,9 @@ function Overview({
 										· {worktree.repo}
 										<RemoteWorktreeState worktree={worktree} />
 									</span>
+									{worktree.message !== undefined ? (
+										<RemoteWorktreeAgent worktree={worktree} okenaUrl={topic.okenaUrl} />
+									) : null}
 								</span>
 							</li>
 						))}

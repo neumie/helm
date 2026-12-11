@@ -1086,6 +1086,24 @@ export interface TopicWorktree {
 	working: boolean
 	/** The name of the terminal its agent works in (Okena), '' when unknown. Older daemons omit it. */
 	agent?: string
+	/** The Okena terminal its agent runs in ("Show in Okena"), null when none. Older daemons omit it. */
+	terminal?: TopicWorktreeTerminal | null
+	/**
+	 * In a column that means Jakub, no agent working: the agent's last message in its terminal (bounded
+	 * Markdown), null when it could not be read. Absent otherwise and from older daemons.
+	 */
+	message?: TopicAgentMessage | null
+}
+
+export interface TopicWorktreeTerminal {
+	profile: string
+	id: string
+}
+
+export interface TopicAgentMessage {
+	text: string
+	/** An earlier part was left out (it is in the terminal). */
+	clipped: boolean
 }
 
 export interface TopicPullRequest {

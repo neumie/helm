@@ -61,6 +61,8 @@ export interface TopicRouteDependencies {
 	 * Remote Topics is not configured (503). docs/remote/topics-v1.md.
 	 */
 	remoteAuthorized?: (c: Context) => boolean
+	/** `topics.okenaWebUrl`: where Helm Remote links an agent that waits for Jakub ('' = no link). Read per request. */
+	okenaWebUrl?: () => string
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 }
@@ -204,7 +206,8 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		const topic = store().get(slug)
 		return topic && topic.slug === slug ? topic : null
 	}
-	const remoteDetail = (topic: Topic, at: Date) => projectRemoteTopicDetail(detail(topic), at)
+	const remoteDetail = (topic: Topic, at: Date) =>
+		projectRemoteTopicDetail(detail(topic), at, { okenaWebUrl: deps?.okenaWebUrl?.() ?? '' })
 
 	routes.get('/remote', c => {
 		const refused = remoteRefused(c)

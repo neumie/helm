@@ -264,6 +264,92 @@ export interface TopicWorktree {
 	working: boolean
 	/** The name of the terminal its agent works in (Okena), '' when unknown. Older daemons omit it. */
 	agent?: string
+	/**
+	 * The Okena terminal its agent runs in, where "Show in Okena" goes (Okena profile + terminal id),
+	 * null when it has none. Older daemons omit it.
+	 */
+	terminal?: TopicWorktreeTerminal | null
+	/**
+	 * While it sits in a column that means Jakub and no agent works in it: the agent's last message in
+	 * its terminal (Okena Claude Remote transcript), so the page says what the agent waits for. Null when
+	 * it could not be read (not a Claude pane, Okena unreachable, nothing said yet): the page still says
+	 * the agent waits and links the terminal. Absent otherwise and from older daemons.
+	 */
+	message?: TopicAgentMessage | null
+}
+
+export interface TopicWorktreeTerminal {
+	/** Okena profile id. */
+	profile: string
+	/** Okena terminal id. */
+	id: string
+}
+
+/** An agent's last message, as Markdown (untrusted agent text), its end kept within `AGENT_MESSAGE_LIMITS`. */
+export interface TopicAgentMessage {
+	text: string
+	/** An earlier part was left out (it is in the terminal). */
+	clipped: boolean
+}
+
+/**
+ * How much of an agent's last message a topic page shows: its end (where an agent says what it needs),
+ * whole paragraphs where they fit.
+ */
+export const AGENT_MESSAGE_LIMITS = { chars: 1500, lines: 24 } as const
+
+/**
+ * Pure: the end of an agent's message within `AGENT_MESSAGE_LIMITS`, null when it says nothing. Controls
+ * (but tab and newline) are dropped; whole lines are kept, starting at a paragraph where one fits (so a
+ * table or list is never cut in its middle unless it alone is too long); a start inside a fenced code
+ * block reopens the fence.
+ */
+export function agentMessageExcerpt(raw: string): TopicAgentMessage | null {
+	const plain = Array.from(raw.replace(/\r\n?/g, '\n'), char => {
+		const code = char.codePointAt(0) ?? 0
+		if (char === '\n' || char === '\t') return char
+		return code < 0x20 || (code >= 0x7f && code <= 0x9f) || /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(char)
+			? ''
+			: char
+	}).join('')
+	const text = plain.replace(/\n{3,}/g, '\n\n').trim()
+	if (text === '') return null
+	const { chars, lines: maxLines } = AGENT_MESSAGE_LIMITS
+	const lines = text.split('\n')
+	if (text.length <= chars && lines.length <= maxLines) return { text, clipped: false }
+	// The first line from which the rest fits.
+	let start = lines.length
+	let size = 0
+	while (start > 0) {
+		const next = size + (lines[start - 1] ?? '').length + 1
+		if (next > chars || lines.length - (start - 1) > maxLines) break
+		size = next
+		start -= 1
+	}
+	if (start === lines.length) {
+		// One last line longer than the whole bound: its end, from a word.
+		const last = lines.at(-1) ?? ''
+		const tail = last.slice(last.length - chars + 1)
+		const space = tail.indexOf(' ')
+		return { text: space > 0 && space < 80 ? tail.slice(space + 1) : tail, clipped: true }
+	}
+	// Start at a paragraph when one begins within what fits, and never with blank lines.
+	if ((lines[start - 1] ?? '').trim() !== '') {
+		const blank = lines.findIndex((line, index) => index >= start && index < lines.length - 1 && line.trim() === '')
+		if (blank !== -1) start = blank + 1
+	}
+	while (start < lines.length - 1 && (lines[start] ?? '').trim() === '') start += 1
+	const kept = lines.slice(start)
+	// Inside a fenced code block: its opening line goes first again.
+	let fence: { mark: string; size: number; line: string } | null = null
+	for (const line of lines.slice(0, start)) {
+		const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+		const run = match?.[1]
+		if (!run) continue
+		if (fence === null) fence = { mark: run.charAt(0), size: run.length, line: line.trim() }
+		else if (run.charAt(0) === fence.mark && run.length >= fence.size && (match[2] ?? '').trim() === '') fence = null
+	}
+	return { text: (fence ? [fence.line, ...kept] : kept).join('\n'), clipped: true }
 }
 
 export interface TopicPullRequest {

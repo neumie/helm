@@ -490,7 +490,7 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 			id: 'topics',
 			title: 'Topics',
 			description:
-				'Helm writes one read-only Markdown file per topic into this folder (for example a folder in your Obsidian vault). Empty = no mirror. Files Helm did not write are never overwritten.',
+				'Helm writes one read-only Markdown file per topic into this folder (for example a folder in your Obsidian vault). Empty = no mirror. Files Helm did not write are never overwritten. Okena on the phone: the web address Helm Remote links when an agent waits for you (Okena’s web client); empty = no link.',
 			controls: [
 				{
 					type: 'field',
@@ -498,6 +498,13 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 					label: 'Mirror folder',
 					input: 'text',
 					placeholder: '/Users/you/vault/Topics',
+				},
+				{
+					type: 'field',
+					path: ['topics', 'okenaWebUrl'],
+					label: 'Okena on the phone',
+					input: 'text',
+					placeholder: 'https://your-mac.your-tailnet.ts.net:8443/',
 				},
 			],
 		},

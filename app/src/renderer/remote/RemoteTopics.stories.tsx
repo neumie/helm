@@ -26,7 +26,11 @@ function Harness({
 	stale = false,
 	unknown = false,
 	production = false,
+	agentWaits,
+	okenaUrl,
 }: {
+	agentWaits?: TopicsFixtureOptions['agentWaits']
+	okenaUrl?: string
 	/** Mount as production does, with no destination: Remote opens on Topics when the host offers it. */
 	production?: boolean
 	destination?: RemoteDestination
@@ -39,7 +43,15 @@ function Harness({
 }) {
 	const [state] = useState(() => {
 		const fixture = createRemoteFixture()
-		const options: TopicsFixtureOptions = { readOnly, unsupported, empty, stale, unknown }
+		const options: TopicsFixtureOptions = {
+			readOnly,
+			unsupported,
+			empty,
+			stale,
+			unknown,
+			...(agentWaits ? { agentWaits } : {}),
+			...(okenaUrl ? { okenaUrl } : {}),
+		}
 		const topics = fixture.enableTopics(options)
 		window.__remoteTopicsFixture = topics
 		return { fixture, topics }
@@ -99,5 +111,19 @@ export const LongStateWide: Story = { args: { topic: 'topics-vznik' } }
 /** Markdown in history (Overview / History switch) and decisions. */
 export const MarkdownHistory: Story = {
 	args: { topic: 'helm-temata' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}
+
+/**
+ * Údržba on You because its design worktree sits in Okena's Human column: under it in Live, what its
+ * agent last said (Markdown) and Open Okena (the host's `topics.okenaWebUrl`, Okena's web client).
+ */
+export const AgentWaiting: Story = {
+	args: { topic: 'udrzba', agentWaits: 'message', okenaUrl: 'https://okena.example.ts.net:8443/' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}
+/** Okena could not give the message, and no Okena address is set: the page still says the agent waits. */
+export const AgentWaitingUnread: Story = {
+	args: { topic: 'udrzba', agentWaits: 'unread' },
 	globals: { viewport: { value: 'mobile2', isRotated: false } },
 }
