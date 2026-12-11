@@ -79,23 +79,36 @@ test('a launch with no agent session keeps Claude and Anthropic configuration', 
 	assert.deepEqual(withoutAgentSessionEnv(env), env)
 })
 
-test('session identity alone is dropped even without the rest, and marks the launch', () => {
+test("an agent's own marker is dropped and proves the launch", () => {
 	for (const key of [
 		'CLAUDECODE',
 		'CLAUDE_CODE_SESSION_ID',
+		'CLAUDE_CODE_BRIDGE_SESSION_ID',
+		'AI_AGENT',
 		'CODEX_THREAD_ID',
 		'PI_CODING_AGENT',
 		'PI_SUBAGENT_CHILD',
-		'OKENA_TERMINAL_ID',
-		'OKENA_SOMETHING_NEW',
-		'HELM_CLAUDE_REMOTE_TOKEN',
-		'HELM_REMOTE_TERMINAL_ID',
-		'HELM_TERMINAL_AGENT_STATUS',
 	]) {
-		const env = { ...kept, [key]: '1' }
+		const env = { ...kept, ...userClaudeConfig, [key]: '1' }
 		assert.equal(launchedFromAgentSession(env), true, key)
-		assert.deepEqual(withoutAgentSessionEnv(env), kept, key)
+		assert.deepEqual(withoutAgentSessionEnv(env), { ...kept, GIT_EDITOR: 'vim', BUN_OPTIONS: '--smol' }, key)
 	}
+})
+
+test("a plain Okena or Helm shell loses its terminal's identity but keeps Jakub's configuration", () => {
+	const terminal = {
+		OKENA_TERMINAL_ID: 'pane',
+		OKENA_SOMETHING_NEW: 'x',
+		HELM_CLAUDE_REMOTE_TOKEN: 'v1.p.t.mac',
+		HELM_REMOTE_TERMINAL_ID: 'id',
+		HELM_TERMINAL_AGENT_STATUS: '1',
+	}
+	const env = { ...kept, ...userClaudeConfig, ...terminal }
+	assert.equal(launchedFromAgentSession(env), false)
+	assert.deepEqual(withoutAgentSessionEnv(env), { ...kept, ...userClaudeConfig })
+	// An agent pane's hooks preload is never user configuration.
+	const preload = '--preload=/var/folders/T/okena-default/claude-remote/preload.js'
+	assert.deepEqual(withoutAgentSessionEnv({ ...kept, BUN_OPTIONS: preload }), kept)
 })
 
 test('after an agent launch, new CLAUDE_CODE_* names and Pi/Codex child settings go too', () => {

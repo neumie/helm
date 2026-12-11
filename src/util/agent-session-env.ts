@@ -10,18 +10,18 @@
  * (BRIDGE_SESSION_ID, CHILD_NOTES_DIR, …), and a name list missed them.
  *
  * Two tiers, because some of these names are also user configuration:
- * - Session identity is dropped always: no user sets `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID` or an
- *   `OKENA_*` pane id on purpose.
- * - Everything else (the rest of `CLAUDE_CODE_*`, `ANTHROPIC_BASE_URL`/`_AUTH_TOKEN`, `GIT_EDITOR=true`,
- *   Codex's proxy, an agent pane's Bun preload, …) is dropped only when the environment carries
- *   session identity, i.e. an agent launched this process. A Helm opened from the Dock, or a daemon
- *   started from Jakub's own shell, keeps `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_OAUTH_TOKEN` or a
- *   gateway `ANTHROPIC_BASE_URL` set through `launchctl setenv` or an rc file.
+ * - Identity is dropped always: no user sets `CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, an `OKENA_*` pane
+ *   id or a Helm terminal's hub token on purpose. Only an agent's own markers (not a terminal's: every
+ *   one of Jakub's shells runs in an Okena or Helm terminal) prove that an agent launched this process.
+ * - A session's settings for its children (the rest of `CLAUDE_CODE_*`, `ANTHROPIC_BASE_URL`/`_AUTH_TOKEN`,
+ *   `GIT_EDITOR=true`, Codex's proxy, …) go only with that proof. A Helm opened from the Dock, or a
+ *   daemon started from Jakub's own shell, keeps `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_OAUTH_TOKEN` or
+ *   a gateway `ANTHROPIC_BASE_URL` set through `launchctl setenv` or an rc file.
  * Pure: no imports, shared by the desktop (main + terminals), the daemon and `scripts/start.mjs`.
  */
 
-/** Names a parent session sets to say who it is. Never user configuration; their presence is the evidence. */
-const SESSION_IDENTITY_NAMES = new Set([
+/** An agent's own markers: never user configuration, and their presence proves an agent launch. */
+const AGENT_MARKER_NAMES = new Set([
 	'CLAUDECODE',
 	'CLAUDE_PID',
 	'CLAUDE_JOB_DIR',
@@ -44,14 +44,15 @@ const SESSION_IDENTITY_NAMES = new Set([
 	'PI_SESSION_ID',
 	'PI_SESSION_FILE',
 	'PI_SUBAGENT_CHILD',
-	// A Helm terminal's identity (Electron gives each terminal its own again; see terminalEnv in main.ts).
+])
+
+/** A terminal's identity: always dropped (Electron gives each Helm terminal its own again), but no proof of an agent. */
+const TERMINAL_IDENTITY_NAMES = new Set([
 	'HELM_REMOTE_TERMINAL_ID',
 	'HELM_REMOTE_TERMINAL_REGISTRY',
 	'HELM_TERMINAL_AGENT_STATUS',
 ])
-
-/** Prefixes that are only ever a terminal's identity: an Okena pane, a Helm terminal's Claude hub token. */
-const SESSION_IDENTITY_PREFIXES = ['OKENA_', 'HELM_CLAUDE_REMOTE_'] as const
+const TERMINAL_IDENTITY_PREFIXES = ['OKENA_', 'HELM_CLAUDE_REMOTE_'] as const
 
 /** Names a session sets for its children that users may also set themselves: dropped only after an agent launch. */
 const SESSION_CHILD_NAMES = new Set([
@@ -73,32 +74,38 @@ const SESSION_CHILD_NAMES = new Set([
 
 const SESSION_CHILD_PREFIXES = ['CLAUDE_CODE_', 'CODEX_NETWORK_PROXY_'] as const
 
-function isSessionIdentity(key: string): boolean {
-	return SESSION_IDENTITY_NAMES.has(key) || SESSION_IDENTITY_PREFIXES.some(prefix => key.startsWith(prefix))
+function isAgentMarker(key: string): boolean {
+	return AGENT_MARKER_NAMES.has(key)
+}
+
+function isIdentity(key: string, value: string): boolean {
+	if (isAgentMarker(key) || TERMINAL_IDENTITY_NAMES.has(key)) return true
+	if (TERMINAL_IDENTITY_PREFIXES.some(prefix => key.startsWith(prefix))) return true
+	// An agent pane's Claude hooks preload (Okena's or Helm's), never user configuration. Bun fails every
+	// program with `preload not found` once that temp file is gone.
+	return key === 'BUN_OPTIONS' && value.includes('claude-remote')
 }
 
 function isSessionChildSetting(key: string, value: string): boolean {
 	if (SESSION_CHILD_NAMES.has(key) || SESSION_CHILD_PREFIXES.some(prefix => key.startsWith(prefix))) return true
 	// Claude Code's non-interactive editor; a GIT_EDITOR the user chose is kept.
-	if (key === 'GIT_EDITOR') return value === 'true'
-	// An agent pane's Claude hooks preload (Okena's or Helm's). Bun fails every program once that temp file is gone.
-	return key === 'BUN_OPTIONS' && value.includes('claude-remote')
+	return key === 'GIT_EDITOR' && value === 'true'
 }
 
-/** True when this environment was handed down by an agent session (it carries a session's identity). */
+/** True when an agent session launched this process (its environment carries an agent's own marker). */
 export function launchedFromAgentSession(env: Readonly<Record<string, string | undefined>>): boolean {
-	return Object.entries(env).some(([key, value]) => value !== undefined && isSessionIdentity(key))
+	return Object.entries(env).some(([key, value]) => value !== undefined && isAgentMarker(key))
 }
 
 /**
- * A predicate over one environment: drops session identity always, and a session's settings for its
- * children only when `env` itself shows an agent launched this process.
+ * A predicate over one environment: drops identity always, and a session's settings for its children
+ * only when `env` itself shows an agent launched this process.
  */
 export function agentSessionEnvFilter(
 	env: Readonly<Record<string, string | undefined>>,
 ): (key: string, value: string) => boolean {
 	const fromAgent = launchedFromAgentSession(env)
-	return (key, value) => isSessionIdentity(key) || (fromAgent && isSessionChildSetting(key, value))
+	return (key, value) => isIdentity(key, value) || (fromAgent && isSessionChildSetting(key, value))
 }
 
 /** A copy without the parent session's variables (and without unset entries). */
