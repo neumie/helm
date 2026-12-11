@@ -12,6 +12,7 @@ import type {
 	AGENT_DOCK_IPC,
 	AgentDockApi,
 	AgentIntegrationsApi,
+	ExternalTerminalOpen,
 	GraceClose,
 	HelmApi,
 	PtyForeground,
@@ -218,6 +219,10 @@ const api: HelmApi = {
 						),
 					)
 					.catch(() => undefined)
+			}),
+		onExternalOpen: listener =>
+			subscribe<[ExternalTerminalOpen, string]>('terminal-open:open', (terminal, profileToken) => {
+				if (profileToken === sessionProfileToken) listener(terminal)
 			}),
 		groups: {
 			list: () => ipcRenderer.invoke('tab-groups:list', sessionProfileToken) as Promise<TabGroup[]>,

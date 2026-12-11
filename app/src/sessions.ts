@@ -156,10 +156,11 @@ export function socketDirUsable(dir: string = socketDir(), sessionId = 'xxxxxxxx
  *             "needed for apps like less, vim" — this is the post-reattach
  *             repaint mechanism (no ctrl-L injection needed)
  * Extra args after the shell pass through to it: `-l` keeps the login-shell
- * behavior of helm's non-persistent spawn.
+ * behavior of helm's non-persistent spawn. `helm term open` passes
+ * `-l -i -c <command; exec shell -l>` instead (terminal-open-main.ts).
  */
-export function buildSessionArgs(sessionId: string, shell: string): string[] {
-	return ['-A', socketPath(sessionId), '-E', '-r', 'winch', shell, '-l']
+export function buildSessionArgs(sessionId: string, shell: string, shellArgs: readonly string[] = ['-l']): string[] {
+	return ['-A', socketPath(sessionId), '-E', '-r', 'winch', shell, ...shellArgs]
 }
 
 /**

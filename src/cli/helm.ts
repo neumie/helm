@@ -12,6 +12,7 @@ import { runOpenCli } from './open.js'
 import { runReviewCli } from './review.js'
 import { runSignalProcess } from './signal.js'
 import { runSlackProcess } from './slack.js'
+import { runTermCli } from './term.js'
 import { runTopicProcess } from './topic.js'
 
 // Re-exported for existing callers/tests; the helpers live in the side-effect-free daemon-http.ts.
@@ -28,6 +29,7 @@ Commands:
   ingest   File a self-contained task (email, note, …) into a project
   open     Show files read-only in the Helm desktop (helm open FILE…)
   edit     Iterate on a document with your running agent (helm edit FILE)
+  term     Open a terminal in the Helm desktop, running a command (helm term open/ls)
   review   Legacy advanced document-connection commands
   dock     Agent dock: Claude sessions (Okena, Helm terminals) that need you (watch/ls/show)
   signal   Signals: GitHub, Mail and agent asks that want you (ls/show/add/done/set/note/watch/poll)
@@ -328,6 +330,17 @@ switch (command) {
 			)
 			process.exitCode = 1
 		})
+		break
+	case 'term':
+		runTermCli(process.argv.slice(3)).then(
+			code => {
+				process.exitCode = code
+			},
+			error => {
+				console.error(`Error: ${error instanceof Error ? error.message.slice(0, 400) : error}`)
+				process.exitCode = 1
+			},
+		)
 		break
 	case 'dock':
 	case 'signal':

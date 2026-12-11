@@ -16,6 +16,8 @@ export interface NativeReviewControlDependencies {
 	profileId(): string
 	profileToken(): string
 	allowsToken(token: string): boolean
+	/** `helm term open`/`ls`: the desktop's terminal workspace (terminal-open-main.ts). */
+	terminals?: ReviewControlBackend['terminals']
 }
 /** Main-process composition. Incoming CLI paths never reach the renderer. */
 export function createReviewControl(
@@ -47,6 +49,7 @@ export function createReviewControl(
 		current,
 		restore: record => deps.windows.restoreCaller(record),
 		view: (files, signal) => deps.windows.viewFiles(files, signal),
+		...(deps.terminals ? { terminals: deps.terminals } : {}),
 		connect: async command => {
 			const profileId = deps.profileId()
 			const profileToken = deps.profileToken()

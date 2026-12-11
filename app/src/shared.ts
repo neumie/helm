@@ -204,6 +204,15 @@ export interface ScheduledTerminalOpen extends RestoredSession {
 	ptyId: number
 }
 
+/** Main asks the current renderer to restore a session it just made for `helm term open` (terminal-open-main.ts). */
+export interface ExternalTerminalOpen {
+	sessionId: string
+	/** Pinned tab name, like a manual rename; null = follow the shell's title. */
+	customName: string | null
+	/** Select the new tab; otherwise it joins the strip without taking focus. */
+	focus: boolean
+}
+
 export interface SessionsApi {
 	/** Durable ordinary workspaces from the previous run, oldest first. */
 	list(): Promise<RestoredSession[]>
@@ -213,6 +222,8 @@ export interface SessionsApi {
 	placementCommit(command: TerminalPlacementCommitCommand): Promise<TerminalPlacementCommitResult | null>
 	/** Main-only scheduled adoption asks the current token-bound renderer to mount an opaque PTY. */
 	onScheduledOpen(listener: (terminal: ScheduledTerminalOpen) => boolean | Promise<boolean>): () => void
+	/** `helm term open`: restore a fresh session main registered; its own pty:spawn then starts the command. */
+	onExternalOpen(listener: (terminal: ExternalTerminalOpen) => void): () => void
 	/** Profile-token-scoped tab-group metadata and membership mutations. */
 	groups: TabGroupsApi
 	/** Persist the tab title so a restored tab gets its label back. */

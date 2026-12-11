@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { terminalListCommandSchema, terminalOpenCommandSchema } from '../terminal/protocol.js'
 import { reviewRequestSchema } from './request-admission.js'
 
 export const REVIEW_WIRE_BYTES = 512 * 1024
@@ -97,14 +98,19 @@ export const commandSchema = z.discriminatedUnion('action', [
 		.strict(),
 	z.object({ action: z.literal('receipt'), requestId: uuid }).strict(),
 	z.object({ action: z.literal('disconnect') }).strict(),
+	// `helm term` (discovery-token authority, like `view`): only after a hello listed the `terminal` feature.
+	terminalOpenCommandSchema,
+	terminalListCommandSchema,
 ])
 export type ReviewCommand = z.infer<typeof commandSchema>
 /** Every action this host understands; anything else is refused as unknown, never as a generic failure. */
 export const REVIEW_ACTIONS: ReadonlySet<string> = new Set(
 	commandSchema.options.map(option => option.shape.action.value),
 )
-/** Commands a connected caller sends; `hello` and `view` need only the discovery token. */
-export type ReviewCallerCommand = Exclude<ReviewCommand, { action: 'connect' | 'hello' | 'view' }>
+/** Commands that need only the discovery token, never a caller connection. */
+export type ReviewDiscoveryAction = 'connect' | 'hello' | 'view' | 'term-open' | 'term-list'
+/** Commands a connected caller sends; `hello`, `view` and `term-*` need only the discovery token. */
+export type ReviewCallerCommand = Exclude<ReviewCommand, { action: ReviewDiscoveryAction }>
 export const envelopeSchema = z
 	.object({ epoch: uuid, token, id: reviewId.optional(), owner: uuid.optional(), command: commandSchema })
 	.strict()
