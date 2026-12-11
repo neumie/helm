@@ -130,7 +130,8 @@ test('a URL in the title or body opens through main on a click or Enter; the coc
 	await expect(view.detail).toHaveAttribute('data-signal-id', '507')
 	const before = page.url()
 	const title = view.detail.locator('.signals-ask-title .signals-text-link')
-	const body = view.detail.locator('.signals-ask-body .signals-text-link')
+	// The body is Markdown (signal-markdown.ts): its links are the topic text's anchors.
+	const body = view.detail.locator('.signals-ask-body a')
 	await expect(title).toHaveCount(1)
 	await expect(body).toHaveCount(4)
 	await expect(body.nth(1)).toHaveText(
@@ -154,6 +155,42 @@ test('a URL in the title or body opens through main on a click or Enter; the coc
 		opened: true,
 	})
 	await expect(view.detail).toHaveAttribute('data-signal-id', '507')
+	expect(page.url()).toBe(before)
+})
+
+test('an ask written in Markdown reads as Markdown; its row and title are plain words; a labelled link opens through main', async ({
+	page,
+}, testInfo) => {
+	const view = await open(page, 'views-signals-detail--markdown')
+	await expect(view.detail).toHaveAttribute('data-signal-id', '508')
+	const title = view.detail.locator('.signals-ask-title')
+	await expect(title).toHaveText('Servisy před 2. 11.: jak je uzavřít?')
+	const body = view.detail.locator('.signals-ask-body .topics-md')
+	await expect(body.locator('strong').first()).toHaveText('Návrh:')
+	await expect(body.locator('table th')).toHaveText(['', 'Servisy', 'Co udělat'])
+	await expect(body.locator('table tbody tr')).toHaveCount(3)
+	await expect(body.locator('td strong').first()).toHaveText('Nerealizováno')
+	await expect(body.locator('li')).toHaveCount(2)
+	// Raw HTML is text: the `<b>` in the list is a code span, never an element; no image is ever made.
+	await expect(body.locator('li code').first()).toHaveText('<b>')
+	await expect(body.locator('b, img, script')).toHaveCount(0)
+	await expect(body).not.toContainText('**')
+	await expect(body).not.toContainText('|---')
+	// The row shows plain words: the title and the body's first line.
+	await expect(view.row(508)).toContainText('Servisy před 2. 11.: jak je uza')
+	await expect(view.row(508)).not.toContainText('**')
+	await page.screenshot({ path: testInfo.outputPath('desktop-markdown.png') })
+
+	const before = page.url()
+	const link = body.locator('a')
+	await expect(link).toHaveCount(1)
+	await expect(link).toHaveText('PR #640')
+	await expect(link).toHaveAttribute('title', 'https://github.com/neumie/helm/pull/640')
+	await link.click()
+	await expect
+		.poll(async () => (await calls(page))?.openedTextLinks)
+		.toEqual([{ id: 508, url: 'https://github.com/neumie/helm/pull/640', opened: true }])
+	await expect(view.detail).toHaveAttribute('data-signal-id', '508')
 	expect(page.url()).toBe(before)
 })
 

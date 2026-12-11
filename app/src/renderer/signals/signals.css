@@ -713,6 +713,16 @@
 	user-select: text;
 }
 
+/* An agent's body as Markdown (signal-markdown.ts) takes the topic page's look (.topics-md, topics.css):
+ * lists, bold, tables and code laid out as blocks, so the body's pre-wrap stays out of them. */
+.signals-ask-body .topics-md {
+	white-space: normal;
+}
+
+.signals-ask-body .topics-md-plain {
+	white-space: pre-wrap;
+}
+
 /* A URL written in an agent's title or body: the detail links' dim and hover inside the text, underlined
    so it reads as a link there; a click asks main to open it (never a navigation). */
 .signals-text-link {

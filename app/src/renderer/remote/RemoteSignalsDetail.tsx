@@ -1,11 +1,14 @@
 // One Signals thread opened on the phone: a pushed page with Back, the answer capsule at its bottom
-// (D28 A, §9 ruling 126). All agent text is untrusted plain text (never Markdown); the only `href`s
-// are URLs written in it that pass the one link rule (`SignalText`), shown exactly as they open.
+// (D28 A, §9 ruling 126). All agent text is untrusted: its body is bounded Markdown through the shared
+// safe renderer (signals/signal-markdown.ts, the topic page's look), its title plain words; the only
+// `href`s are URLs written in it that pass the one link rule; a link whose label reads as another
+// address stays text, and every link has its address as the tooltip.
 // Every write goes through the one `RemoteSignalsController` admission.
-import { type Ref, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RemoteSignalThread } from '../../../../src/remote/signals-protocol.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
+import { signalMarkdown } from '../signals/signal-markdown.js'
 import { RemoteArrow } from './RemoteArrow.js'
 import { SignalText } from './SignalText.js'
 import {
@@ -92,13 +95,11 @@ function useSignalAnswer(thread: RemoteSignalThread, state: RemoteSignalsState, 
 }
 
 function SignalBody({ thread, reading }: { thread: RemoteSignalThread; reading: boolean }) {
+	const text = thread.body === null ? '' : signalBody(thread.body)
+	// Polls rerender the page; the body is lexed again only when it changes.
+	const body = useMemo(() => signalMarkdown(text, 'remote-topic-md', 'anchor'), [text])
 	if (thread.body === null) return thread.source === 'agent' && reading ? <p className="remote-note">Reading…</p> : null
-	const text = signalBody(thread.body)
-	return text ? (
-		<p className="remote-signal-body">
-			<SignalText text={text} />
-		</p>
-	) : null
+	return body ? <div className="remote-signal-body">{body}</div> : null
 }
 
 function SignalLinks({ thread }: { thread: RemoteSignalThread }) {
@@ -289,7 +290,7 @@ export function RemoteSignalPage({
 					<p className="remote-signal-facts">{signalFacts(thread, now)}</p>
 					<h3 className="remote-signal-title">
 						{thread.source === 'agent' ? (
-							<SignalText text={signalLine(thread.title, 300)} />
+							<SignalText text={signalLine(thread.title, 300)} plain />
 						) : (
 							signalLine(thread.title, 300)
 						)}

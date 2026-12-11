@@ -17,7 +17,6 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { createRoot } from 'react-dom/client'
-import { signalTextParts } from '../../../../src/signals/text-links'
 import type { AgentDockSnapshot } from '../../agent-dock/model'
 import type { SignalOkenaProject } from '../../shared'
 import type { SignalFilteredPage, SignalIncludeResult, SignalMuteResult, SignalThread } from '../../shared-helm'
@@ -59,6 +58,7 @@ import {
 	orderedRows,
 	replyPrompt,
 	sendPrompt,
+	signalHeadline,
 	signalRowView,
 	signalSection,
 	signalSections,
@@ -67,6 +67,7 @@ import {
 	topicQuestionCount,
 } from './model'
 import type { DockService, SignalsService } from './services'
+import { signalMarkdown, signalPlainParts } from './signal-markdown'
 
 /** Re-render ages while nothing else changes. */
 const AGE_TICK_MS = 30_000
@@ -1538,7 +1539,12 @@ function SendFlow({
 				onClose: () => onClose(),
 			})}
 		>
-			<FlowHeader glyph="→" kind="Send to agent" context={`${thread.ref} · ${thread.head}`} onClose={() => onClose()} />
+			<FlowHeader
+				glyph="→"
+				kind="Send to agent"
+				context={`${thread.ref} · ${signalHeadline(thread)}`}
+				onClose={() => onClose()}
+			/>
 			<div className="signals-scroll signals-flow">
 				<span className="signals-field-label">To</span>
 				{matches.length > 0 ? (
@@ -1586,14 +1592,16 @@ function SendFlow({
 }
 
 /**
- * An agent's text with the URLs written in it openable: each is an anchor whose text is exactly its
- * URL, but a click only asks main to open it (`openTextLink`, which re-reads the thread and checks the
- * URL is still a link in it); the anchor never navigates the cockpit, opens a window or drags out.
+ * An agent's title as plain words with the URLs written in it openable (`signalPlainParts`): each is an
+ * anchor whose text is exactly its URL, but a click only asks main to open it (`openTextLink`, which
+ * re-reads the thread and checks the URL is still a link in it); the anchor never navigates the
+ * cockpit, opens a window or drags out.
  */
 function SignalText({ text, onOpen }: { text: string; onOpen(url: string): void }) {
+	const parts = useMemo(() => signalPlainParts(text), [text])
 	return (
 		<>
-			{signalTextParts(text).map((part, index) => {
+			{parts.map((part, index) => {
 				const url = part.url
 				if (url === undefined) return part.text
 				return (
@@ -1616,6 +1624,17 @@ function SignalText({ text, onOpen }: { text: string; onOpen(url: string): void 
 			})}
 		</>
 	)
+}
+
+/**
+ * An agent's body as Markdown (`signalMarkdown`, the topic page's look): lists, bold, tables, code.
+ * Its links are only URLs written in it, handed to main like the title's and never followed.
+ */
+function SignalBody({ text, onOpen }: { text: string; onOpen(url: string): void }) {
+	const open = useRef(onOpen)
+	open.current = onOpen
+	const body = useMemo(() => signalMarkdown(text, 'topics-md', { open: url => open.current(url) }), [text])
+	return <div className="signals-ask-body">{body}</div>
 }
 
 /** An ask's links as plain text lines (never `<a href>`): what opens is exactly what is shown. */
@@ -1829,16 +1848,17 @@ function ReplyFlow({
 			className="signals-flow-keys"
 			onKeyDown={flowKeys({ count: 0, onPick: () => undefined, onSubmit: () => void send(), onClose: () => onClose() })}
 		>
-			<FlowHeader glyph="↩" kind={`Reply to ${thread.ref}`} context={thread.title} onClose={() => onClose()} />
+			<FlowHeader
+				glyph="↩"
+				kind={`Reply to ${thread.ref}`}
+				context={signalHeadline(thread, thread.title)}
+				onClose={() => onClose()}
+			/>
 			<div className="signals-scroll signals-flow">
 				<p className="signals-ask-title">
 					<SignalText text={thread.title} onOpen={openTextLink} />
 				</p>
-				{thread.body ? (
-					<p className="signals-ask-body">
-						<SignalText text={thread.body} onOpen={openTextLink} />
-					</p>
-				) : null}
+				{thread.body ? <SignalBody text={thread.body} onOpen={openTextLink} /> : null}
 				{thread.links.length > 0 ? <AskLinks links={thread.links} /> : null}
 				<label className="signals-prompt">
 					<span className="signals-field-label">Answer</span>
@@ -2207,11 +2227,7 @@ function SignalDetail({
 				<p className="signals-ask-title">
 					<SignalText text={thread.title} onOpen={openTextLink} />
 				</p>
-				{thread.body ? (
-					<p className="signals-ask-body">
-						<SignalText text={thread.body} onOpen={openTextLink} />
-					</p>
-				) : null}
+				{thread.body ? <SignalBody text={thread.body} onOpen={openTextLink} /> : null}
 				<ul className="signals-detail-facts" aria-label="About">
 					{facts.map(line => (
 						<li key={line}>{line}</li>
@@ -2477,7 +2493,12 @@ function LinksFlow({
 				onClose: () => onClose(),
 			})}
 		>
-			<FlowHeader glyph="↗" kind="Open a link" context={`${thread.ref} · ${thread.title}`} onClose={() => onClose()} />
+			<FlowHeader
+				glyph="↗"
+				kind="Open a link"
+				context={`${thread.ref} · ${signalHeadline(thread, thread.title)}`}
+				onClose={() => onClose()}
+			/>
 			<div className="signals-scroll signals-flow">
 				<div className="signals-choices" aria-label="Links">
 					{thread.links.map((link, index) => (
@@ -2617,7 +2638,7 @@ function NewAgentFlow({
 			<FlowHeader
 				glyph="+"
 				kind="New agent in Okena"
-				context={`${thread.ref} · ${thread.head}`}
+				context={`${thread.ref} · ${signalHeadline(thread)}`}
 				onClose={() => onClose()}
 			/>
 			<div className="signals-scroll signals-flow">
