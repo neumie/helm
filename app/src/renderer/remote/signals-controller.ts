@@ -9,6 +9,7 @@ import type {
 	RemoteSignalsResponse,
 } from '../../../../src/remote/signals-protocol.js'
 import { SIGNAL_LIMITS, type SignalKind, signalAskLinkUrl } from '../../../../src/signals/contract.js'
+import { signalBodyPreview, signalPlainText } from '../signals/signal-markdown.js'
 import { RemoteAccessError, RemoteSignalsError, type RemoteTransport } from './transport.js'
 
 // ---------- pure presentation rules ----------
@@ -154,10 +155,19 @@ export function signalBody(text: string): string {
 
 const linkCount = (count: number): string => (count === 1 ? '1 link' : `${count} links`)
 
+/**
+ * A row's title on one line: an agent writes Markdown (`**Servisy:** …`), shown there as plain words;
+ * the whole body renders as Markdown only on the thread's page. Other sources' titles stay as they are.
+ */
+export function signalTitleLine(thread: RemoteSignalThread): string {
+	return signalLine(thread.source === 'agent' ? signalPlainText(thread.title) : thread.title, 300)
+}
+
 /** The dim line under a row's title: an agent thread's preview (and link count), else its head. */
 export function signalPreview(thread: RemoteSignalThread): string | null {
 	if (thread.source === 'agent') {
-		const parts = [thread.preview ? signalLine(thread.preview, 200) : '']
+		const preview = thread.preview ? signalBodyPreview(thread.preview, thread.title) : ''
+		const parts = [preview ? signalLine(preview, 200) : '']
 		if (thread.links.length > 0) parts.push(linkCount(thread.links.length))
 		const text = parts.filter(Boolean).join(' · ')
 		return text === '' ? null : text

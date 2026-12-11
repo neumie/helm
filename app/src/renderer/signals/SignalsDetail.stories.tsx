@@ -40,5 +40,12 @@ export const LongBody: Story = { name: 'Long body', args: { detail: 506 } }
 /** URLs written in the title and body: a click opens one through main; full stops and parentheses stay text. */
 export const TextLinks: Story = { name: 'Text links', args: { detail: 507 } }
 
+/**
+ * An ask the agent wrote in Markdown (the shape of Signals #587): the body renders like topic text —
+ * bold, a table, a list, a labelled link (its address as the tooltip, opened through main) — while
+ * raw HTML stays text. Its row in the list shows the title and the first new line as plain words.
+ */
+export const Markdown: Story = { name: 'Markdown', args: { detail: 508 } }
+
 /** Nothing open: click an agent row (or ↵ on one). */
 export const ClickARow: Story = { name: 'Click a row', args: {} }

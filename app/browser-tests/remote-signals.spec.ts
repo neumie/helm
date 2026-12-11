@@ -291,6 +291,37 @@ test.describe('page', () => {
 		expect(page.url()).toBe(before)
 	})
 
+	test('an ask written in Markdown reads as Markdown on the phone; its row is plain words', async ({
+		page,
+	}, testInfo) => {
+		await page.setViewportSize(NARROW)
+		await page.goto(story('markdown'))
+		const detail = page.locator('[data-signal-detail="121"]')
+		await expect(detail).toBeVisible()
+		await settled(detail)
+		await expect(detail.locator('.remote-signal-title')).toHaveText('Servisy před 2. 11.: jak je uzavřít?')
+		const body = detail.locator('.remote-signal-body .remote-topic-md')
+		await expect(body.locator('table th')).toHaveText(['', 'Servisy', 'Co udělat'])
+		await expect(body.locator('table tbody tr')).toHaveCount(3)
+		await expect(body.locator('td strong').first()).toHaveText('Nerealizováno')
+		await expect(body.locator('li code').first()).toHaveText('<b>')
+		await expect(body.locator('b, img, script')).toHaveCount(0)
+		await expect(body).not.toContainText('**')
+		const link = body.locator('a')
+		await expect(link).toHaveCount(1)
+		await expect(link).toHaveAttribute('href', 'https://github.com/neumie/helm/pull/640')
+		await expect(link).toHaveAttribute('title', 'https://github.com/neumie/helm/pull/640')
+		await expect(link).toHaveAttribute('target', '_blank')
+		await expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+		// A table wider than the phone scrolls inside its own box; the page never scrolls sideways.
+		await noHorizontalScroll(page)
+		await page.screenshot({ path: testInfo.outputPath('markdown-phone.png'), fullPage: true })
+		await page.getByRole('button', { name: 'Back to signals' }).click()
+		const row = page.locator('[data-signal-row="121"]')
+		await expect(row.locator('.remote-signal-row-title')).toHaveText('Servisy před 2. 11.: jak je uzavřít?')
+		await expect(row.locator('.remote-signal-row-preview')).toHaveText(/^16 otevřených servisů\./)
+	})
+
 	test('a long URL in the text wraps inside 320px', async ({ page }, testInfo) => {
 		await page.setViewportSize(NARROW)
 		await page.goto(story('text-links'))

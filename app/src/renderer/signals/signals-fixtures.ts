@@ -23,6 +23,7 @@ import type {
 import { SignalsAskResolver } from '../../signals-ask-resolver'
 import { nextWeekdayMorning } from './model'
 import type { DockService, SignalsService } from './services'
+import { SIGNAL_MARKDOWN_ASK } from './signal-markdown-fixture'
 
 const MINUTE = 60_000
 const iso = (at: number): string => new Date(at).toISOString()
@@ -566,6 +567,33 @@ export function signalTextLinkFixtures(now = Date.now()): SignalThread[] {
 				choices: ['Ano', 'Ne'],
 				links: ['https://github.com/neumie/helm/pull/612'],
 				ago: 3,
+			},
+			now,
+		),
+	]
+}
+
+/**
+ * An ask the agent wrote in Markdown (508): a bold title, a table with bold cells, a list and a labelled
+ * link. The detail renders the body as Markdown (the topic page's look); its row shows plain words.
+ */
+export function signalMarkdownFixtures(now = Date.now()): SignalThread[] {
+	return [
+		thread(
+			{
+				id: 508,
+				threadKey: 'agent:topic-like/servisy',
+				source: 'agent',
+				kind: 'ask',
+				reasons: ['ask'],
+				ref: 'jvs',
+				fullRef: 'jvs',
+				actor: 'jvs',
+				title: SIGNAL_MARKDOWN_ASK.title,
+				head: SIGNAL_MARKDOWN_ASK.title,
+				body: SIGNAL_MARKDOWN_ASK.body,
+				choices: ['a + b + c', 'Jinak'],
+				ago: 2,
 			},
 			now,
 		),

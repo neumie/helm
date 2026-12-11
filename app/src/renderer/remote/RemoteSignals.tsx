@@ -20,6 +20,7 @@ import {
 	signalLine,
 	signalPreview,
 	signalRowAge,
+	signalTitleLine,
 } from './signals-controller.js'
 
 /**
@@ -61,7 +62,7 @@ function useNow(intervalMs: number): number {
 }
 
 function rowLabel(thread: RemoteSignalThread, age: string, done: boolean): string {
-	const parts = [signalLine(thread.ref, 80), signalLine(thread.title, 300)]
+	const parts = [signalLine(thread.ref, 80), signalTitleLine(thread)]
 	if (thread.state === 'new') parts.unshift('New')
 	if (isAgentAnswer(thread)) parts.unshift('Answer')
 	if (done) parts.push(signalDoneWord(thread))
@@ -86,7 +87,7 @@ function SignalRowContent({ thread, now, done }: { thread: RemoteSignalThread; n
 					{signalLine(thread.ref, 80)}
 					{done && <span className="remote-signal-row-reason"> · {signalDoneWord(thread)}</span>}
 				</span>
-				<span className="remote-signal-row-title">{signalLine(thread.title, 300)}</span>
+				<span className="remote-signal-row-title">{signalTitleLine(thread)}</span>
 				{preview && <span className="remote-signal-row-preview">{preview}</span>}
 			</span>
 			<span className="remote-signal-row-age" data-receipt={age.receipt || undefined}>

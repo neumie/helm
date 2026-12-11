@@ -151,6 +151,23 @@ test('urls: only GitHub and Slack archive pages; mail message: links and anythin
 	assert.equal(slack.url, 'https://contember.slack.com/archives/D01/p1732700000000100')
 })
 
+test('an ask whose body opens with its title previews the line after it', () => {
+	const title = '**Servisy před 2. 11.: jak je uzavřít?**'
+	const projected = projectRemoteSignalThread(
+		ask({ id: 612, title, head: title, body: `\n${title}\n\n16 otevřených servisů.` }),
+		NOW.toISOString(),
+	)
+	assert.equal(projected.preview, '16 otevřených servisů.')
+	const other = projectRemoteSignalThread(ask({ id: 613, title, head: title, body: `${title}!\nx` }), NOW.toISOString())
+	assert.equal(other.preview, `${title}!`)
+	// A bold first line under a plain title (or the other way round) is the title too.
+	const plain = projectRemoteSignalThread(
+		ask({ id: 614, title: 'Servisy?', head: 'Servisy?', body: '**Servisy?**\nDál.' }),
+		NOW.toISOString(),
+	)
+	assert.equal(plain.preview, 'Dál.')
+})
+
 test('an ask carries its body, links, choices and preview in the list; an answer only in the single read', () => {
 	const projected = projectRemoteSignalThread(ask({ id: 610 }), NOW.toISOString())
 	remoteSignalThreadSchema.parse(projected)

@@ -29,6 +29,14 @@ export interface SafeMarkdownProfile {
 	mailto?: boolean
 	/** A single line break inside a paragraph renders as a break (GitHub comments); default a space. */
 	breaks?: boolean
+	/**
+	 * Which link destinations become links, replacing the http(s)/mailto rule: the decoded destination
+	 * and the link's label (its source text) in, the href out, or undefined for the label alone. Signals
+	 * use it so only a URL main agrees to open is ever a link (signals/signal-markdown.ts).
+	 */
+	href?(destination: string, label: string): string | undefined
+	/** Each link's destination as its tooltip, so a labelled link never hides where it goes. */
+	linkTitles?: boolean
 }
 
 const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
@@ -140,16 +148,25 @@ export function renderSafeMarkdown(text: string, profile: SafeMarkdownProfile): 
 					break
 				case 'link': {
 					const { links } = profile
-					const href = links === 'text' ? undefined : safeHref(token.href, profile.mailto === true)
+					const href =
+						links === 'text'
+							? undefined
+							: profile.href
+								? profile.href(decode(token.href), decode(token.text))
+								: safeHref(token.href, profile.mailto === true)
+					const title = profile.linkTitles && href ? { title: href } : null
 					if (!href || links === 'text') node = children
 					else if (links === 'anchor')
-						node = createElement('a', { href, target: '_blank', rel: 'noopener noreferrer' }, children)
+						node = createElement('a', { href, ...title, target: '_blank', rel: 'noopener noreferrer' }, children)
 					else {
 						const { open } = links
 						node = createElement(
 							'a',
 							{
 								href,
+								...title,
+								// Never dragged out: a link dropped back on the window would navigate it.
+								draggable: false,
 								// The renderer never follows it: no navigation, no new window (middle click).
 								onClick: (event: MouseEvent) => {
 									event.preventDefault()
@@ -230,5 +247,51 @@ export function renderSafeMarkdown(text: string, profile: SafeMarkdownProfile): 
 		)
 	} catch {
 		return createElement('div', { className: profile.plainClassName }, text.slice(0, MARKDOWN_TEXT_MAX))
+	}
+}
+
+const PLAIN_MAX = 2000
+const PLAIN_TOKENS = 512
+
+/**
+ * The words of Markdown text on one line, its syntax dropped (`**Next:** fix` → `Next: fix`): for
+ * places that show a line of it inside a control or a list row, like a topic tile's next step or a
+ * signal's title. Never HTML: the result is a plain string. Lexing failures or a spent budget fall
+ * back to the text itself.
+ */
+export function markdownPlainText(text: string): string {
+	const bounded = text.slice(0, PLAIN_MAX)
+	let budget = PLAIN_TOKENS
+	const words = (tokens: readonly Token[]): string =>
+		tokens
+			.map(token => {
+				if (--budget <= 0) return ''
+				const nested = 'tokens' in token && Array.isArray(token.tokens) ? token.tokens : null
+				if (token.type === 'list') return words((token as { items: Token[] }).items)
+				if (token.type === 'table') {
+					const table = token as Tokens.Table
+					return words([...table.header, ...table.rows.flat()].flatMap(cell => cell.tokens))
+				}
+				if (nested) return words(nested)
+				if (token.type === 'br' || token.type === 'space' || token.type === 'hr') return ' '
+				if (token.type === 'def') return ''
+				if ('text' in token && typeof token.text === 'string') return token.text
+				return token.raw
+			})
+			.join(' ')
+	try {
+		// The same table-amplification guard as renderSafeMarkdown: table-shaped input stays paragraphs.
+		const lines = bounded.split('\n')
+		const gfm = lines.length <= 256 && lines.every(line => (line.match(/\|/g)?.length ?? 0) <= 24)
+		const plain = words(new Lexer({ gfm }).lex(bounded))
+			.replace(/&(amp|lt|gt|quot|#39);/g, (_, entity: string) =>
+				entity === 'amp' ? '&' : entity === 'lt' ? '<' : entity === 'gt' ? '>' : entity === 'quot' ? '"' : "'",
+			)
+			.replace(/\s+/g, ' ')
+			.replace(/ ([.,:;!?)])/g, '$1')
+			.trim()
+		return budget > 0 ? plain : bounded.replace(/\s+/g, ' ').trim()
+	} catch {
+		return bounded.replace(/\s+/g, ' ').trim()
 	}
 }

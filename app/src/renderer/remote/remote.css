@@ -2013,6 +2013,14 @@ body.remote-page {
 	-webkit-user-select: text;
 	user-select: text;
 }
+/* An agent's body as Markdown (signals/signal-markdown.ts) takes the topic page's look
+ * (.remote-topic-md): its blocks lay out normally, outside the body's pre-wrap. */
+.remote-signal-body .remote-topic-md {
+	white-space: normal;
+}
+.remote-signal-body .remote-topic-md-plain {
+	white-space: pre-wrap;
+}
 .remote-signal-links {
 	display: flex;
 	flex-wrap: wrap;

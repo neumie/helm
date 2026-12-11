@@ -29,6 +29,7 @@ function Harness({
 	omitted = 0,
 	unconfirmed = false,
 	textLinks = false,
+	markdown = false,
 }: {
 	destination?: RemoteDestination
 	thread?: number
@@ -41,6 +42,7 @@ function Harness({
 	omitted?: number
 	unconfirmed?: boolean
 	textLinks?: boolean
+	markdown?: boolean
 }) {
 	const [state] = useState(() => {
 		const fixture = createRemoteFixture()
@@ -54,6 +56,7 @@ function Harness({
 			omitted,
 			unconfirmed,
 			textLinks,
+			markdown,
 		}
 		const signals = fixture.enableSignals(options)
 		window.__remoteSignalsFixture = signals
@@ -113,3 +116,10 @@ export const SessionsWithCount: Story = { args: { destination: 'sessions' } }
  * sentence's full stop and the parentheses stay text, a long URL wraps, a host with no scheme stays text.
  */
 export const TextLinks: Story = { args: { thread: 120, textLinks: true } }
+
+/**
+ * An ask the agent wrote in Markdown (the shape of Signals #587): its page renders the body like topic
+ * text — bold, a table that scrolls sideways when it is wider than the phone, a list, a labelled link —
+ * while raw HTML stays text; its row shows the title and preview as plain words.
+ */
+export const Markdown: Story = { args: { thread: 121, markdown: true } }

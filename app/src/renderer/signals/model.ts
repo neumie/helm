@@ -19,6 +19,7 @@ import type {
 } from '../../shared-helm'
 import { type AgentDelivery, agentDelivery, askDeliveryTarget, fenced, oneLine } from '../../signals-delivery'
 import { agentNames, statusGlyph } from '../agent-dock/presentation'
+import { signalBodyPreview, signalPlainText } from './signal-markdown'
 
 // Delivery to the asking agent is shared with Electron main (signals-remote-replies.ts): one rule, one prompt.
 export {
@@ -670,9 +671,18 @@ export interface SignalRowView {
 
 const linkCount = (count: number): string => (count === 1 ? '1 link' : `${count} links`)
 
-/** The body's first non-empty line and the link count, one plain line. */
+/**
+ * A thread's title or head as a row or header shows it: an agent writes Markdown (`**Servisy:** …`),
+ * shown as plain words there; the whole body renders as Markdown only in the detail. Other sources'
+ * heads (mail subjects, GitHub titles) are not Markdown and stay as they are.
+ */
+export function signalHeadline(thread: SignalThread, text: string = thread.head): string {
+	return thread.source === 'agent' ? signalPlainText(text) : text
+}
+
+/** The body's first line that adds to the title, as plain words, and the link count: one line. */
 function askDetail(thread: SignalThread): string | null {
-	const first = (thread.body ?? '').split('\n').find(line => line.trim() !== '')
+	const first = signalBodyPreview(thread.body ?? '', thread.title)
 	const parts = [first ? oneLine(first, 300) : '', thread.links.length > 0 ? linkCount(thread.links.length) : '']
 	const text = parts.filter(Boolean).join(' · ')
 	return text === '' ? null : text
@@ -696,7 +706,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 		const managing = managingSession(thread, snapshot)
 		return {
 			...base,
-			what: thread.note ?? thread.head,
+			what: thread.note ?? signalHeadline(thread),
 			age: formatAgo(now - time(thread.noteAt ?? thread.lastActivityAt)),
 			agent: thread.managedBy ?? '',
 			agentGlyph: managing ? statusGlyph(managing.session.status) : null,
@@ -708,7 +718,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 	if (section === 'snoozed') {
 		return {
 			...base,
-			what: thread.head,
+			what: signalHeadline(thread),
 			age: snoozeLabel(thread.snoozedUntil, now),
 			agent: '',
 			agentTitle: thread.closedReason ?? undefined,
@@ -718,7 +728,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 		return {
 			...base,
 			doneReason: doneReason(thread),
-			what: thread.head,
+			what: signalHeadline(thread),
 			age: clockTime(time(thread.updatedAt)),
 			agent: '',
 			agentTitle: thread.closedReason ?? undefined,
@@ -729,7 +739,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 		const replied = answered?.how === 'replied'
 		return {
 			...base,
-			what: thread.head,
+			what: signalHeadline(thread),
 			age: answered ? '' : formatAgo(now - time(thread.lastActivityAt)),
 			receipt: answered,
 			// The link count is on the body line; the agent cell names where a delivered answer went.
@@ -746,7 +756,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 	if (receipt && thread.routedAgent) {
 		return {
 			...base,
-			what: thread.head,
+			what: signalHeadline(thread),
 			age: '',
 			receipt,
 			agent: thread.routedAgent,
@@ -757,7 +767,7 @@ export function signalRowView(thread: SignalThread, snapshot: AgentDockSnapshot 
 	const best = matchAgents(thread, snapshot).find(match => match.tier !== null)
 	return {
 		...base,
-		what: thread.head,
+		what: signalHeadline(thread),
 		age: formatAgo(now - time(thread.lastActivityAt)),
 		agent: best ? (best.tier === 'repo' ? `${best.name}?` : best.name) : '',
 		agentTitle: best ? agentHintTitle(best) : undefined,

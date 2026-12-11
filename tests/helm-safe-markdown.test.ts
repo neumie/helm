@@ -147,9 +147,9 @@ test('dock: http(s) links (bare, Markdown, autolink) are anchors that open throu
 		html(node),
 		'<div className="agent-dock-md">' +
 			'<p>Hotovo, na stejném odkazu: ' +
-			'<a href="https://claude.ai/artifact/MC5AvBgNCPmVLe7UrHeQmy" onClick={fn} onAuxClick={fn}>https://claude.ai/artifact/MC5AvBgNCPmVLe7UrHeQmy</a>. ' +
-			'<a href="https://example.com/a" onClick={fn} onAuxClick={fn}>docs</a> ' +
-			'<a href="http://example.org/b" onClick={fn} onAuxClick={fn}>http://example.org/b</a></p>' +
+			'<a href="https://claude.ai/artifact/MC5AvBgNCPmVLe7UrHeQmy" draggable="false" onClick={fn} onAuxClick={fn}>https://claude.ai/artifact/MC5AvBgNCPmVLe7UrHeQmy</a>. ' +
+			'<a href="https://example.com/a" draggable="false" onClick={fn} onAuxClick={fn}>docs</a> ' +
+			'<a href="http://example.org/b" draggable="false" onClick={fn} onAuxClick={fn}>http://example.org/b</a></p>' +
 			'<p>js file mailto:a@b.cz data creds</p>' +
 			'</div>',
 	)

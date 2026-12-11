@@ -7,6 +7,7 @@ import type {
 	RemoteSignalThreadResponse,
 	RemoteSignalsResponse,
 } from '../../../../src/remote/signals-protocol.js'
+import { SIGNAL_MARKDOWN_ASK } from '../signals/signal-markdown-fixture.js'
 import { RemoteSignalsError, type RemoteTransport } from './transport.js'
 
 export interface SignalsFixtureOptions {
@@ -35,6 +36,8 @@ export interface SignalsFixtureOptions {
 	 * ending a sentence, one in parentheses, one too long for a phone line, and a host with no scheme.
 	 */
 	textLinks?: boolean
+	/** An extra ask (id 121) the agent wrote in Markdown: bold, a table, a list and a labelled link. */
+	markdown?: boolean
 	/** Delay of every request, so Sending… is visible (default 150 ms). */
 	latencyMs?: number
 	/** From a phone answer to "typed in" (default 1500 ms). */
@@ -320,6 +323,20 @@ export function signalsFixtureThreads(now: number, options: SignalsFixtureOption
 			].join('\n'),
 			links: ['https://github.com/neumie/helm/pull/612'],
 			choices: ['Ano', 'Ne'],
+			canReply: true,
+		})
+	if (options.markdown)
+		open.unshift({
+			...base(121, now, 1),
+			source: 'agent',
+			kind: 'ask',
+			ref: 'jvs',
+			title: SIGNAL_MARKDOWN_ASK.title,
+			// What the host sends: the body's first line after the title (remote-projection.ts).
+			preview: SIGNAL_MARKDOWN_ASK.body.split('\n')[0] ?? null,
+			body: SIGNAL_MARKDOWN_ASK.body,
+			links: [],
+			choices: ['a + b + c', 'Jinak'],
 			canReply: true,
 		})
 	return [...open, ...done]

@@ -74,7 +74,25 @@ const byActivity = (a: SignalThread, b: SignalThread): number =>
 
 const bytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8')
 
+/**
+ * An agent body without a first line that only repeats its title (agents often open the body with the
+ * title as a bold Markdown line: `**Servisy?**` under the title `Servisy?` or `**Servisy?**`), so a
+ * row's preview shows what the body adds. Emphasis and heading marks are ignored in the comparison.
+ */
+function bodyAfterTitle(body: string, title: string): string {
+	const words = (text: string) =>
+		text
+			.replace(/[*_`~#>]/g, '')
+			.replace(/\s+/g, ' ')
+			.trim()
+	const lines = body.split(/\r\n|[\n\r\u2028\u2029]/)
+	const first = lines.findIndex(line => line.trim() !== '')
+	const line = first >= 0 ? (lines[first] ?? '') : ''
+	return line !== '' && words(line.slice(0, 1000)) === words(title) ? lines.slice(first + 1).join('\n') : body
+}
+
 /** A done thread listed under Done today: done within 24 hours and not closed by muting its sender. */
+
 export function remoteDoneToday(thread: SignalThread, now: Date): boolean {
 	return (
 		thread.state === 'done' &&
@@ -148,7 +166,10 @@ export function projectRemoteSignalThread(
 	const body = withBody
 		? text(thread.body, ask && !options.full ? SIGNAL_LIMITS.askBody : SIGNAL_LIMITS.answerBody)
 		: null
-	const preview = agent && typeof thread.body === 'string' ? excerptLine(thread.body, SIGNALS_PREVIEW_MAX) : ''
+	const preview =
+		agent && typeof thread.body === 'string'
+			? excerptLine(bodyAfterTitle(thread.body, thread.title), SIGNALS_PREVIEW_MAX)
+			: ''
 	const links = agent
 		? thread.links.filter(link => signalAskLinkUrl(link) !== null).slice(0, SIGNAL_LIMITS.askLinks)
 		: []
