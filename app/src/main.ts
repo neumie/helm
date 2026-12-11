@@ -25,6 +25,7 @@ import { REVIEW_NAMESPACE_HELD } from '../../src/document-review/control-server'
 import { PlanWorkspace } from '../../src/plan/workspace'
 import { remoteTerminalEnvironment } from '../../src/remote/terminal-metadata'
 import { scheduledSessionId, scheduledSocketPath } from '../../src/scheduled-runs/session-path'
+import { agentSessionEnvFilter, scrubAgentSessionEnv } from '../../src/util/agent-session-env'
 import { createAgentDockMain } from './agent-dock-main'
 import { agentDockNotifyOptions } from './agent-dock-notify-main'
 import { APP_NAME, macApplicationMenu } from './app-menu'
@@ -189,6 +190,14 @@ function parseWindowSize(): { width: number; height: number } | null {
 	return { width: Number(match[1]), height: Number(match[2]) }
 }
 const windowSizeArg = parseWindowSize()
+
+// Helm restarted from an agent's terminal inherits that agent session's environment (CLAUDE_CODE_*,
+// ANTHROPIC_BASE_URL, OKENA_*, …). Drop it before anything spawns, so terminals, dtach, the okena CLI
+// and every other child start as if Helm had been opened from the Dock (src/util/agent-session-env.ts;
+// a Dock launch keeps its launchctl configuration, only session identity goes).
+const scrubbedAgentEnv = scrubAgentSessionEnv(process.env)
+if (scrubbedAgentEnv.length > 0)
+	console.log(`[helm] dropped the launching agent session's environment: ${scrubbedAgentEnv.join(', ')}`)
 
 // `HELM_SIDE_BY_SIDE=1 … --user-data-dir=<dedicated>` (app/scripts/side-by-side.sh):
 // a worktree dev instance beside the operator's running Helm. Fail closed
@@ -1836,36 +1845,21 @@ interface SpawnArgs {
 // files (nvm hard-errors on npm_config_prefix). Inherited terminal-session
 // identity is the same class of leak: it makes Helm shells restore a parent
 // Terminal.app session. Spawn shells with a scrubbed environment instead.
-/** Session identity Claude Code sets for its children (not user configuration such as CLAUDE_CODE_USE_BEDROCK). */
-const CLAUDE_SESSION_ENV = new Set([
-	'CLAUDECODE',
-	'CLAUDE_PID',
-	'CLAUDE_JOB_DIR',
-	'CLAUDE_CODE_ENTRYPOINT',
-	'CLAUDE_CODE_EXECPATH',
-	'CLAUDE_CODE_SESSION_ID',
-	'CLAUDE_CODE_CHILD_SESSION',
-	'CLAUDE_CODE_SESSION_ATTENDED',
-	'CLAUDE_CODE_MESSAGING_SOCKET',
-	'CLAUDE_CODE_MESSAGING_TOKEN',
-	'CLAUDE_CODE_SSE_PORT',
-	// Codex's session identity: `helm edit` reads it as a provider marker, so a Helm started from Codex must not
-	// label every terminal's agent as Codex.
-	'CODEX_THREAD_ID',
-])
-
 function shellEnv(): Record<string, string> {
 	const env: Record<string, string> = {}
+	const agentSessionEnv = agentSessionEnvFilter(process.env)
 	for (const [key, value] of Object.entries(process.env)) {
 		if (value === undefined) continue
 		if (key.startsWith('npm_') || key.startsWith('BUN_') || key === 'NODE_ENV' || key === 'INIT_CWD') continue
 		// The dev instance's own launch knobs must not leak into Helms/CLIs started from its terminals.
 		if (sideBySideLaunch && (key === SIDE_BY_SIDE_ENV || key === 'HELM_SOCKET_DIR' || key === 'HELM_AGENT_DOCK_DIR'))
 			continue
-		// A Helm started from a Claude Code session (dev instances launched by agents) must not
-		// make its terminals look like that session's children: the Claude hooks preload would
-		// skip every claude there, and `helm dock watch` would register the launcher's session.
-		if (CLAUDE_SESSION_ENV.has(key)) continue
+		// A Helm started from an agent session (Claude Code, Codex, an Okena pane) must not make its
+		// terminals look like that session's children: claude there would run as a child session
+		// (no Remote Control) against the parent's ANTHROPIC_BASE_URL proxy, the Claude hooks preload
+		// would skip it, and `helm dock watch` would register the launcher's session.
+		// main scrubs process.env at startup too; this keeps shells clean whatever set it later.
+		if (agentSessionEnv(key, value)) continue
 		// Inherited terminal-session identity makes every new shell restore and save
 		// the parent Terminal.app/iTerm session. That is slow and wrong for Helm.
 		if (
