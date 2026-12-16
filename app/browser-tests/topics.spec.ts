@@ -580,3 +580,72 @@ test('Brief me off: the icon stays dim, its tooltip and a click say why; nothing
 	// Off never reaches main: nothing is asked.
 	expect(await page.evaluate(() => window.__topicsFixture?.briefs)).toEqual([])
 })
+
+test('readable ids and search: ⌘K from the terminal, ids typed any way, a question number opens its topic at it (§9 ruling 145)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	const search = view.topics.getByRole('searchbox', { name: 'Find a topic' })
+	await expect(search).toHaveAttribute('placeholder', 'Find: HELM·7, Q187 or words')
+	// Every tile and the page header carry the id; every question its number.
+	await expect(view.topics.locator('.topics-tile[data-slug="udrzba"] .topics-id')).toHaveText('JVS·1')
+	await expect(view.topics.locator('.topics-tile[data-slug="topics-vznik"] .topics-id')).toHaveText('HELM·2')
+
+	// ⌘K from the terminal puts the keys in the field.
+	await page.locator('.term-holder.active .xterm-screen').click()
+	await page.keyboard.press('Meta+k')
+	await expect(search).toBeFocused()
+	for (const typed of ['HELM·2', 'helm2', 'helm-2', 'helm 2', 'Helm.2']) {
+		await search.fill(typed)
+		await expect(view.topics.locator('.topics-results .topics-tile').first()).toHaveAttribute(
+			'data-slug',
+			'topics-vznik',
+		)
+	}
+	await search.press('Enter')
+	await expect(view.page.locator('h2')).toHaveText('Jak vznikají témata (Topics)')
+	await expect(view.page.locator('.topics-page-id')).toHaveText('HELM·2')
+	await page.screenshot({ path: test.info().outputPath('topics-search-id.png') })
+
+	// A question number: its topic, the question marked on the page.
+	await search.fill('Q102')
+	const hit = view.topics.locator('.topics-results .topics-tile').first()
+	await expect(hit).toHaveAttribute('data-slug', 'udrzba')
+	await expect(hit.locator('.topics-tile-found')).toContainText('Q102')
+	await search.press('Enter')
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+	const found = view.page.locator('.topics-question[data-found="true"]')
+	await expect(found).toHaveCount(1)
+	await expect(found).toContainText('Q102')
+	await expect(found).toBeInViewport()
+
+	// Enter right after typing waits for the answer to what is typed, never opens the previous list's first hit.
+	await search.fill('jvs1')
+	await expect(view.topics.locator('.topics-results .topics-tile').first()).toHaveAttribute('data-slug', 'udrzba')
+	await search.fill('helm5')
+	await search.press('Enter')
+	await expect(view.page.locator('h2')).toHaveText('Okena pozná nativní Claude Code')
+
+	// Words without accents; nothing found says so; Esc clears back to the areas.
+	await search.fill('faktur')
+	await expect(view.topics.locator('.topics-results .topics-tile')).toHaveCount(2)
+	await expect(view.topics.locator('.topics-results .topics-area-label')).toHaveText('2 found')
+	await search.fill('nic takoveho')
+	await expect(view.topics.locator('.topics-results .topics-area-label')).toHaveText('Nothing matches “nic takoveho”')
+	await search.press('Escape')
+	await expect(search).toHaveValue('')
+	await expect(view.topics.locator('.topics-results')).toHaveCount(0)
+	await expect(view.topics.locator('.topics-area-label').first()).toHaveText('JVS')
+
+	// ↓ from the field into the tiles, ↑ from the first tile back; `/` from the list goes to the field.
+	await search.fill('jvs')
+	await expect(view.topics.locator('.topics-results .topics-area-label')).toHaveText(/found$/)
+	await search.press('ArrowDown')
+	await expect(view.topics.locator('.topics-results .topics-tile').first()).toBeFocused()
+	await page.keyboard.press('ArrowUp')
+	await expect(search).toBeFocused()
+	await search.press('Escape')
+	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').focus()
+	await page.keyboard.press('/')
+	await expect(search).toBeFocused()
+})

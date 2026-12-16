@@ -9,7 +9,14 @@ import type {
 	TopicsApi,
 	TopicsBridgeState,
 } from '../../shared'
-import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicWorktreeTerminal } from '../../shared-helm'
+import type {
+	HelmResult,
+	TopicDetail,
+	TopicFindResult,
+	TopicQuestion,
+	TopicStatus,
+	TopicWorktreeTerminal,
+} from '../../shared-helm'
 
 /** "Show in Okena": done, or why not (one quiet line under the worktree). */
 export type TopicRevealResult = { ok: true; note?: string } | { ok: false; detail: string }
@@ -32,6 +39,8 @@ export interface TopicsService {
 	reveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
 	/** "Brief me": ask the dispatcher agent for a brief on the topic (typed into its terminal by main). */
 	brief(slug: string): Promise<TopicBriefResult>
+	/** Topics found by id (HELM·7), a question's number (Q187) or words, best first (the column's search). */
+	find(query: string): Promise<HelmResult<TopicFindResult>>
 }
 
 /** A rejected brief invoke says nothing about whether main typed it. */
@@ -74,6 +83,7 @@ export function createTopicsService(
 		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
 		// A rejected invoke says nothing about whether main sent it: never a plain "not sent".
+		find: query => api.find(query).catch(failure),
 		write: (slug, text, as) => api.write(slug, text, as).catch(() => ({ error: TOPIC_WRITE_UNCONFIRMED })),
 		brief: slug => api.brief(slug).catch(() => ({ ok: false, error: BRIEF_NOT_CONFIRMED, uncertain: true })),
 		reveal: async terminal => {

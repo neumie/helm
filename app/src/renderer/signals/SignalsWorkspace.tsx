@@ -79,6 +79,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
+		/** What the search holds on load (stories and browser tests). */
+		query?: string
 	}
 }
 
@@ -245,6 +247,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
+								...(topics?.query ? { initialQuery: topics.query } : {}),
 							}),
 					}
 				: {}),

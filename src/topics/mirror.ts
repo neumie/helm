@@ -11,6 +11,7 @@ import type { DB } from '../db/client.js'
 import { log } from '../util/logger.js'
 import type { Topic, TopicDecision, TopicEvent, TopicLink, TopicQuestion } from './contract.js'
 import { vaultMarkdown } from './mirror-markdown.js'
+import { questionIdLabel, topicIdLabel } from './topic-id.js'
 
 export const TOPIC_MIRROR_MARKER = 'generated: helm-topics'
 const MIRROR_EVENTS = 40
@@ -96,6 +97,7 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 	const out: string[] = [
 		'---',
 		TOPIC_MIRROR_MARKER,
+		`id: ${yamlString(topicIdLabel(topic))}`,
 		`slug: ${topic.slug}`,
 		`title: ${yamlString(topic.title)}`,
 		`area: ${yamlString(topic.area)}`,
@@ -115,7 +117,7 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## Open questions', '')
 		for (const question of open) {
 			const source = question.source ? ` (${line(question.source)})` : ''
-			out.push(`- [ ] #${question.id} for ${question.for}${source}: ${item(question.text)}`)
+			out.push(`- [ ] ${questionIdLabel(question)} for ${question.for}${source}: ${item(question.text)}`)
 			out.push(...questionLinkLines(question))
 		}
 		out.push('')
@@ -135,7 +137,11 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 		out.push('## Answered questions', '')
 		for (const question of resolved) {
 			const outcome = question.state === 'answered' ? `→ ${item(question.answer ?? '')}` : '(dropped)'
-			out.push(`- [x] #${question.id} ${item(question.text)}`, `  ${outcome}`, ...questionLinkLines(question))
+			out.push(
+				`- [x] ${questionIdLabel(question)} ${item(question.text)}`,
+				`  ${outcome}`,
+				...questionLinkLines(question),
+			)
 		}
 		out.push('')
 	}

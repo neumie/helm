@@ -24,6 +24,7 @@ import type {
 	TopicDecision,
 	TopicDetail,
 	TopicEvent,
+	TopicFindResult,
 	TopicQuestion,
 	TopicStatus,
 	TopicsSnapshot,
@@ -33,6 +34,8 @@ import { type TopicBriefDock, TopicBriefs } from './topic-brief'
 export const TOPICS_POLL_MS = 5_000
 export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
 const ANSWER_MAX = 4_000
+/** The daemon cuts a longer query anyway (TOPIC_QUERY_MAX in src/topics/search.ts). */
+const FIND_QUERY_MAX = 200
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
 const STATUSES: readonly TopicStatus[] = ['active', 'paused', 'done']
 const isStatus = (value: unknown): value is TopicStatus => STATUSES.includes(value as TopicStatus)
@@ -267,6 +270,14 @@ export class TopicsMain {
 		return result
 	}
 
+	/** Topics found by id, a question's number or words (the column's search); the daemon does the matching. */
+	async find(query: unknown): Promise<HelmResult<TopicFindResult>> {
+		if (typeof query !== 'string') return { error: 'Not a search.', status: 400 }
+		const text = query.trim().slice(0, FIND_QUERY_MAX)
+		if (text === '') return { data: { query: '', hits: [] } }
+		return this.call<TopicFindResult>('GET', `/topics/find?q=${encodeURIComponent(text)}`)
+	}
+
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
 		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
@@ -311,6 +322,9 @@ export class TopicsMain {
 			this.options.acceptsIpc(event.sender, profileToken)
 				? this.brief(slug)
 				: ({ ok: false, error: refused.error } satisfies TopicBriefResult),
+		)
+		ipc.handle(TOPICS_IPC.find, (event, query, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.find(query) : refused,
 		)
 	}
 

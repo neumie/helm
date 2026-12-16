@@ -53,6 +53,8 @@ export interface MountedLeftColumn {
 	subscribe(listener: () => void): () => void
 	/** The Signals surface takes the keys (its open flow, else its list). */
 	focusSignals(): void
+	/** Topics' search field takes the keys (⌘K); false without a Topics surface. */
+	focusTopicsSearch(): boolean
 	signalsHost: HTMLElement
 	/** Absent when no Topics surface was mounted (fixtures). */
 	topicsHost: HTMLElement | null
@@ -75,7 +77,7 @@ export function mountLeftColumn({
 }: {
 	left: HTMLElement
 	mountSignals(host: HTMLElement): { focus(): void; dispose(): void }
-	mountTopics?(host: HTMLElement): { focus(): void; dispose(): void }
+	mountTopics?(host: HTMLElement): { focus(): void; focusSearch?(): void; dispose(): void }
 	mountSettings(host: HTMLElement): { dispose(): void } | undefined
 	mode?: LeftColumnModeSource
 }): MountedLeftColumn {
@@ -133,6 +135,11 @@ export function mountLeftColumn({
 		focusSignals() {
 			signals.focus()
 		},
+		focusTopicsSearch() {
+			if (!topics?.focusSearch) return false
+			topics.focusSearch()
+			return true
+		},
 		signalsHost,
 		topicsHost,
 		settingsHost,
@@ -150,6 +157,9 @@ export function mountLeftColumn({
 }
 
 /**
+ * ⌘K (macOS; reserved in shortcuts.ts) = "find a topic" from anywhere, the same way: the column shows Topics and
+ * its search field takes the keys with its text selected (§9 ruling 145).
+ *
  * ⌘⇧I (macOS; reserved in shortcuts.ts) = "go to Signals" from anywhere, including a focused xterm
  * (window capture runs before xterm's textarea): a hidden column, or one showing Settings, shows
  * Signals, then Signals takes the keys; pressed inside Signals it hands them back to the terminal.
@@ -172,6 +182,24 @@ export function mountSignalsShortcut({
 	if (!mac) return () => undefined
 	const host = column.signalsHost
 	const onKeydown = (event: KeyboardEvent): void => {
+		if (
+			!event.repeat &&
+			!event.isComposing &&
+			event.code === 'KeyK' &&
+			event.metaKey &&
+			!event.shiftKey &&
+			!event.altKey &&
+			!event.ctrlKey &&
+			column.topicsHost
+		) {
+			event.preventDefault()
+			event.stopPropagation()
+			column.setMode('topics')
+			showColumn?.()
+			// The field mounts after the switch shows Topics: one frame later.
+			ownerWindow.requestAnimationFrame(() => column.focusTopicsSearch())
+			return
+		}
 		if (event.repeat || event.isComposing || event.code !== 'KeyI' || !event.shiftKey || event.altKey) return
 		if (!event.metaKey || event.ctrlKey) return
 		event.preventDefault()

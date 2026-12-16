@@ -36,6 +36,8 @@ import {
 	snoozeRefusal,
 	topicStatusChange,
 } from './contract.js'
+import type { TopicSearchQuestion, TopicSearchTopic } from './search.js'
+import { areaCode, parseTopicIdLabel, reservedTopicSlug, topicRefs } from './topic-id.js'
 import { topicKeptLines } from './write-rules.js'
 
 export class TopicNotFoundError extends Error {
@@ -83,6 +85,8 @@ interface TopicRow {
 	turn_override: string | null
 	waiting_on: string
 	snoozed_until: string | null
+	code: string
+	seq: number
 	created_at: string
 	updated_at: string
 }
@@ -234,6 +238,8 @@ function toTopic(row: TopicRow): Topic {
 	return {
 		id: row.id,
 		slug: row.slug,
+		code: row.code,
+		seq: row.seq,
 		title: row.title,
 		area: row.area,
 		status: row.status as TopicStatus,
@@ -406,6 +412,38 @@ export class TopicStore {
 		this.live?.append({ ...input, kind, topic: topic.slug })
 	}
 
+	/**
+	 * What `searchTopics` reads (search.ts): every topic, done ones too, and every question (its number finds
+	 * it, answered or not; only open ones are matched by their words).
+	 */
+	searchSources(): { topics: TopicSearchTopic[]; questions: TopicSearchQuestion[] } {
+		const topics = (this.db.prepare('SELECT * FROM topics').all() as TopicRow[]).map(row => {
+			const topic = toTopic(row)
+			return {
+				id: topic.id,
+				slug: topic.slug,
+				title: topic.title,
+				area: topic.area,
+				status: topic.status,
+				state: topic.state,
+				next: topic.next,
+				waitingOn: topic.waitingOn,
+				updatedAt: topic.updatedAt,
+				refs: topicRefs(topic),
+			}
+		})
+		const questions = (
+			this.db.prepare('SELECT id, topic_id, text, state, for_whom FROM topic_questions').all() as {
+				id: number
+				topic_id: number
+				text: string
+				state: TopicSearchQuestion['state']
+				for_whom: TopicSearchQuestion['for']
+			}[]
+		).map(row => ({ id: row.id, topicId: row.topic_id, text: row.text, state: row.state, for: row.for_whom }))
+		return { topics, questions }
+	}
+
 	transaction<T>(fn: () => T): T {
 		return this.db.transaction(fn)()
 	}
@@ -451,6 +489,8 @@ export class TopicStore {
 	create(input: TopicCreate, now: Date): Topic {
 		const at = now.toISOString()
 		if (!TOPIC_SLUG.test(input.slug)) throw new TopicInvalidError('Bad slug')
+		if (reservedTopicSlug(input.slug))
+			throw new TopicInvalidError(`The slug ${input.slug} reads like an id or a route; choose another`)
 		const title = clean(input.title, TOPIC_LIMITS.title)
 		if (title === '') throw new TopicInvalidError('The title is empty')
 		const by = byOf(input.by)
@@ -460,15 +500,24 @@ export class TopicStore {
 			const open = this.db.prepare("SELECT COUNT(*) AS n FROM topics WHERE status <> 'done'").get() as { n: number }
 			if (open.n >= TOPIC_LIMITS.openTopics)
 				throw new TopicLimitError(`Too many open topics (${TOPIC_LIMITS.openTopics}). Set some done first.`)
+			// Its readable id (D46): the area's code and the next number under that code, given once and kept
+			// when the topic moves to another area.
+			const area = clean(input.area, TOPIC_LIMITS.area)
+			const code = areaCode(area)
+			const last = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM topics WHERE code = ?').get(code) as {
+				n: number
+			}
 			const info = this.db
 				.prepare(
-					`INSERT INTO topics (slug, title, area, state, next, waiting_on, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+					`INSERT INTO topics (slug, code, seq, title, area, state, next, waiting_on, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				)
 				.run(
 					input.slug,
+					code,
+					last.n + 1,
 					title,
-					clean(input.area, TOPIC_LIMITS.area),
+					area,
 					cleanMultiline(input.state, TOPIC_LIMITS.state, TOPIC_LIMITS.stateLines),
 					clean(input.next, TOPIC_LIMITS.next),
 					clean(input.waitingOn, TOPIC_LIMITS.waitingOn),
@@ -1259,8 +1308,19 @@ export class TopicStore {
 		const text = ref.trim()
 		const numeric = /^#?(\d{1,9})$/.exec(text)
 		if (numeric?.[1]) return this.row(Number(numeric[1]))
-		if (!TOPIC_SLUG.test(text)) return null
-		return (this.db.prepare('SELECT * FROM topics WHERE slug = ?').get(text) as TopicRow | undefined) ?? null
+		if (TOPIC_SLUG.test(text)) {
+			const bySlug = this.db.prepare('SELECT * FROM topics WHERE slug = ?').get(text) as TopicRow | undefined
+			if (bySlug) return bySlug
+		}
+		// Its readable id (`HELM·7`, `helm7`, `helm-7`, D46). New slugs never read like one (reservedTopicSlug);
+		// an older slug that does still wins above.
+		const labelled = parseTopicIdLabel(text)
+		if (labelled === null) return null
+		return (
+			(this.db.prepare('SELECT * FROM topics WHERE code = ? AND seq = ?').get(labelled.code, labelled.seq) as
+				| TopicRow
+				| undefined) ?? null
+		)
 	}
 
 	private requireRow(ref: string | number): TopicRow {

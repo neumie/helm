@@ -225,7 +225,7 @@ test('status: expectStatus refuses a topic that moved; reopening respects the op
 		)
 		assert.equal(db.topics.get('udrzba')?.status, 'done')
 		for (let index = 0; index < TOPIC_LIMITS.openTopics; index += 1)
-			db.topics.create({ slug: `t${index}`, title: `T${index}` }, at(3))
+			db.topics.create({ slug: `topic-n${index}`, title: `T${index}` }, at(3))
 		assert.throws(() => db.topics.update('udrzba', { status: 'active', by: 'Jakub' }, at(4)), TopicLimitError)
 		assert.equal(db.topics.get('udrzba')?.status, 'done')
 	})
