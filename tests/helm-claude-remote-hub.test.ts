@@ -22,8 +22,14 @@ type ReduceModule = typeof import('../app/src/agent-dock/reduce.ts')
 type ModelModule = typeof import('../app/src/agent-dock/model.ts')
 type TerminalRef = import('../app/src/claude-remote/hub-core.ts').TerminalRef
 
-const { ClaudeHubCore, DIALOG_TRUNCATION_MARK, QUEUED_PROMPT_STALL_MS, QUEUED_PROMPTS_MAX, TYPING_GUARD_MS } =
-	coreModule as CoreModule
+const {
+	ClaudeHubCore,
+	DIALOG_TRUNCATION_MARK,
+	FOREGROUND_RETRY_MS,
+	QUEUED_PROMPT_STALL_MS,
+	QUEUED_PROMPTS_MAX,
+	TYPING_GUARD_MS,
+} = coreModule as CoreModule
 const { BRANCH_TTL_MS, HelmClaudeHub, interruptMarkerAt, promptChunks, sanitizePrompt } = hubModule as HubModule
 const { claudeHubTokens, claudeRemoteTerminalEnvironment } = tokenModule as TokenModule
 const { OkenaClaudeSource } = sourceModule as SourceModule
@@ -170,15 +176,14 @@ test('terminal lifecycle: Helm closing the terminal releases its hooks and drops
 
 test('a closed terminal stays closed: late hooks of its dying claude never bring a session back', () => {
 	const core = started()
-	core.attached(REF, PID)
+	core.attested(REF, PID)
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'go' }))
 	core.terminalClosed(REF)
 	const sessions = () => (core.stateJson('work') as { claude_sessions: string[] }).claude_sessions
 	// Sent before the SIGHUP, processed after Helm's close.
 	core.event(REF, PID, T0 + 2, ev('PostToolUseFailure', { prompt_id: 'p1', tool_name: 'Bash', tool_input: {} }))
 	core.event(REF, PID, T0 + 3, ev('Stop', { prompt_id: 'p1', last_assistant_message: 'late' }))
-	core.attached(REF, PID)
-	core.degraded(REF, PID, 'user_settings', '/repo/x', T0 + 4)
+	core.attested(REF, PID)
 	core.registerDispatcher(REF, SID)
 	assert.deepEqual(sessions(), [])
 	const late = hook()
@@ -193,38 +198,13 @@ test('a closed terminal stays closed: late hooks of its dying claude never bring
 		null,
 	)
 	assert.deepEqual(late.outputs, [{}], 'left to the terminal at once')
-	core.detached(REF, PID)
+	core.gone(REF, PID)
 	assert.deepEqual(sessions(), [])
 	assert.throws(() => core.session(REF), { status: 404 })
 	// Helm spawning that terminal again (fresh environment) lets it report again.
 	core.terminalOpened(REF)
 	core.event(REF, 300, T0 + 6, ev('SessionStart', { session_id: 'sess-new', source: 'startup' }))
 	assert.deepEqual(sessions(), ['term1'])
-})
-
-test('degraded (user --settings): listed, not connected, state unknown; a SessionStart clears it', () => {
-	const core = new ClaudeHubCore({ prefix: 'cc33' })
-	core.degraded(REF, 300, 'user_settings', '/repo/x', T0)
-	assert.deepEqual((core.stateJson('work') as { claude_sessions: string[] }).claude_sessions, ['term1'])
-	const view = session(core)
-	assert.equal(view.hooks_attached, false)
-	assert.equal(view.busy, undefined)
-	assert.equal(view.has_transcript, false)
-	core.event(REF, 301, T0 + 1, ev('SessionStart', { source: 'startup' }))
-	assert.equal(session(core).hooks_attached, true)
-})
-
-test('degraded: its claude exiting (the preload lifeline closes) drops the entry; another pid’s close does not', () => {
-	const core = new ClaudeHubCore({ prefix: 'cc34' })
-	const sessions = () => (core.stateJson('work') as { claude_sessions: string[] }).claude_sessions
-	core.attached(REF, 300)
-	core.degraded(REF, 300, 'user_settings', '/repo/x', T0)
-	core.attached(REF, 999)
-	core.detached(REF, 999)
-	assert.deepEqual(sessions(), ['term1'])
-	core.detached(REF, 300)
-	assert.deepEqual(sessions(), [])
-	assert.throws(() => core.session(REF), { status: 404 })
 })
 
 // ---------------------------------------------------------------------------
@@ -542,9 +522,9 @@ test('long strings are cut and marked in the dialog view; the decision still rep
 
 test('prompt gate: idle with no dialog only; a typed reply blocks another until its UserPromptSubmit', () => {
 	const core = started()
-	// No lifeline from claude's preload: the pty may hold a bare shell.
+	// Not attested as running here: the pty may hold a bare shell.
 	assert.throws(() => core.checkPrompt(REF, T0), /not connected to Helm/)
-	core.attached(REF, PID)
+	core.attested(REF, PID)
 	core.checkPrompt(REF, T0)
 	core.typed(REF, T0)
 	// While the write is still going, and for TYPING_GUARD_MS after it ended.
@@ -555,13 +535,13 @@ test('prompt gate: idle with no dialog only; a typed reply blocks another until 
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'reply' }))
 	assert.throws(() => core.checkPrompt(REF, T0 + 2), /not idle/)
 	const asked = withDialog('Bash', { command: 'x' })
-	asked.core.attached(REF, PID)
+	asked.core.attested(REF, PID)
 	assert.throws(() => asked.core.checkPrompt(REF, T0 + 3), /open dialog/)
 })
 
 test('prompt queue: nothing is typed while a write is still going; the guard and the stall run from its end', () => {
 	const core = started()
-	core.attached(REF, PID)
+	core.attested(REF, PID)
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'work' }))
 	core.queuePrompt(REF, 'A')
 	core.queuePrompt(REF, 'B')
@@ -584,7 +564,7 @@ test('prompt queue: nothing is typed while a write is still going; the guard and
 
 test('prompt queue: only asked with queue, a busy agent holds it until it is idle with no dialog; never into the next session', () => {
 	const core = started()
-	core.attached(REF, PID)
+	core.attested(REF, PID)
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'work' }))
 	// A reply (no queue) to a busy agent is still refused; a new prompt is held.
 	assert.throws(() => core.checkPrompt(REF, T0 + 2), /not idle/)
@@ -623,12 +603,12 @@ test('prompt queue: only asked with queue, a busy agent holds it until it is idl
 	assert.throws(() => core.checkPrompt(REF, T0 + 13, true), /Too many queued prompts/)
 	// A dialog open now: refused, queue or not.
 	const asked = withDialog('Bash', { command: 'x' })
-	asked.core.attached(REF, PID)
+	asked.core.attested(REF, PID)
 	assert.throws(() => asked.core.checkPrompt(REF, T0 + 3, true), /open dialog/)
 	// Busy unknown (adopted by a hook that says nothing about it, as after a hub restart): never queued.
 	const fresh = new ClaudeHubCore({ prefix: 'bb22' })
 	fresh.event(REF, PID, T0, ev('SubagentStart', { agent_id: 'g1', agent_type: 'Explore' }))
-	fresh.attached(REF, PID)
+	fresh.attested(REF, PID)
 	assert.equal(session(fresh).busy, undefined)
 	assert.throws(() => fresh.checkPrompt(REF, T0 + 2, true), /not idle/)
 	// The session ends (or /clear starts another): what is queued is dropped, never typed into the next one.
@@ -638,10 +618,10 @@ test('prompt queue: only asked with queue, a busy agent holds it until it is idl
 	assert.deepEqual(core.takeDuePrompts(T0 + 16), [])
 })
 
-test('lifeline: claude killed (-9, crash, /exit) closes it; the session ends, dialogs go back, a reply is refused', () => {
+test('process gone: claude killed (-9, crash, /exit) ends the session, dialogs go back, a reply is refused', () => {
 	const core = started()
-	core.attached(REF, PID)
-	core.attached(REF, 999) // another claude's (e.g. a forged one from a tool child): not the primary
+	core.attested(REF, PID)
+	core.attested(REF, 999) // another attested pid of this terminal: not the primary
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'go' }))
 	const pending = hook()
 	core.permission(
@@ -651,29 +631,57 @@ test('lifeline: claude killed (-9, crash, /exit) closes it; the session ends, di
 		ev('PermissionRequest', { prompt_id: 'p1', tool_name: 'Bash', tool_input: {} }),
 		pending,
 	)
-	core.detached(REF, 999)
-	assert.equal(session(core).dialogs.length, 1, 'only the primary pid’s lifeline counts')
-	core.detached(REF, PID)
+	core.gone(REF, 999)
+	assert.equal(session(core).dialogs.length, 1, 'only the primary pid counts')
+	assert.equal(core.isAttested(REF, PID), true)
+	assert.equal(core.primaryPid(REF), PID)
+	core.gone(REF, PID)
+	assert.equal(core.isAttested(REF, PID), false)
+	assert.equal(core.primaryPid(REF), undefined)
 	assert.deepEqual(pending.outputs, [{}])
 	assert.deepEqual((core.stateJson('work') as { claude_sessions: string[] }).claude_sessions, [])
 	assert.throws(() => core.checkPrompt(REF, T0 + 3), { status: 404 })
 	// Late async hooks of the dead session never revive it.
 	core.event(REF, PID, T0 + 4, ev('Stop', { prompt_id: 'p1', last_assistant_message: 'late' }))
 	assert.deepEqual((core.stateJson('work') as { claude_sessions: string[] }).claude_sessions, [])
-	// A reconnect overlapping the old close (count 2 → 1) keeps the session.
-	const again = started(new ClaudeHubCore({ prefix: 'ee55' }))
-	again.attached(REF, PID)
-	again.attached(REF, PID)
-	again.detached(REF, PID)
-	again.checkPrompt(REF, T0 + 5)
 })
 
-test('degraded from a tool child cannot knock out a primary whose claude still runs', () => {
+test('a queued prompt its claude could not take (not in the foreground) goes back to the front, tried again later', () => {
 	const core = started()
-	core.attached(REF, PID)
-	core.degraded(REF, 555, 'user_settings', '/elsewhere', T0 + 1)
-	assert.equal(session(core).session_id, SID)
-	assert.equal(session(core).hooks_attached, true)
+	core.attested(REF, PID)
+	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'work' }))
+	core.queuePrompt(REF, 'A')
+	core.queuePrompt(REF, 'B')
+	core.event(REF, PID, T0 + 2, ev('Stop', { prompt_id: 'p1', last_assistant_message: 'done' }))
+	assert.deepEqual(core.takeDuePrompts(T0 + 3), [{ ref: REF, text: 'A' }])
+	const sid = core.primarySession(REF)?.sessionId ?? ''
+	core.returnPrompt(REF, 'A', T0 + 4, sid)
+	assert.equal(session(core).queued_prompts, 2)
+	assert.equal(core.nextPromptDueAt(), T0 + 4 + FOREGROUND_RETRY_MS)
+	assert.deepEqual(core.takeDuePrompts(T0 + 5), [])
+	assert.deepEqual(core.takeDuePrompts(T0 + 4 + FOREGROUND_RETRY_MS), [{ ref: REF, text: 'A' }])
+	// The session gone meanwhile: the prompt is dropped with it, never typed into the next one.
+	core.gone(REF, PID)
+	core.returnPrompt(REF, 'A', T0 + 6, sid)
+	assert.throws(() => core.session(REF), { status: 404 })
+	// …and the terminal is not left "typing": the next claude there takes replies at once.
+	core.attested(REF, PID + 1)
+	core.event(REF, PID + 1, T0 + 7, ev('SessionStart', { session_id: 'next' }))
+	assert.equal(core.checkPrompt(REF, T0 + 8), 'type')
+})
+
+test('a prompt returned for a session `/clear` replaced (same pid) is dropped, never typed into the new one', () => {
+	const core = started()
+	core.attested(REF, PID)
+	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'work' }))
+	core.queuePrompt(REF, 'A')
+	core.event(REF, PID, T0 + 2, ev('Stop', { prompt_id: 'p1', last_assistant_message: 'done' }))
+	const sid = core.primarySession(REF)?.sessionId ?? ''
+	assert.deepEqual(core.takeDuePrompts(T0 + 3), [{ ref: REF, text: 'A' }])
+	core.event(REF, PID, T0 + 4, ev('SessionStart', { session_id: 'cleared', source: 'clear' }))
+	core.returnPrompt(REF, 'A', T0 + 5, sid)
+	assert.equal(session(core).queued_prompts, 0)
+	assert.equal(core.checkPrompt(REF, T0 + 6), 'type')
 })
 
 test('adopted after a hub restart: cwd and transcript_path come from the first hook payload', () => {
@@ -705,7 +713,7 @@ test('adopted after a hub restart: cwd and transcript_path come from the first h
 
 test('Stop before its UserPromptSubmit: the user entry still lands BEFORE the answer (reset page), typing guard cleared', () => {
 	const core = started()
-	core.attached(REF, PID)
+	core.attested(REF, PID)
 	core.event(REF, PID, T0 + 1, ev('UserPromptSubmit', { prompt_id: 'p0', prompt: 'first' }))
 	core.event(REF, PID, T0 + 2, ev('Stop', { prompt_id: 'p0', last_assistant_message: 'one' }))
 	const before = core.transcript(REF, {}) as { cursor: number }
@@ -858,29 +866,23 @@ test('terminal tokens: minted per (profile, terminal), verified by HMAC, tamperi
 	assert.equal(tokens.verify(42), null)
 })
 
-test('terminal environment: Helm preload + socket + token; inherited values dropped; no injection for a spaced path', () => {
+test('terminal environment: socket + token + hook client, no BUN_OPTIONS; inherited values dropped', () => {
 	const tokens = claudeHubTokens(Buffer.alloc(32, 7))
 	const runtime = {
 		socketPath: '/tmp/helm-501/claude-remote.sock',
-		preloadPath: '/tmp/helm-501/claude-remote/preload.cjs',
 		hookPath: '/tmp/helm-501/claude-remote/hook-client.cjs',
 		nodePath: '/opt/homebrew/bin/node',
 		tokens,
 	}
 	const inherited = { PATH: '/bin', HELM_CLAUDE_REMOTE_TOKEN: 'stale', HELM_CLAUDE_REMOTE_SOCKET: '/old' }
 	const env = claudeRemoteTerminalEnvironment(inherited, REF, runtime)
-	assert.equal(env.BUN_OPTIONS, '--preload=/tmp/helm-501/claude-remote/preload.cjs')
+	assert.equal(env.BUN_OPTIONS, undefined, 'Claude Code ignores BUN_OPTIONS: no preload any more')
 	assert.equal(env.HELM_CLAUDE_REMOTE_SOCKET, runtime.socketPath)
 	assert.deepEqual(tokens.verify(env.HELM_CLAUDE_REMOTE_TOKEN), REF)
 	assert.equal(env.HELM_CLAUDE_REMOTE_HOOK, runtime.hookPath)
 	assert.equal(env.HELM_CLAUDE_REMOTE_NODE, runtime.nodePath)
-	const none = claudeRemoteTerminalEnvironment(inherited, null, runtime)
-	assert.deepEqual(none, { PATH: '/bin' })
-	const spaced = claudeRemoteTerminalEnvironment(inherited, REF, {
-		...runtime,
-		preloadPath: '/Library/Application Support/p.cjs',
-	})
-	assert.deepEqual(spaced, { PATH: '/bin' })
+	assert.deepEqual(claudeRemoteTerminalEnvironment(inherited, null, runtime), { PATH: '/bin' })
+	assert.deepEqual(claudeRemoteTerminalEnvironment(inherited, REF, null), { PATH: '/bin' })
 })
 
 test('reply bytes: controls stripped, Ctrl-U + bracketed paste, Enter separately; interrupt markers parsed', () => {
@@ -936,6 +938,65 @@ function send(socket: string, line: Record<string, unknown>, waitReply = false):
 	})
 }
 
+const SOCKET = '/tmp/hcr-test/term1.sock'
+const START = 'Mon Dec 14 14:07:10 2026'
+
+/**
+ * A fake process table: term1's dtach master (50) with its shell (60), and claude PID as the
+ * shell's foreground job. Tests add, remove and rearrange processes.
+ */
+function fakeProcesses() {
+	interface Row {
+		ppid: number
+		pgid: number
+		tpgid: number
+		start: string
+		args: string
+	}
+	const rows = new Map<number, Row>([
+		[50, { ppid: 1, pgid: 50, tpgid: -1, start: START, args: `/opt/homebrew/bin/dtach -A ${SOCKET} -E /bin/zsh -l` }],
+		[60, { ppid: 50, pgid: 60, tpgid: PID, start: START, args: '/bin/zsh -l' }],
+		[PID, { ppid: 60, pgid: PID, tpgid: PID, start: START, args: 'claude' }],
+	])
+	const env = new Map<number, string>()
+	let tableReads = 0
+	let gate: Promise<void> | null = null
+	return {
+		rows,
+		env,
+		get tableReads() {
+			return tableReads
+		},
+		/** Holds every table read until the returned function is called (a slow `ps`). */
+		hold(): () => void {
+			let release = () => {}
+			gate = new Promise(resolve => {
+				release = () => {
+					gate = null
+					resolve()
+				}
+			})
+			return release
+		},
+		reader: {
+			table: async () => {
+				if (gate) await gate
+				tableReads += 1
+				return [...rows].map(([pid, r]) => `${pid} ${r.ppid} ${r.pgid} ${r.tpgid} ${r.start} ${r.args}`).join('\n')
+			},
+			environment: async (pid: number) => {
+				if (!rows.has(pid)) throw new Error('gone')
+				return `${rows.get(pid)?.args} HOME=/Users/x HELM_CLAUDE_REMOTE_TOKEN=v1.x ${env.get(pid) ?? ''}`
+			},
+		},
+		/** Who reads the terminal's keyboard (the shell's tpgid). */
+		foreground(pgid: number) {
+			const shell = rows.get(60)
+			if (shell) shell.tpgid = pgid
+		},
+	}
+}
+
 async function hubFixture(
 	extra: {
 		readBranch?: (path: string) => Promise<string | null>
@@ -944,6 +1005,8 @@ async function hubFixture(
 ) {
 	const dir = mkdtempSync('/tmp/hcr-hub-')
 	const tokens = claudeHubTokens(Buffer.alloc(32, 9))
+	const processes = fakeProcesses()
+	const logs: string[] = []
 	const delivered: Array<{ ref: TerminalRef; chunks: string[] }> = []
 	let now = T0
 	const transcripts = join(dir, 'claude')
@@ -960,33 +1023,30 @@ async function hubFixture(
 		excludedFile: join(dir, 'excluded.json'),
 		transcriptRoots: [transcripts],
 		now: () => now,
-		log: () => {},
+		log: message => logs.push(message),
+		terminalSocket: ref => (ref.terminalId === 'term1' ? SOCKET : null),
+		processes: processes.reader,
+		livenessMs: 0,
 		...extra,
 	})
 	assert.equal(await hub.start(), true)
 	const token = tokens.mint(REF)
-	const event = async (input: Record<string, unknown>) => {
-		await send(hub.socketPath, { v: 1, t: 'event', token, pid: PID, at: now, input })
+	const event = async (input: Record<string, unknown>, pid = PID, entry = 'cli') => {
+		await send(hub.socketPath, { v: 1, t: 'event', token, pid, entry, at: now, input })
 		await new Promise(resolve => setTimeout(resolve, 15))
 	}
-	/** The preload's lifeline for PID: held open until `close()`. */
-	const attach = async (pid = PID) => {
-		const conn = createConnection(hub.socketPath)
-		await new Promise<void>(resolve => conn.on('connect', () => resolve()))
-		conn.write(`${JSON.stringify({ v: 1, t: 'attach', token, pid })}\n`)
-		await new Promise(resolve => setTimeout(resolve, 15))
-		return {
-			close: async () => {
-				conn.destroy()
-				await new Promise(resolve => setTimeout(resolve, 15))
-			},
-		}
+	/** Claude PID exits (any way): it leaves the process table and the hub's next check sees it. */
+	const exit = async (pid = PID) => {
+		processes.rows.delete(pid)
+		await hub.checkProcesses()
 	}
 	return {
 		dir,
 		hub,
 		token,
-		attach,
+		processes,
+		logs,
+		exit,
 		delivered,
 		transcripts,
 		event,
@@ -1045,7 +1105,6 @@ test('end to end: AskUserQuestion → dock ask item → act answer reaches the w
 			return reduced.events
 		}
 		await f.event(ev('SessionStart', { source: 'startup', cwd: '/repo/helm' }))
-		const lifeline = await f.attach()
 		await tick(T0 + 1000)
 		assert.equal(state.sources.helm?.health.state, 'ok')
 		assert.equal(Object.keys(state.sessions)[0], 'helm:work:term1')
@@ -1057,6 +1116,7 @@ test('end to end: AskUserQuestion → dock ask item → act answer reaches the w
 				v: 1,
 				t: 'permission',
 				token: f.token,
+				entry: 'cli',
 				pid: PID,
 				at: T0 + 1500,
 				input: ev('PermissionRequest', { prompt_id: 'p1', tool_name: 'AskUserQuestion', tool_input: QUESTIONS }),
@@ -1116,10 +1176,10 @@ test('end to end: AskUserQuestion → dock ask item → act answer reaches the w
 			'Helm terminals refused the reply (409): A reply is still being typed.',
 		)
 
-		// claude killed (-9) in the terminal: its lifeline closes, nothing is typed into the shell left behind.
+		// claude killed (-9) in the terminal: it leaves the process table, nothing is typed into the shell left behind.
 		await f.event(ev('UserPromptSubmit', { prompt_id: 'p2', prompt: 'thanks' }))
 		await f.event(ev('Stop', { prompt_id: 'p2', last_assistant_message: 'Welcome.' }))
-		await lifeline.close()
+		await f.exit()
 		f.delivered.length = 0
 		await assert.rejects(() => f.hub.forProfile('helm:work').postClaudePrompt?.('term1', 'ls') as Promise<unknown>, {
 			status: 404,
@@ -1135,7 +1195,6 @@ test('hub: a queued prompt (Signals) to a working agent is typed once its turn s
 	try {
 		const source = new OkenaClaudeSource(f.hub, 'helm')
 		await f.event(ev('SessionStart', { source: 'startup', cwd: '/repo/helm' }))
-		const lifeline = await f.attach()
 		await f.event(ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'build it' }))
 		const pane = { profile: 'helm:work', terminalId: 'term1' }
 		// The dock's plain reply path still refuses a working agent.
@@ -1149,7 +1208,40 @@ test('hub: a queued prompt (Signals) to a working agent is typed once its turn s
 		await f.event(ev('Stop', { prompt_id: 'p1', last_assistant_message: 'Built.' }))
 		assert.deepEqual(f.delivered, [{ ref: REF, chunks: promptChunks('Look at crane-rental#970.') }])
 		assert.equal(f.hub.core.session(REF).queued_prompts, 0)
-		await lifeline.close()
+		await f.exit()
+	} finally {
+		f.cleanup()
+	}
+})
+
+test('hub: a dialog that opens while a due queued prompt waits on its foreground check gets no keystrokes', async () => {
+	const f = await hubFixture()
+	try {
+		const source = new OkenaClaudeSource(f.hub, 'helm')
+		await f.event(ev('SessionStart', { source: 'startup', cwd: '/repo/helm' }))
+		await f.event(ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'build it' }))
+		const pane = { profile: 'helm:work', terminalId: 'term1' }
+		await source.prompt(pane, { sessionId: SID, queue: true }, 'Look at crane-rental#970.')
+		const release = f.processes.hold()
+		await f.event(ev('Stop', { prompt_id: 'p1', last_assistant_message: 'Built.' }))
+		// A background subagent asks for permission during the `ps`.
+		f.hub.core.permission(
+			REF,
+			PID,
+			Date.now(),
+			ev('PermissionRequest', {
+				agent_id: 'sub1',
+				agent_type: 'Explore',
+				tool_name: 'Bash',
+				tool_input: { command: 'ls' },
+			}),
+			{ answer: () => {} },
+		)
+		release()
+		await new Promise(resolve => setTimeout(resolve, 20))
+		assert.deepEqual(f.delivered, [], 'nothing typed into the permission selector')
+		assert.equal(f.hub.core.session(REF).queued_prompts, 1, 'back in the queue for after the dialog')
+		await f.exit()
 	} finally {
 		f.cleanup()
 	}
@@ -1169,7 +1261,6 @@ test('hub: a prompt queued behind a typed reply whose UserPromptSubmit never com
 	try {
 		const source = new OkenaClaudeSource(f.hub, 'helm')
 		await f.event(ev('SessionStart', { source: 'startup', cwd: '/repo/helm' }))
-		const lifeline = await f.attach()
 		await f.event(ev('UserPromptSubmit', { prompt_id: 'p1', prompt: 'build it' }))
 		await f.event(ev('Stop', { prompt_id: 'p1', last_assistant_message: 'Built.' }))
 		const pane = { profile: 'helm:work', terminalId: 'term1' }
@@ -1191,12 +1282,13 @@ test('hub: a prompt queued behind a typed reply whose UserPromptSubmit never com
 		// The first one's UserPromptSubmit never comes: the timer types the second.
 		f.setNow(T0 + QUEUED_PROMPT_STALL_MS + 1_000)
 		live[0]?.run()
+		await until(() => f.delivered.length === 2, 'the second one typed (after its foreground check)')
 		assert.deepEqual(f.delivered.at(-1), { ref: REF, chunks: promptChunks('second') })
 		assert.equal(f.hub.core.session(REF).queued_prompts, 0)
 		// Stopping the hub cancels a pending timer.
 		f.hub.stop()
 		assert.ok(timers.every(timer => timer.cancelled || timer === live[0]))
-		await lifeline.close()
+		await f.exit()
 	} finally {
 		f.cleanup()
 	}
@@ -1243,7 +1335,7 @@ test('hub: a Helm-terminal session gets its cwd’s branch (read once per BRANCH
 	}
 })
 
-test('socket: owner read route, dispatcher registration (persisted), degraded notice, interrupt marker from the transcript', async () => {
+test('socket: owner read route, dispatcher registration (persisted), retired preload lines dropped, interrupt marker from the transcript', async () => {
 	const f = await hubFixture()
 	try {
 		const projects = join(f.transcripts, 'projects')
@@ -1283,21 +1375,12 @@ test('socket: owner read route, dispatcher registration (persisted), degraded no
 		})
 		assert.deepEqual(JSON.parse(readFileSync(join(f.dir, 'excluded.json'), 'utf8')).sessions, [SID])
 
-		const other: TerminalRef = { profileId: 'work', terminalId: 'term2' }
-		const token2 = claudeHubTokens(Buffer.alloc(32, 9)).mint(other)
-		await send(f.hub.socketPath, {
-			v: 1,
-			t: 'degraded',
-			token: token2,
-			pid: 77,
-			reason: 'user_settings',
-			cwd: '/repo/y',
-		})
-		await until(
-			() => (f.hub.core.stateJson('work') as { claude_sessions: string[] }).claude_sessions.includes('term2'),
-			'degraded registered',
-		)
-		assert.deepEqual((f.hub.core.stateJson('work') as { claude_sessions: string[] }).claude_sessions, ['term2'])
+		// Messages of the retired Bun preload (`degraded`, `attach`) are dropped.
+		for (const line of [
+			{ v: 1, t: 'degraded', token: f.token, pid: 77, reason: 'user_settings', cwd: '/repo/y' },
+			{ v: 1, t: 'attach', token: f.token, pid: 77 },
+		])
+			assert.equal(await send(f.hub.socketPath, line, true), '')
 	} finally {
 		f.cleanup()
 	}
@@ -1315,6 +1398,8 @@ test('persisted dispatcher ids: loaded without rewriting the file or bumping the
 		excludedFile,
 		now: () => T0,
 		log: () => {},
+		terminalSocket: () => SOCKET,
+		livenessMs: 0,
 	})
 	try {
 		const before = hub.core.stateVersion
@@ -1343,6 +1428,9 @@ test('socket: a connection without a request line is dropped; Helm quitting leav
 		now: () => T0,
 		log: () => {},
 		firstLineTimeoutMs: 100,
+		terminalSocket: () => SOCKET,
+		processes: fakeProcesses().reader,
+		livenessMs: 0,
 	})
 	try {
 		assert.equal(await hub.start(), true)
@@ -1355,13 +1443,14 @@ test('socket: a connection without a request line is dropped; Helm quitting leav
 		assert.ok(closedAt < 2_000, `dropped after ${closedAt} ms`)
 
 		const token = tokens.mint(REF)
-		await send(hub.socketPath, { v: 1, t: 'event', token, pid: PID, at: T0, input: ev('SessionStart') })
+		await send(hub.socketPath, { v: 1, t: 'event', token, pid: PID, entry: 'cli', at: T0, input: ev('SessionStart') })
 		const waiting = send(
 			hub.socketPath,
 			{
 				v: 1,
 				t: 'permission',
 				token,
+				entry: 'cli',
 				pid: PID,
 				at: T0,
 				input: ev('PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'x' } }),
@@ -1393,6 +1482,9 @@ test('socket: a second hub on a live hub’s socket stays off, and stopping it l
 		deliver: async () => 'pty' as const,
 		now: () => T0,
 		log: () => {},
+		terminalSocket: () => SOCKET,
+		processes: fakeProcesses().reader,
+		livenessMs: 0,
 	}
 	const first = new HelmClaudeHub(options)
 	const second = new HelmClaudeHub(options)
@@ -1407,6 +1499,7 @@ test('socket: a second hub on a live hub’s socket stays off, and stopping it l
 			t: 'event',
 			token: tokens.mint(REF),
 			pid: PID,
+			entry: 'cli',
 			at: T0,
 			input: ev('SessionStart'),
 		})

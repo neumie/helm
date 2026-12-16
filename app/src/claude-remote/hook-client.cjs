@@ -1,9 +1,11 @@
-// Helm Claude hook client: the command Claude Code runs for every hook the Helm
-// preload registers (`<node> hook-client.cjs event|permission`). It forwards the
-// hook's stdin JSON to Helm's hub over the terminal's private Unix socket.
+// Helm Claude hook client: the command Claude Code runs for every hook Helm adds
+// to the user's Claude settings (user-hooks.ts: `<node> hook-client.cjs
+// event|permission`, only in a terminal that carries Helm's variables). It
+// forwards the hook's stdin JSON to Helm's hub over the terminal's private Unix
+// socket; the hub decides whether this claude is the terminal's own.
 //
 // Wire (one JSON line each way, UTF-8, newline-terminated):
-//   client → hub  {"v":1,"t":"event"|"permission","token","pid","at","input"}
+//   client → hub  {"v":1,"t":"event"|"permission","token","pid","entry","at","input"}
 //   hub → client  permission only: {"output":{…hook stdout JSON…}}
 //   client → hub  {"t":"cancelled"} when Claude SIGTERMs a waiting permission
 //                 hook (the terminal answered No / Esc)
@@ -102,6 +104,12 @@ function readStdin() {
 	})
 }
 
+/** Claude Code's CLAUDE_CODE_ENTRYPOINT (`cli` for an interactive session), bounded. */
+function entryPoint(env) {
+	const entry = env.CLAUDE_CODE_ENTRYPOINT
+	return typeof entry === 'string' && entry.length <= 64 ? entry : undefined
+}
+
 function claudePid(env) {
 	const pid = Number(env.CLAUDE_PID)
 	return Number.isSafeInteger(pid) && pid > 0 ? pid : process.ppid
@@ -192,7 +200,7 @@ async function main(kind) {
 	} catch {
 		return
 	}
-	const line = `${JSON.stringify({ v: 1, t: kind, token, pid: claudePid(env), at: Date.now(), input: slim(kind, input) })}\n`
+	const line = `${JSON.stringify({ v: 1, t: kind, token, pid: claudePid(env), entry: entryPoint(env), at: Date.now(), input: slim(kind, input) })}\n`
 	if (kind === 'event') return sendEvent(socketPath, line)
 
 	let current = null

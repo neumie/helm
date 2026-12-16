@@ -26,7 +26,7 @@ const {
 	REVEAL_TEXT,
 } = revealModule as RevealModule
 const { createAgentDockMain } = dockMainModule as typeof import('../app/src/agent-dock-main.ts')
-const { HOOK_FILE, PRELOAD_FILE } = runtimeModule as typeof import('../app/src/claude-remote/runtime.ts')
+const { HOOK_FILE } = runtimeModule as typeof import('../app/src/claude-remote/runtime.ts')
 
 const session = (patch: Partial<DockSession>): DockSession =>
 	({
@@ -362,7 +362,6 @@ const TOKEN = 'work:1'
 function dockWith(root: string, reveal: { client: OkenaRevealClient; activate(): Promise<boolean> }, enabled = true) {
 	const dist = join(root, 'dist')
 	mkdirSync(dist, { recursive: true })
-	writeFileSync(join(dist, PRELOAD_FILE), '// preload\n')
 	writeFileSync(join(dist, HOOK_FILE), '// hook\n')
 	const dock = createAgentDockMain({
 		enabled,

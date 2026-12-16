@@ -1,14 +1,17 @@
 // Opt-in live check of "Claude in Helm terminals" against the real Claude Code:
 //   HELM_LIVE_CLAUDE=1 node --import tsx --test tests/helm-claude-remote-live.test.ts
-// Starts Helm's hub in-process (createClaudeRemote, as main.ts wires it), spawns
-// its OWN claude processes through the Helm preload in node-pty panes on a scratch
-// project, and drives the dock exactly as the renderer does (AgentDockWatcher.act).
-// Only processes started here are killed. Costs a few small model calls.
+// Starts Helm's hub in-process (createClaudeRemote, as main.ts wires it), opens
+// Helm-like terminals (node-pty → `dtach -A <socket>` → bash) on a scratch project,
+// types its OWN claude into them with Helm's hook entries passed as `--settings`
+// (the same entries Helm writes into the user's settings; the user's own files are
+// not read or touched: `--setting-sources local`), and drives the dock exactly as
+// the renderer does (AgentDockWatcher.act). Only processes started here are killed.
+// Costs a few small model calls.
 //   HELM_LIVE_CLAUDE_DIR   scratch root (default: <tmp>/hcr-live-scratch)
 //   HELM_LIVE_CLAUDE_MODEL model (default: claude-haiku-5-5)
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,6 +21,7 @@ import compositeModule from '../app/src/agent-dock/composite-source.ts'
 import sourceModule from '../app/src/agent-dock/okena-claude-source.ts'
 import watcherModule from '../app/src/agent-dock/watcher.ts'
 import runtimeModule from '../app/src/claude-remote/runtime.ts'
+import userHooksModule from '../app/src/claude-remote/user-hooks.ts'
 
 type DockItem = import('../app/src/agent-dock/model.ts').DockItem
 type TerminalRef = import('../app/src/claude-remote/hub-core.ts').TerminalRef
@@ -25,11 +29,13 @@ const { OkenaClaudeSource } = sourceModule as typeof import('../app/src/agent-do
 const { CompositeDockSource } = compositeModule as typeof import('../app/src/agent-dock/composite-source.ts')
 const { AgentDockWatcher } = watcherModule as typeof import('../app/src/agent-dock/watcher.ts')
 type RuntimeModule = typeof import('../app/src/claude-remote/runtime.ts')
-const { createClaudeRemote, HOOK_FILE, PRELOAD_FILE } = runtimeModule as RuntimeModule
+const { createClaudeRemote, HOOK_FILE } = runtimeModule as RuntimeModule
+const { helmHookEntries } = userHooksModule as typeof import('../app/src/claude-remote/user-hooks.ts')
 
 const LIVE = process.env.HELM_LIVE_CLAUDE === '1'
 const MODEL = process.env.HELM_LIVE_CLAUDE_MODEL ?? 'claude-haiku-5-5'
 const CLAUDE = process.env.HELM_LIVE_CLAUDE_BIN ?? 'claude'
+const DTACH = process.env.HELM_LIVE_DTACH ?? '/opt/homebrew/bin/dtach'
 const appRequire = createRequire(fileURLToPath(new URL('../app/package.json', import.meta.url)))
 
 interface IPty {
@@ -107,14 +113,15 @@ async function harness(name: string) {
 	const dist = join(root, 'dist')
 	mkdirSync(dist)
 	copyFileSync(
-		fileURLToPath(new URL('../app/src/claude-remote/preload.cjs', import.meta.url)),
-		join(dist, PRELOAD_FILE),
-	)
-	copyFileSync(
 		fileURLToPath(new URL('../app/src/claude-remote/hook-client.cjs', import.meta.url)),
 		join(dist, HOOK_FILE),
 	)
 	const panes = new Map<string, Pane>()
+	/** Each terminal's dtach socket (what Helm's sessions name it), for process attestation. */
+	const sockets = new Map<string, string>()
+	mkdirSync(join(root, 't'))
+	const settingsFile = join(root, 'helm-hooks.json')
+	writeFileSync(settingsFile, JSON.stringify({ hooks: helmHookEntries() }))
 	/** Every byte the hub typed, per terminal (a reply must never reach a bare shell). */
 	const typed = new Map<string, string[]>()
 	const remote = createClaudeRemote({
@@ -133,6 +140,8 @@ async function harness(name: string) {
 		},
 		dtachSocket: () => null,
 		dtachBinary: () => null,
+		terminalSocket: ref => sockets.get(ref.terminalId) ?? null,
+		userSettingsPath: null,
 		terminalName: ref => `pane ${ref.terminalId}`,
 		log: message => console.log(`[hub] ${message}`),
 	})
@@ -188,25 +197,42 @@ async function harness(name: string) {
 	}
 	const items = () => watcher.snapshot().items
 
-	const claudeArgs = (extra: string[]) => ['--model', MODEL, '--setting-sources', 'local', ...extra]
+	const claudeArgs = (extra: string[]) => [
+		'--model',
+		MODEL,
+		'--setting-sources',
+		'local',
+		'--settings',
+		settingsFile,
+		...extra,
+	]
 	const listed = (terminalId: string) =>
 		(remote.hub.core.stateJson('live') as { claude_sessions: string[] }).claude_sessions.includes(terminalId)
-	const open = async (terminalId: string, extra: string[] = []): Promise<Pane> => {
-		const ref: TerminalRef = { profileId: 'live', terminalId }
-		const env = remote.environment(cleanEnv(), ref)
-		assert.match(env.BUN_OPTIONS ?? '', /^--preload=\/tmp\/hcr-live-/)
-		const pane = new Pane(claudeArgs(extra), env, project)
-		panes.set(terminalId, pane)
-		console.log(`[${name}] claude pid ${pane.pty.pid} in ${terminalId}`)
-		await ready(pane, terminalId)
-		return pane
-	}
-	/** A Helm-like terminal with a shell in it: what is left in the pty after claude ends. */
+	/** A Helm-like terminal: a pty attached to `dtach -A <socket>` running an interactive bash. */
 	const openShell = (terminalId: string): Pane => {
 		const env = remote.environment(cleanEnv(), { profileId: 'live', terminalId })
-		const pane = new Pane(['--noprofile', '--norc', '-i'], { ...env, PS1: 'hcr$ ' }, project, '/bin/bash')
+		assert.equal(env.BUN_OPTIONS, undefined)
+		const socket = join(root, 't', `${terminalId}.sock`)
+		sockets.set(terminalId, socket)
+		const pane = new Pane(
+			['-A', socket, '-E', '-r', 'winch', '/bin/bash', '--noprofile', '--norc', '-i'],
+			{ ...env, PS1: 'hcr$ ' },
+			project,
+			DTACH,
+		)
 		panes.set(terminalId, pane)
-		console.log(`[${name}] bash pid ${pane.pty.pid} in ${terminalId}`)
+		console.log(`[${name}] dtach client pid ${pane.pty.pid} in ${terminalId}`)
+		return pane
+	}
+	/** claude typed into a fresh terminal's shell, as Jakub starts it. */
+	const open = async (terminalId: string, extra: string[] = []): Promise<Pane> => {
+		const pane = openShell(terminalId)
+		await sleep(1_000)
+		await pane.type(`${CLAUDE} ${claudeArgs(extra).join(' ')}`)
+		await ready(pane, terminalId)
+		console.log(
+			`[${name}] claude pid ${remote.hub.core.primaryPid({ profileId: 'live', terminalId })} in ${terminalId}`,
+		)
 		return pane
 	}
 	const ready = async (pane: Pane, terminalId: string): Promise<void> => {
@@ -235,7 +261,16 @@ async function harness(name: string) {
 	const done = async () => {
 		watcher.stop()
 		await watcher.drain()
+		for (const terminalId of panes.keys()) {
+			const pid = remote.hub.core.primaryPid({ profileId: 'live', terminalId })
+			if (pid !== undefined)
+				try {
+					process.kill(pid, 'SIGKILL')
+				} catch {}
+		}
 		for (const pane of panes.values()) pane.kill()
+		// The dtach masters (own sessions, their argv name this test's own scratch root) and so their shells.
+		await new Promise<void>(resolve => execFile('/usr/bin/pkill', ['-TERM', '-f', `${root}/t/`], () => resolve()))
 		await sleep(500)
 		remote.stop()
 		rmSync(root, { recursive: true, force: true })
@@ -350,7 +385,7 @@ test(
 			const before = new Set(h.seen.keys())
 			const lastTurn = Math.max(...h.items().map(item => item.id))
 			await pane.type(
-				`Run exactly this one bash command and nothing else: ${CLAUDE} -p --model ${MODEL} 'Reply with the word NESTED'`,
+				`Run exactly this one bash command and nothing else: ${CLAUDE} -p ${h.claudeArgs([]).join(' ')} 'Reply with the word NESTED'`,
 			)
 			const nested = await h.until(() => askFor(h.items(), 'Bash'), 'Bash permission for nested claude')
 			const allowed = await h.watcher.act({ itemId: nested.id, action: { type: 'allow' } })
@@ -364,13 +399,14 @@ test(
 				[],
 			)
 
-			// 6. `claude -p` started in a Helm terminal's env directly: the preload skips it.
+			// 6. `claude -p` started in a Helm terminal's env directly, with the hooks: the hub refuses it
+			// (not the terminal's interactive claude: `sdk-cli`, and not a child of the terminal's shell).
 			const keys = h.seen.size
 			const env = h.remote.environment(cleanEnv(), { profileId: 'live', terminalId: 't-print' })
 			const printed = await new Promise<string>((resolve, reject) =>
 				execFile(
 					CLAUDE,
-					['-p', '--model', MODEL, '--setting-sources', 'local', 'Reply with the word PRINTED'],
+					['-p', ...h.claudeArgs([]), 'Reply with the word PRINTED'],
 					{ cwd: h.project, env, timeout: 120_000 },
 					(error, stdout) => (error ? reject(error) : resolve(stdout)),
 				),
@@ -424,16 +460,6 @@ test(
 	},
 )
 
-/** The claude a bash pane runs (the harness's own child; only used to kill -9 what this test started). */
-async function childClaude(shellPid: number): Promise<number> {
-	const out = await new Promise<string>(resolve =>
-		execFile('/usr/bin/pgrep', ['-P', String(shellPid)], (_error, stdout) => resolve(stdout)),
-	)
-	const pid = Number(out.trim().split('\n')[0])
-	assert.ok(Number.isSafeInteger(pid) && pid > 0, `no child of ${shellPid}`)
-	return pid
-}
-
 test(
 	'live: claude gone (kill -9, /exit) with a shell left in the pty: the dock reply is refused, nothing is typed',
 	{ skip: !LIVE, timeout: 600_000 },
@@ -451,18 +477,19 @@ test(
 				const last = Math.max(0, ...h.items().map(item => item.id))
 				await pane.type(`Reply with only the word ${word}.`)
 				const turn = await h.until(() => turnWith(h.items(), new RegExp(word), last), `turn ${word}`)
-				// The lifeline is attached live: a reply would be allowed now.
+				// Attested and in the foreground: a reply would be allowed now.
 				h.remote.hub.core.checkPrompt({ profileId: 'live', terminalId: id }, Date.now())
 				return turn
 			}
 
-			// 1. kill -9: no SessionEnd, only the lifeline closes.
+			// 1. kill -9: no SessionEnd; the hub's process check sees it gone.
 			await launch()
 			const one = await replyAfterGone('ONE')
-			const claudePid = await childClaude(pane.pty.pid)
+			const claudePid = h.remote.hub.core.primaryPid({ profileId: 'live', terminalId: id })
+			assert.ok(claudePid !== undefined)
 			console.log(`[life] kill -9 claude ${claudePid}`)
 			process.kill(claudePid, 'SIGKILL')
-			await h.until(() => !h.listed(id), 'hub ended the session (lifeline closed)', 15_000)
+			await h.until(() => !h.listed(id), 'hub ended the session (process gone)', 15_000)
 			h.typed.set(id, [])
 			const afterKill = await h.watcher.act({
 				itemId: one.id,
@@ -472,7 +499,7 @@ test(
 			assert.equal(afterKill.ok, false)
 			assert.deepEqual(h.typed.get(id), [], 'nothing typed into the shell')
 
-			// 2. /exit: SessionEnd (async) and the lifeline close.
+			// 2. /exit: SessionEnd (async) and the process leaving.
 			await launch()
 			const two = await replyAfterGone('TWO')
 			await pane.type('/exit')
@@ -487,12 +514,6 @@ test(
 			assert.deepEqual(h.typed.get(id), [], 'nothing typed into the shell')
 			assert.ok(!pane.screen().includes('SHOULD-NOT-RUN'))
 		} finally {
-			// claude runs in its own job (process group) under the interactive bash: kill it explicitly.
-			const shell = h.panes.get(id)
-			if (shell && !shell.exited)
-				await childClaude(shell.pty.pid)
-					.then(pid => process.kill(pid, 'SIGKILL'))
-					.catch(() => {})
 			await h.done()
 		}
 	},

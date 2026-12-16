@@ -38,7 +38,7 @@ export interface AgentDockMainOptions {
 	enabled: boolean
 	/** sessions.socketNamespaceRoot(). */
 	socketRoot: string
-	/** Where build.mjs put the preload and hook client (app/dist). */
+	/** Where build.mjs put the hook client (app/dist). */
 	distDir: string
 	userDataDir: string
 	electronPath: string
@@ -48,6 +48,13 @@ export interface AgentDockMainOptions {
 	writeAttached(ref: TerminalRef, data: string): boolean
 	/** dtach socket of a parked terminal, or null when it is unreachable (or main refuses it). */
 	dtachSocket(ref: TerminalRef): string | null
+	/** The dtach socket a terminal runs on, also while busy (process attestation); default `dtachSocket`. */
+	terminalSocket?(ref: TerminalRef): string | null
+	/**
+	 * The Claude settings file Helm adds its gated hook entries to (claude-remote/user-hooks.ts);
+	 * null or absent = leave it alone (tests), and Helm terminals then report nothing.
+	 */
+	claudeSettingsPath?: string | null
 	dtachBinary(): string | null
 	terminalName(ref: TerminalRef): string | undefined
 	publish(snapshot: AgentDockSnapshot): void
@@ -133,6 +140,8 @@ export function createAgentDockMain(options: AgentDockMainOptions): AgentDockMai
 				activeProfileId: options.activeProfileId,
 				writeAttached: options.writeAttached,
 				dtachSocket: options.dtachSocket,
+				terminalSocket: options.terminalSocket ?? options.dtachSocket,
+				userSettingsPath: options.claudeSettingsPath ?? null,
 				dtachBinary: options.dtachBinary,
 				terminalName: options.terminalName,
 			})

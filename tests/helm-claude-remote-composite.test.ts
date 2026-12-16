@@ -68,6 +68,8 @@ async function harness() {
 		transcriptRoots: [root],
 		now: () => clock.now,
 		log: () => {},
+		terminalSocket: () => null,
+		livenessMs: 0,
 	})
 	assert.equal(await hub.start(), true)
 	const okenaQueue: AgentDockObservation[] = []

@@ -41,9 +41,9 @@ Remote uses exactly pinned `marked@18.0.11` (MIT, Christopher Jeffrey and contri
 
 Helm does not ship pdf.js's scripting sandbox (QuickJS) or the no-wasm JavaScript decoder fallbacks.
 
-## Okena Claude Code preload
+## Okena Claude Code hooks
 
-`app/src/claude-remote/preload.cjs` (the Bun `--preload` that adds Helm's Claude Code hooks to a Helm terminal's top-level interactive `claude`) is adapted from Okena's Claude Code preload (`preload.js`, revision ef25cc81) and its hook/dialog design (`decision.rs`, `hub.rs`): argv/entry gating, guarded flags and subcommands, and inline `--settings` injection. The hub protocol, tokens and decision encoding are Helm's own.
+The hook and dialog design of Helm's Claude Code hub (`app/src/claude-remote/hub-core.ts`, `decision.ts`, `hook-client.cjs`) is adapted from Okena's Claude Code hub (`decision.rs`, `hub.rs`, revision ef25cc81). Helm earlier also adapted Okena's Bun `--preload` (`preload.js`); that file is gone (Claude Code ignores `BUN_OPTIONS`), and Helm now attaches its hooks through gated entries in the user's Claude settings. The hub protocol, tokens, process attestation and decision encoding are Helm's own.
 
 - Project: Okena — <https://github.com/contember/okena>
 - Copyright (c) 2026 Contember Limited

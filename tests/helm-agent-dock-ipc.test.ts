@@ -12,7 +12,7 @@ import runtimeModule from '../app/src/claude-remote/runtime.ts'
 type DockMainModule = typeof import('../app/src/agent-dock-main.ts')
 type RuntimeModule = typeof import('../app/src/claude-remote/runtime.ts')
 const { createAgentDockMain } = dockMainModule as DockMainModule
-const { HOOK_FILE, PRELOAD_FILE } = runtimeModule as RuntimeModule
+const { HOOK_FILE } = runtimeModule as RuntimeModule
 
 const main = readFileSync(new URL('../app/src/main.ts', import.meta.url), 'utf8')
 const preload = readFileSync(new URL('../app/src/preload.ts', import.meta.url), 'utf8')
@@ -29,7 +29,6 @@ type Listener = (event: { sender: unknown }, ...args: unknown[]) => unknown
 function dockIn(root: string, enabled: boolean) {
 	const dist = join(root, 'dist')
 	mkdirSync(dist, { recursive: true })
-	writeFileSync(join(dist, PRELOAD_FILE), '// preload\n')
 	writeFileSync(join(dist, HOOK_FILE), '// hook\n')
 	const dock = createAgentDockMain({
 		enabled,

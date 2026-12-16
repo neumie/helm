@@ -135,8 +135,7 @@ for (const license of [
 	cpSync(`${pdfjs}/${license}`, `dist/viewer/assets/pdfjs/licenses/${license.replace('/', '-')}.txt`)
 writeFileSync('dist/viewer/meta.json', JSON.stringify(viewer.metafile))
 cpSync('src/renderer/index.html', 'dist/index.html')
-// Claude in Helm terminals: plain CommonJS run by Bun (preload) and Node (hook client), never bundled.
-cpSync('src/claude-remote/preload.cjs', 'dist/claude-remote-preload.cjs')
+// Claude in Helm terminals: the hook client is plain CommonJS run by Node, never bundled.
 cpSync('src/claude-remote/hook-client.cjs', 'dist/claude-remote-hook.cjs')
 cpSync('src/renderer/run-context-editor.html', 'dist/run-context-editor.html')
 console.log('helm built to dist/')

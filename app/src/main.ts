@@ -30,6 +30,7 @@ import { createAgentDockMain } from './agent-dock-main'
 import { agentDockNotifyOptions } from './agent-dock-notify-main'
 import { APP_NAME, macApplicationMenu } from './app-menu'
 import { BufferStore } from './buffers'
+import { claudeUserSettingsPath } from './claude-remote/user-hooks'
 import { WINDOW_BACKGROUNDS } from './design-tokens.generated'
 import { createReviewControl } from './document-review/control'
 import { helmPrivatePaths, plistWorkingDirectory } from './document-review/viewer-file'
@@ -415,6 +416,12 @@ const agentDock = createAgentDockMain({
 		if (terminalTransferMain?.isSessionBusy(ref.terminalId)) return null
 		return sessions.socketPathForProfile(ref.profileId, ref.terminalId)
 	},
+	// Process attestation reads the socket the terminal's dtach master was started on, busy or not.
+	terminalSocket: ref =>
+		sessions.isValidSessionProfileId(ref.profileId)
+			? sessions.socketPathForProfile(ref.profileId, ref.terminalId)
+			: null,
+	claudeSettingsPath: launchPolicy.claudeUserHooks ? claudeUserSettingsPath() : null,
 	dtachBinary: () => sessions.resolveDtachBinary(),
 	terminalName: ref =>
 		ref.profileId === sessionProfileId ? getSessionSupport()?.registry.get(ref.terminalId)?.customName : undefined,

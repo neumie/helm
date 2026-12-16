@@ -37,7 +37,7 @@ const {
 const { agentDockNotifyOptions } = notifyMainModule as NotifyMainModule
 const { AgentDockWatcher, SEED_REPLAY_GRACE_MS } = watcherModule as WatcherModule
 const { createAgentDockMain } = dockMainModule as DockMainModule
-const { HOOK_FILE, PRELOAD_FILE } = runtimeModule as RuntimeModule
+const { HOOK_FILE } = runtimeModule as RuntimeModule
 
 // ---------------------------------------------------------------------------
 // Synthetic snapshots
@@ -643,7 +643,6 @@ test('agent dock main: set-notify is gated like the other dock channels and swit
 	try {
 		const dist = join(root, 'dist')
 		mkdirSync(dist, { recursive: true })
-		writeFileSync(join(dist, PRELOAD_FILE), '// preload\n')
 		writeFileSync(join(dist, HOOK_FILE), '// hook\n')
 		const WINDOW = { id: 'main' }
 		const dock = createAgentDockMain({

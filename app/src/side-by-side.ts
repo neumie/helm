@@ -194,6 +194,11 @@ export interface StartupPolicy {
 	/** Poll Okena and spool to `<userData>/agent-dock`. */
 	agentDock: boolean
 	/**
+	 * Put Helm's gated hook entries into the user's Claude settings (claude-remote/user-hooks.ts; one
+	 * shared file): with the dock, never from a harness, and side-by-side only under an isolated HOME.
+	 */
+	claudeUserHooks: boolean
+	/**
 	 * Claim Signals answers saved from Helm Remote and type them into the asking agent through the dock
 	 * (signals-remote-replies.ts): only the operator's own Helm, with the dock, on its own profile.
 	 */
@@ -224,6 +229,12 @@ export function startupPolicy(input: StartupPolicyInput): StartupPolicy {
 		daemonWrites: !input.sideBySide,
 		remotePairingWrites: !input.sideBySide,
 		agentDock,
+		// The settings file is shared by every Helm on this account: only the operator's own Helm (or
+		// one under an isolated HOME) writes it, never a dev run with its own userData beside it.
+		claudeUserHooks:
+			agentDock &&
+			!harness &&
+			(input.isolatedHome === true || (!input.sideBySide && !input.customUserData && !input.tmpUserData)),
 		signalsRemoteReplies: owner && agentDock && !input.customUserData && !input.tmpUserData,
 		windowTitle: input.sideBySide ? SIDE_BY_SIDE_TITLE : 'Helm',
 	}

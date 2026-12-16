@@ -162,6 +162,7 @@ test('a normal launch owns every singleton effect', () => {
 		daemonWrites: true,
 		remotePairingWrites: true,
 		agentDock: true,
+		claudeUserHooks: true,
 		signalsRemoteReplies: true,
 		windowTitle: 'Helm',
 	})
@@ -178,6 +179,7 @@ test('side-by-side skips every owner effect but keeps the agent dock', () => {
 		daemonWrites: false,
 		remotePairingWrites: false,
 		agentDock: true,
+		claudeUserHooks: false,
 		signalsRemoteReplies: false,
 		windowTitle: SIDE_BY_SIDE_TITLE,
 	})
@@ -218,6 +220,22 @@ test('existing harness gating is preserved', () => {
 	assert.equal(startupPolicy({ ...base, customUserData: true }).agentDock, false)
 	assert.equal(startupPolicy({ ...base, tmpUserData: true }).agentDock, false)
 	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).agentDock, false)
+})
+
+test('Helm edits the shared Claude settings only where it owns them (never harness, side-by-side only under its own HOME)', () => {
+	assert.equal(startupPolicy(base).claudeUserHooks, true)
+	assert.equal(startupPolicy({ ...base, sideBySide: true, customUserData: true }).claudeUserHooks, false)
+	assert.equal(
+		startupPolicy({ ...base, sideBySide: true, customUserData: true, isolatedHome: true }).claudeUserHooks,
+		true,
+	)
+	for (const harness of [{ screenshot: true }, { attestation: true }])
+		assert.equal(startupPolicy({ ...base, ...harness, agentDockEnv: '1' }).claudeUserHooks, false)
+	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).claudeUserHooks, false)
+	// A dev run with its own userData and the dock forced on shares the operator's settings file: it never writes it.
+	for (const own of [{ customUserData: true }, { tmpUserData: true }])
+		assert.equal(startupPolicy({ ...base, ...own, agentDockEnv: '1' }).claudeUserHooks, false)
+	assert.match(main, /claudeSettingsPath: launchPolicy\.claudeUserHooks \? claudeUserSettingsPath\(\) : null/)
 })
 
 test("only the operator's own Helm with the dock types Remote's Signals answers into agents", () => {

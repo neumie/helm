@@ -113,7 +113,7 @@ export function dispatcherTargetLabel(target: DispatcherTargetInput): string {
 /**
  * The terminal this process runs in, from its environment (`helm dispatcher here`), or why not.
  * An Okena pane (`OKENA_TERMINAL_ID`) wins over Helm variables, as Helm's own Claude hooks decide
- * (app/src/claude-remote/preload.cjs): Helm scrubs Okena's variables from its own terminals, while
+ * (app/src/claude-remote/process-attest.ts refuses a claude with OKENA_TERMINAL_ID): Helm scrubs Okena's variables from its own terminals, while
  * an Okena pane started from a Helm shell can carry that shell's Helm variables. A Helm terminal is
  * read from `HELM_CLAUDE_REMOTE_TOKEN` (`v1.<profile>.<terminal>.<mac>`): its profile and terminal
  * only; the token itself never leaves this function.

@@ -73,22 +73,17 @@ export function loadOrCreateClaudeHubSecret(file: string): Buffer {
 
 export interface ClaudeRemoteRuntime {
 	socketPath: string
-	preloadPath: string
 	hookPath: string
 	nodePath: string
 	tokens: ClaudeHubTokens
 }
 
-/** Bun splits BUN_OPTIONS on whitespace without quoting: such a preload path cannot be passed. */
-export const bunOptionPathOk = (path: string): boolean => path.length > 0 && !/\s/.test(path)
-
 /**
  * The Helm Claude hub variables for one new terminal (both spawn sites call this
  * after remoteTerminalEnvironment). Inherited HELM_CLAUDE_REMOTE_* are always
  * dropped; with `runtime` null (hub off, no dtach identity) nothing is added.
- * `env` already lacks Helm's own inherited BUN_* (shellEnv strips them), so the
- * preload BUN_OPTIONS is Helm's alone; a user's rc file that sets BUN_OPTIONS
- * later wins, which only turns the feature off for that shell.
+ * The hook entries in the user's Claude settings (user-hooks.ts) run only where
+ * these variables are set.
  */
 export function claudeRemoteTerminalEnvironment(
 	env: Record<string, string>,
@@ -97,8 +92,7 @@ export function claudeRemoteTerminalEnvironment(
 ): Record<string, string> {
 	const result = { ...env }
 	for (const key of Object.values(CLAUDE_REMOTE_ENV)) delete result[key]
-	if (!ref || !runtime || !bunOptionPathOk(runtime.preloadPath)) return result
-	result.BUN_OPTIONS = `--preload=${runtime.preloadPath}`
+	if (!ref || !runtime) return result
 	result[CLAUDE_REMOTE_ENV.socket] = runtime.socketPath
 	result[CLAUDE_REMOTE_ENV.token] = runtime.tokens.mint(ref)
 	result[CLAUDE_REMOTE_ENV.hook] = runtime.hookPath

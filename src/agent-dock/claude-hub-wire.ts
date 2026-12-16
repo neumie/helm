@@ -4,15 +4,15 @@
 //
 // One newline-terminated JSON request per connection on the hub's private Unix
 // socket (`<socket namespace root>/claude-remote.sock`, root dir 0700, socket 0600):
-//   {"v":1,"t":"event"|"permission","token","pid","at","input"}  hook client (token = the terminal)
-//   {"v":1,"t":"degraded","token","pid","reason","cwd"}          preload: the user's own --settings won
+//   {"v":1,"t":"event"|"permission","token","pid","entry","at","input"}  hook client (token = the terminal,
+//                                                                   entry = CLAUDE_CODE_ENTRYPOINT)
 //   {"v":1,"t":"dispatcher","token","session_id"}                `helm dock watch` in a Helm terminal
 //                                                                   (only that terminal's own primary session)
-//   {"v":1,"t":"attach","token","pid"}                             preload lifeline: held open for claude's life
 //   {"v":1,"t":"read","owner","op":"session"|"transcript","profile","terminal"}  `helm dock show`
 // Replies: permission → {"output":{…}}; read → {"ok":true,"body":…} | {"ok":false,"status","error"}.
-// Nothing else is answered; the hub closes the connection (attach: never; its close means claude exited).
-// A connection that sends no full line within 5 s is dropped.
+// Nothing else is answered; the hub closes the connection. A connection that sends no full line
+// within 5 s is dropped. (Older builds also sent `degraded` and `attach` from a Bun preload that
+// Claude Code no longer loads; the hub ignores them.)
 
 import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
@@ -22,7 +22,7 @@ import { z } from 'zod'
 import type { DockSourceId } from './dock-vocabulary.js'
 
 export const CLAUDE_HUB_SOCKET_NAME = 'claude-remote.sock'
-/** Runtime copies of the preload and hook client (no whitespace: Bun splits BUN_OPTIONS on it). */
+/** Runtime copy of the hook client (plus an inert preload stub for shells older Helm builds started). */
 export const CLAUDE_HUB_RUNTIME_DIR = 'claude-remote'
 /** In the agent-dock spool dir (0700): `{socket, owner}` for `helm dock show`. 0600. */
 export const CLAUDE_HUB_OWNER_FILE = 'claude-remote.json'

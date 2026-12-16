@@ -1,10 +1,10 @@
 // Helm Claude hub core: the pure state machine behind HelmClaudeHub. Input is
 // structured Claude Code hook events from the top-level `claude` of a Helm
-// terminal (the preload gates everything else), Helm's own terminal lifecycle,
+// terminal (the hub attests that process before any of its events reach here),
+// Helm's own terminal lifecycle, the hub's process attestation (attested / gone),
 // and transcript interrupt markers; output is Okena-Claude-Remote-shaped JSON so
 // the existing OkenaClaudeSource/reducer/act.ts run over it unchanged.
-// No IO, no clocks (callers pass `at`), no PTY output, no process liveness
-// (AGENTS.md: structured signals only).
+// No IO, no clocks (callers pass `at`), no PTY output.
 //
 // Identity: a terminal is the token's (profileId, dtach session id). Its primary
 // session is the (CLAUDE_PID, session_id) pair a SessionStart announced, or the
@@ -12,12 +12,14 @@
 // session id (SessionEnd clear → SessionStart clear); --continue keeps the id
 // under a new pid.
 //
-// Lifeline: the preload inside that claude process holds one token-authenticated
-// connection (`attach`, pid) open for the process's whole life; the kernel closes
-// it on any exit, kill -9 and crashes included (the fd is close-on-exec, so tool
-// children never hold it). Its close ends the primary (a structured lifecycle
-// signal, like Helm's own pty exit). A reply is typed only while the primary's
-// lifeline is open. Ctrl-Z (suspend) sends nothing: documented gap.
+// Attested process: the hub (hub.ts, process-attest.ts) checks each claude pid in
+// the process table before its first event counts: a child of this terminal's
+// shell (or that shell itself), no inherited CLAUDECODE / multiplexer / Okena
+// identity. `attested` records it; `gone` (that pid with that start time left the
+// table, kill -9 and crashes included) ends the primary like SessionEnd. A reply
+// is typed only while the primary is attested, and the hub checks again right
+// before typing that this claude holds the terminal's foreground (Ctrl-Z, a shell
+// in front: refused).
 //
 // Busy: UserPromptSubmit / PreToolUse / PostToolUse(Failure) / PermissionRequest
 // of a prompt that has not stopped → busy; Stop / StopFailure / SessionStart
@@ -70,7 +72,7 @@ const ENDED_SESSIONS_MAX = 32
 export const EXCLUDED_SESSIONS_MAX = 64
 const DIALOGS_MAX = 32
 const SUBAGENTS_MAX = 64
-const LIFELINES_MAX = 8
+const ATTESTED_MAX = 8
 /** Terminals Helm closed whose late hooks are still ignored (dtach ids are random, never reused). */
 const CLOSED_TERMINALS_MAX = 256
 /** Event strings longer than this are cut by the hook client (hook-client.cjs EVENT_STRING_MAX). */
@@ -84,6 +86,8 @@ export const TYPING_GUARD_MS = 5_000
  * with no hook at all, is the typed prompt taken as dropped and the next one typed.
  */
 export const QUEUED_PROMPT_STALL_MS = 30_000
+/** A queued prompt whose claude was not in the foreground is tried again this much later. */
+export const FOREGROUND_RETRY_MS = 10_000
 /** Prompts a terminal holds for after its agent's turn (asked with `queue`); more are refused. */
 export const QUEUED_PROMPTS_MAX = 8
 /** A transcript marker this much older than the active prompt's hook belongs to an earlier prompt. */
@@ -120,8 +124,6 @@ interface Entry {
 interface TerminalState {
 	ref: TerminalRef
 	primary?: Primary
-	/** A top-level claude started here without hooks (the user's own --settings). */
-	degraded?: { pid: number; reason: string; cwd?: string; at: number }
 	busy?: boolean
 	activePrompt?: { id?: string; at: number }
 	finished: string[]
@@ -144,8 +146,8 @@ interface TerminalState {
 	 * no dialog (`takeDuePrompts`). Dropped with the session: never delivered to the next one.
 	 */
 	queued: string[]
-	/** Open lifelines by claude pid (count: a reconnect may overlap the old close). */
-	lifelines: Map<number, number>
+	/** Claude pids the hub attested as this terminal's top-level claude, still running. */
+	alive: Set<number>
 	/** `helm dock watch` registered this session id before the hub knew the session. */
 	pendingDispatcher?: string
 }
@@ -339,45 +341,35 @@ export class ClaudeHubCore {
 		if (t.dialogs.length !== before) this.changed()
 	}
 
-	/** The preload saw this terminal's interactive claude start without hooks (user --settings). */
-	degraded(ref: TerminalRef, pid: number, reason: string, cwd: string | undefined, at: number): void {
+	/** The hub attested claude `pid` as this terminal's top-level claude (its events count from now). */
+	attested(ref: TerminalRef, pid: number): void {
 		if (this.isClosed(ref)) return
 		const t = this.terminal(ref)
-		// The token is in the agent's tool env: a tool child cannot knock out a primary whose claude still runs.
-		const primary = t.primary
-		if (primary && !primary.ended && primary.pid !== pid && this.hasLifeline(t, primary.pid)) return
-		this.releaseAll(t)
-		t.primary = undefined
-		t.degraded = { pid, reason: reason.slice(0, 64), cwd, at }
-		this.resetSession(t)
-		t.busy = undefined
-		this.changed()
+		if (!t.alive.has(pid) && t.alive.size >= ATTESTED_MAX) return
+		t.alive.add(pid)
 	}
 
-	/** The preload of claude `pid` in this terminal opened its lifeline. */
-	attached(ref: TerminalRef, pid: number): void {
-		if (this.isClosed(ref)) return
-		const t = this.terminal(ref)
-		if (!t.lifelines.has(pid) && t.lifelines.size >= LIFELINES_MAX) return
-		t.lifelines.set(pid, (t.lifelines.get(pid) ?? 0) + 1)
-	}
-
-	/** That lifeline closed: claude `pid` exited (any way), or its connection dropped. */
-	detached(ref: TerminalRef, pid: number): void {
+	/** That claude process is gone (exited any way: the hub saw it leave the process table). */
+	gone(ref: TerminalRef, pid: number): void {
 		const t = this.terminals.get(terminalKey(ref))
-		const count = t?.lifelines.get(pid)
-		if (!t || count === undefined) return
-		if (count > 1) {
-			t.lifelines.set(pid, count - 1)
-			return
-		}
-		t.lifelines.delete(pid)
+		if (!t?.alive.delete(pid)) return
 		if (t.primary && !t.primary.ended && t.primary.pid === pid) this.sessionEnd(t)
-		else if (t.primary === undefined && t.degraded?.pid === pid) {
-			// The hookless claude exited: its "no hooks" entry goes with it.
-			t.degraded = undefined
-			this.changed()
-		}
+	}
+
+	/** Whether claude `pid` is attested and still running in this terminal. */
+	isAttested(ref: TerminalRef, pid: number): boolean {
+		return this.terminals.get(terminalKey(ref))?.alive.has(pid) ?? false
+	}
+
+	/** The pid of the terminal's live primary session, if any (the hub checks its foreground before typing). */
+	primaryPid(ref: TerminalRef): number | undefined {
+		return this.primarySession(ref)?.pid
+	}
+
+	/** The terminal's live primary session (pid + session id), if any: what a reply is typed into. */
+	primarySession(ref: TerminalRef): { pid: number; sessionId: string } | undefined {
+		const primary = this.terminals.get(terminalKey(ref))?.primary
+		return primary && !primary.ended ? { pid: primary.pid, sessionId: primary.sessionId } : undefined
 	}
 
 	/** Helm quits: forget everything WITHOUT answering waiting hooks (they reconnect to the next hub). */
@@ -483,7 +475,7 @@ export class ClaudeHubCore {
 	checkPrompt(ref: TerminalRef, now: number, queue = false): 'type' | 'queue' {
 		const t = this.visibleTerminal(ref)
 		if (!t.primary || t.primary.ended) throw new HubError(409, 'No Claude session with hooks in this terminal.')
-		// Without claude's own open connection the pty may hold a bare shell: never type into it.
+		// Not (or no longer) attested as running here: the pty may hold a bare shell, never type into it.
 		if (!this.hasLifeline(t, t.primary.pid))
 			throw new HubError(409, 'The Claude session is not connected to Helm; reply in the terminal.')
 		if (t.dialogs.length > 0) throw new HubError(409, 'The agent has an open dialog; answer that first.')
@@ -497,6 +489,18 @@ export class ClaudeHubCore {
 		return 'type'
 	}
 
+	/**
+	 * A due prompt taken by `takeDuePrompts` may still be typed after the hub's foreground check:
+	 * the same session, still idle, attested, and no dialog opened meanwhile (a subagent's permission
+	 * ask during the check would otherwise get the Enter).
+	 */
+	stillDue(ref: TerminalRef, sessionId: string): boolean {
+		const t = this.terminals.get(terminalKey(ref))
+		const primary = t?.primary
+		if (!t || !primary || primary.ended || primary.sessionId !== sessionId || !this.listed(t)) return false
+		return this.hasLifeline(t, primary.pid) && t.busy === false && t.dialogs.length === 0
+	}
+
 	/** Hold a prompt `checkPrompt` answered `queue` for: typed once the agent's turn ends. */
 	queuePrompt(ref: TerminalRef, text: string): void {
 		const t = this.visibleTerminal(ref)
@@ -507,7 +511,7 @@ export class ClaudeHubCore {
 
 	/**
 	 * Queued prompts due now, one per terminal, taken off its queue (and the typing guard set): the
-	 * primary is live with its lifeline open, idle, no dialog (a subagent's too: typing would answer
+	 * primary is live and attested, idle, no dialog (a subagent's too: typing would answer
 	 * it), and no reply still being typed. The hub calls this on every change and types them.
 	 */
 	takeDuePrompts(now: number): Array<{ ref: TerminalRef; text: string }> {
@@ -525,6 +529,24 @@ export class ClaudeHubCore {
 		}
 		if (due.length > 0) this.changed()
 		return due
+	}
+
+	/**
+	 * A due prompt the hub did not type (its claude was not in the terminal's foreground right
+	 * then: suspended, a shell in front): back to the front of the queue, tried again
+	 * FOREGROUND_RETRY_MS later. Dropped instead when its session is gone or another took over
+	 * (`/clear`, a new claude: like the queue it was in), never typed into that one.
+	 */
+	returnPrompt(ref: TerminalRef, text: string, now: number, sessionId: string): void {
+		const t = this.terminals.get(terminalKey(ref))
+		if (!t) return
+		t.delivering = false
+		if (t.primary && !t.primary.ended && t.primary.sessionId === sessionId) {
+			t.queued.unshift(text)
+			t.typedAt = undefined
+			t.typingUntil = now + FOREGROUND_RETRY_MS
+		}
+		this.changed()
 	}
 
 	/**
@@ -601,7 +623,7 @@ export class ClaudeHubCore {
 		const cwds = new Set<string>()
 		for (const t of this.terminals.values()) {
 			if (t.ref.profileId !== profileId || !this.listed(t)) continue
-			const cwd = t.primary?.cwd ?? t.degraded?.cwd
+			const cwd = t.primary?.cwd
 			if (cwd) cwds.add(cwd)
 		}
 		return [...cwds]
@@ -628,7 +650,7 @@ export class ClaudeHubCore {
 			const id = t.ref.terminalId
 			sessions.push(id)
 			if (t.dialogs.length > 0) dialogs[id] = t.dialogs.length
-			const cwd = t.primary?.cwd ?? t.degraded?.cwd
+			const cwd = t.primary?.cwd
 			const projectId = cwd ? `cwd:${cwd}` : 'helm'
 			const branch = cwd ? branchOf?.(cwd) : undefined
 			const project = projects.get(projectId) ?? {
@@ -735,7 +757,7 @@ export class ClaudeHubCore {
 				entries: [],
 				nextSeq: 1,
 				queued: [],
-				lifelines: new Map(),
+				alive: new Set(),
 			}
 			this.terminals.set(key, t)
 		}
@@ -747,8 +769,7 @@ export class ClaudeHubCore {
 	}
 
 	private listed(t: TerminalState): boolean {
-		if (t.primary && !t.primary.ended) return !this.isExcluded(t.primary.sessionId)
-		return t.primary === undefined && t.degraded !== undefined
+		return t.primary !== undefined && !t.primary.ended && !this.isExcluded(t.primary.sessionId)
 	}
 
 	/** A terminal the dock may see (404 otherwise, like Okena for an unknown pane). */
@@ -791,7 +812,6 @@ export class ClaudeHubCore {
 	private adopt(t: TerminalState, primary: Primary): void {
 		this.releaseAll(t)
 		t.primary = primary
-		t.degraded = undefined
 		this.resetSession(t)
 		if (t.pendingDispatcher === primary.sessionId) this.exclude(primary.sessionId)
 		t.pendingDispatcher = undefined
@@ -799,7 +819,7 @@ export class ClaudeHubCore {
 	}
 
 	private hasLifeline(t: TerminalState, pid: number): boolean {
-		return (t.lifelines.get(pid) ?? 0) > 0
+		return t.alive.has(pid)
 	}
 
 	private resetSession(t: TerminalState): void {
