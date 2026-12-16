@@ -101,6 +101,24 @@ landed, or Helm restarted while sending: never sent twice). Okena answers 409 "N
 for a pane whose Claude Code it does not recognise (a native install without Okena's hooks): the answer
 then still lands in the topic, the event fires, and the delivery fails visibly.
 
+Jakub often answers the agent directly in that terminal instead. `TopicTerminalAnswers`
+(`src/topics/terminal-answers.ts`) reads the Claude Code session running in each bound terminal (matched by
+pid, start time and `OKENA_TERMINAL_ID`, `src/topics/claude-session.ts`) every 15 s, and closes each open
+question with the first of Jakub's prompts written after it was asked: answered as `Jakub` with his prompt
+plus "(Answered directly in the agent's terminal.)", at the prompt's time, a normal `topic.answer` event
+(`detail.via: "terminal"`, `deliver: false`), the Signals ask closed by Jakub with the note "answered in the terminal", and
+nothing typed back (the agent already has it). Which prompts are Jakub's is `src/topics/terminal-prompts.ts`:
+Claude Code records relays and Okena deliveries exactly like typing, so a prompt counts unless it is
+recognisably someone else's: Claude's own tags and notifications, slash commands, interrupts, anything with
+an `<external>` fence or Helm's delivery headers, and the dispatcher's relays (its fixed openings such as
+"Přečti si a proveď brief", "Jakub rozhodl", "Doplnění od Jakuba", "Dispečer:", a path into its
+`~/.claude/jobs/` folder, or a first line naming the dispatcher or Jakub in the third person). A paste counts
+(his dictations arrive as pastes, stored without the paste markers), and so does a screenshot alone. A prompt
+queued while the agent worked is timed by when it was sent (`sentAtMs`). Only a transcript
+read back to before the question counts (from its first record, or for a window that starts mid-file from
+the latest of its first conversation records) (a new agent or `/clear` in the pane never answers an older
+question), and a question asked with `--deliver` only by its own session.
+
 Opt-in on purpose: an agent that waits with `helm events wait` would otherwise get the answer twice.
 Signals asks keep their own binding (`helm signal add --terminal`, delivered by Helm desktop).
 

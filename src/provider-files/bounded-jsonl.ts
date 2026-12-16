@@ -24,6 +24,8 @@ export interface JsonlRead {
 	cursor: JsonlCursor | null
 	/** This read started a fresh window (the caller drops what it derived from earlier reads). */
 	fresh: boolean
+	/** A fresh window that starts at the file's beginning: nothing before these lines was left unread. */
+	fromStart?: boolean
 }
 export interface JsonlReadOptions {
 	firstReadBytes: number
@@ -66,7 +68,7 @@ export async function readAppendedJsonl(
 		const start = fresh ? Math.max(0, info.size - options.firstReadBytes) : (cursor as JsonlCursor).offset
 		const identity = { dev: info.dev, ino: info.ino }
 		const length = info.size - start
-		if (length <= 0) return { lines: [], cursor: { offset: info.size, ...identity }, fresh }
+		if (length <= 0) return { lines: [], cursor: { offset: info.size, ...identity }, fresh, fromStart: fresh }
 		const buffer = Buffer.alloc(length)
 		const { bytesRead } = await handle.read(buffer, 0, length, start)
 		const chunk = buffer.subarray(0, bytesRead)
@@ -80,6 +82,7 @@ export async function readAppendedJsonl(
 			lines: text ? text.split('\n').filter(Boolean) : [],
 			cursor: { offset: start + lastNewline + 1, ...identity },
 			fresh,
+			fromStart: fresh && start === 0,
 		}
 	} finally {
 		await handle.close().catch(() => {})

@@ -49,6 +49,8 @@ Příkaz skončí v okamžiku první odpovídající události (Jakub odpovědě
 
 Agent ve worktree, který čeká na odpověď na svou otázku, ji může dostat rovnou do terminálu: `helm topic ask <slug> "…" --deliver` (nebo `--terminal <id>` pro jiný otevřený terminál). Helm odpověď napíše do jeho Okena terminálu přes stejné API jako Reply v docku; výsledek je vidět v `helm topic show` a jako událost `topic.delivery`. Kdo čeká přes `helm events wait`, `--deliver` nepoužívá (dostal by odpověď dvakrát).
 
+Otázka vázaná na terminál se zavře sama, když Jakub agentovi odpoví přímo v tom terminálu: Helm vezme jeho první prompt napsaný po otázce jako odpověď (autor Jakub, nic nedoručuje zpět, normální `topic.answer` s `detail.via: "terminal"`). Tvoje zprávy agentům (`okena send` …) se nepočítají jen tehdy, když jsou poznat: začínej je proto vždy „Dispečer:“ nebo „(dispečer)“ (stejně dobře funguje „Přečti si a proveď brief“, „Jakub rozhodl:“, „Doplnění od Jakuba“). Zpráva bez takového začátku, která v prvním řádku nezmíní dispečera ani Jakuba ve třetí osobě (třeba „Pokračuj, výpadek limitů skončil.“), by otázku zavřela jako Jakubova odpověď.
+
 ## Pravidla
 
 - Piš vždy s `--by dispatcher` (nebo jménem agenta, ASCII). Jménem Jakuba nepíše nikdo: jeho zápisy přicházejí jen z Helmu s řídicím tokenem.
