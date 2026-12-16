@@ -67,3 +67,15 @@ export const AgentWaitingLong: Story = { args: { topics: { start: 'topics', open
 
 /** Okena could not give the message: the page still says the agent waits, with Show in Okena. */
 export const AgentWaitingUnread: Story = { args: { topics: { start: 'topics', open: 'udrzba', agentWaits: 'unread' } } }
+
+/**
+ * Brief me (§9 ruling 144, Jakub's pick D45 A): hover a tile, its bubble icon replaces the age. A click
+ * asks the dispatcher for a brief; `Sent to dispatcher …` stays under the tile for a moment.
+ */
+export const BriefMe: Story = { args: { topics: { start: 'topics', briefDelay: 600 } } }
+
+/** The dispatcher works: the request is queued for after its turn. */
+export const BriefMeQueued: Story = { args: { topics: { start: 'topics', dispatcher: 'working' } } }
+
+/** No dispatcher terminal set: the icon is dim, its tooltip and a click say why under the tile. */
+export const BriefMeOff: Story = { args: { topics: { start: 'topics', dispatcher: 'unset' } } }

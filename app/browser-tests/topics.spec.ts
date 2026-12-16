@@ -522,3 +522,61 @@ test('a long last message shows its end; an unread one still says the agent wait
 	await expect(waiting.getByRole('button', { name: 'Show in Okena' })).toBeVisible()
 	await page.screenshot({ path: test.info().outputPath('agent-waiting-unread.png') })
 })
+
+test('Brief me sits on the tile: hover shows it over the age, a click asks once and says so under the tile (§9 ruling 144)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--brief-me')
+	const slot = view.topics
+		.locator('.topics-tile-slot')
+		.filter({ has: page.locator('.topics-tile[data-slug="udrzba"]') })
+	const icon = slot.locator('.topics-tile-brief button')
+	const age = slot.locator('.topics-tile-age')
+	await expect(slot.locator('.topics-tile-brief')).toHaveCSS('opacity', '0')
+	await slot.locator('.topics-tile').hover()
+	await expect(slot.locator('.topics-tile-brief')).toHaveCSS('opacity', '1')
+	await expect(age).toHaveCSS('visibility', 'hidden')
+	await expect(icon).toHaveAccessibleName(/^Brief me on Údržba & Servis\. Ask the dispatcher/)
+	// The request is held until the test releases it: a second click while it flies sends nothing more.
+	await page.evaluate(() => {
+		if (window.__topicsFixture) window.__topicsFixture.holdBriefs = true
+	})
+	await icon.click()
+	await expect(slot.locator('.topics-tile-brief-receipt')).toHaveText('Asking the dispatcher…')
+	await icon.click()
+	await expect(icon).toBeFocused()
+	await page.evaluate(() => window.__topicsFixture?.releaseBriefs())
+	await expect(slot.locator('.topics-tile-brief-receipt')).toHaveText(
+		'Sent to dispatcher: the brief comes in its chat.',
+	)
+	expect(await page.evaluate(() => window.__topicsFixture?.briefs)).toEqual(['udrzba'])
+	// The page has no Brief me button.
+	await slot.locator('.topics-tile').click()
+	await expect(view.page).toBeVisible()
+	await expect(view.page.getByRole('button', { name: /Brief me/ })).toHaveCount(0)
+	// Arrows from the icon step tiles as from its tile.
+	await page.keyboard.press('Escape')
+	await icon.focus()
+	await page.keyboard.press('ArrowDown')
+	const tiles = view.topics.locator('.topics-tile')
+	const index = await tiles.evaluateAll(list => list.findIndex(tile => tile.getAttribute('data-slug') === 'udrzba'))
+	await expect(tiles.nth(index + 1)).toBeFocused()
+})
+
+test('Brief me off: the icon stays dim, its tooltip and a click say why; nothing is sent', async ({ page }) => {
+	const view = await open(page, 'views-topics--brief-me-off')
+	const slot = view.topics.locator('.topics-tile-slot').first()
+	const icon = slot.locator('.topics-tile-brief button')
+	await slot.locator('.topics-tile').hover()
+	await expect(icon).toBeEnabled()
+	await expect(icon).toHaveClass(/topics-tile-brief-off/)
+	await expect(icon).toHaveAttribute('title', /Brief me is off: No dispatcher terminal is set/)
+	await icon.click()
+	await expect(slot.locator('.topics-tile-brief-receipt')).toHaveText(
+		/^No dispatcher terminal is set: run helm dispatcher here/,
+	)
+	await expect(slot.locator('.topics-tile-brief-receipt')).toHaveAttribute('data-problem', 'true')
+	await expect(icon).toHaveCSS('opacity', '0.45')
+	// Off never reaches main: nothing is asked.
+	expect(await page.evaluate(() => window.__topicsFixture?.briefs)).toEqual([])
+})

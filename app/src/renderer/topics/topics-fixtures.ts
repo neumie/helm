@@ -725,8 +725,11 @@ export interface TopicsFixture {
 	releaseWrites(): void
 	/** Browser tests only: the next write is recorded but no answer comes back (main's "not confirmed"). */
 	unconfirmNextWrite: boolean
-	/** Topics "Brief me" asked the dispatcher about, in order. */
+	/** Topics "Brief me" asked the dispatcher about, in order (every call, held or not). */
 	briefs: string[]
+	/** Browser tests only: the next brief requests wait until `releaseBriefs()`. */
+	holdBriefs: boolean
+	releaseBriefs(): void
 }
 
 export interface TopicsFixtureOptions {
@@ -827,6 +830,7 @@ export function createTopicsFixture({
 		for (const listener of listeners) listener()
 	}
 	const held: (() => void)[] = []
+	const heldBriefs: (() => void)[] = []
 	const fixture: TopicsFixture = {
 		reveals: [],
 		answers: [],
@@ -848,6 +852,11 @@ export function createTopicsFixture({
 		},
 		unconfirmNextWrite: false,
 		briefs: [],
+		holdBriefs: false,
+		releaseBriefs() {
+			fixture.holdBriefs = false
+			for (const release of heldBriefs.splice(0)) release()
+		},
 		service: {
 			getState: () => state,
 			subscribe(listener) {
@@ -920,12 +929,13 @@ export function createTopicsFixture({
 				return { data: true }
 			},
 			brief: async (slug): Promise<TopicBriefResult> => {
+				fixture.briefs.push(slug)
+				if (fixture.holdBriefs) await new Promise<void>(done => heldBriefs.push(done))
 				if (briefDelay > 0) await new Promise(done => window.setTimeout(done, briefDelay))
 				const view = fixtureDispatcherView(dispatcher)
 				if (!view.ready) return { ok: false, error: view.why ?? 'Off.' }
 				if (dispatcher === 'dialog')
 					return { ok: false, error: `${DISPATCHER_NAME} has a dialog or a reply open: answer it first.` }
-				fixture.briefs.push(slug)
 				return { ok: true, delivery: dispatcher === 'working' ? 'queued' : 'typed', agent: DISPATCHER_NAME }
 			},
 			reveal: async terminal => {

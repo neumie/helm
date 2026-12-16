@@ -594,8 +594,9 @@
 	margin-left: auto;
 }
 
-/* "Brief me" (D45, open; TopicBrief.tsx). On a tile: an icon button in the tile's slot over its last line's
-   end (the age), shown on hover, on keyboard focus and while its receipt shows; the age steps aside. */
+/* "Brief me" (§9 ruling 144; TopicBrief.tsx): an icon button in the tile's slot over its last line's end
+   (the age), shown on hover, on keyboard focus and while its receipt shows; the age steps aside. Off, the
+   icon is dim and a click says why in the receipt line. */
 .topics-tile-slot {
 	position: relative;
 }
@@ -620,40 +621,21 @@
 	visibility: hidden;
 }
 
+/* Off: the disabled look of rows (`.action-row:disabled`), but still a button so a click can say why. */
+.topics-tile-brief .icon-btn.topics-tile-brief-off {
+	color: var(--text-2);
+	opacity: 0.45;
+	cursor: default;
+}
+
 /* The receipt under the meta: one dim line (a refusal in the warning tone), clear of the icon. */
-.topics-tile-brief-receipt,
-.topics-brief-receipt {
+.topics-tile-brief-receipt {
+	padding-right: 24px;
 	color: var(--dock-dim, var(--text-2));
 }
 
-.topics-tile-brief-receipt {
-	padding-right: 24px;
-}
-
-.topics-tile-brief-receipt[data-problem="true"],
-.topics-brief-receipt[data-problem="true"] {
+.topics-tile-brief-receipt[data-problem="true"] {
 	color: var(--warn);
-}
-
-/* In the page bar: a quiet small button before Close/Pause, its receipt to its left. Off, it is dim and a
-   click says why there. */
-.topics-brief-page {
-	display: inline-flex;
-	flex: 0 1 auto;
-	min-width: 0;
-	align-items: center;
-	gap: 8px;
-}
-
-.topics-brief-receipt {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.btn.topics-brief-off {
-	color: var(--text-2);
 }
 
 /* Whose move on a tile (§9 ruling 133): always the right end of the title row, one short word. While an

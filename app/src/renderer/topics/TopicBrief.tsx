@@ -1,15 +1,15 @@
 // "Brief me" on a topic (Jakub 2026-12-16: „chci mít možnost nějak kliknout a to ti pošle prompt ať mi
 // vysvětlíš co vlastně v tom topicu aktuálně řešíme a co dál“). One click asks the dispatcher agent for a
 // brief: Helm types a request into its terminal (main's topic-brief.ts) and the dispatcher answers in its
-// own chat. Where the action sits is open as D45 (brief-place.ts): a hover action on the tile, a button
-// in the topic page bar, or both.
+// own chat. The action is an icon on the topic's tile, shown on hover and keyboard focus over its age
+// (Jakub's pick 2026-12-16, D45 A; §9 ruling 144). There is no button on the topic page.
 //
-// The action is off, with the reason as its tooltip (and, on the page, said on click), until a dispatcher
-// terminal is set (`helm dispatcher here`) and the agent dock lists a Claude session there. What happened
-// stays under it for a moment: sent, queued (the dispatcher works; it comes after its turn) or why not.
+// The action is off, dimmed with the reason as its tooltip and said under the tile on click, until a
+// dispatcher terminal is set (`helm dispatcher here`) and the agent dock lists a Claude session there. What
+// happened stays under the tile for a moment: sent, queued (the dispatcher works; it comes after its turn)
+// or why not.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { TopicBriefResult, TopicsDispatcherView } from '../../shared'
-import { Btn } from '../button'
 import { IconBtn } from '../icon-button'
 import { iconElement } from '../icons/Icon'
 import { ICONS } from '../icons/icons'
@@ -109,40 +109,19 @@ export function useTopicBriefs(service: TopicsService) {
 	return { receipts, ask, explain }
 }
 
-/** The tile's hover action (D45 A/C): an icon button over the tile's age, shown on hover and focus. */
+/**
+ * The tile's hover action (§9 ruling 144): an icon button over the tile's age, shown on hover and focus.
+ * Never disabled (focus would fall to the body): off, it is dim and a click says why under the tile; while
+ * sending a second click is a no-op.
+ */
 export function BriefTileAction({
 	title,
 	dispatcher,
 	receipt,
 	onAsk,
-}: {
-	title: string
-	dispatcher: TopicsDispatcherView | undefined
-	receipt: BriefReceipt | undefined
-	onAsk(): void
-}) {
-	const off = briefOff(dispatcher)
-	return (
-		<span className="topics-tile-brief" data-shown={receipt ? 'true' : undefined}>
-			<IconBtn
-				label={`Brief me on ${title}. ${briefTooltip(dispatcher)}`}
-				// Not disabled while sending (focus would fall to the body); a second click is a no-op meanwhile.
-				disabled={off !== null}
-				onClick={onAsk}
-			>
-				{iconElement(ICONS.chatBubbleLeftEllipsis)}
-			</IconBtn>
-		</span>
-	)
-}
-
-/** The page bar's button (D45 B/C): a quiet small button before the status actions. */
-export function BriefPageAction({
-	dispatcher,
-	receipt,
-	onAsk,
 	onExplain,
 }: {
+	title: string
 	dispatcher: TopicsDispatcherView | undefined
 	receipt: BriefReceipt | undefined
 	onAsk(): void
@@ -150,27 +129,14 @@ export function BriefPageAction({
 }) {
 	const off = briefOff(dispatcher)
 	return (
-		<span className="topics-brief-page">
-			{receipt ? (
-				<span
-					className="topics-brief-receipt"
-					data-problem={receipt.phase === 'problem' ? 'true' : undefined}
-					aria-live="polite"
-					title={briefReceiptText(receipt)}
-				>
-					{briefReceiptText(receipt)}
-				</span>
-			) : null}
-			{/* Off still answers a click: with the reason, where the receipt goes. */}
-			<Btn
-				tone="quiet"
-				sm
-				className={off ? 'topics-brief-button topics-brief-off' : 'topics-brief-button'}
-				title={briefTooltip(dispatcher)}
+		<span className="topics-tile-brief" data-shown={receipt ? 'true' : undefined}>
+			<IconBtn
+				label={`Brief me on ${title}. ${briefTooltip(dispatcher)}`}
+				{...(off ? { className: 'topics-tile-brief-off' } : {})}
 				onClick={() => (off ? onExplain(off) : onAsk())}
 			>
-				Brief me
-			</Btn>
+				{iconElement(ICONS.chatBubbleLeftEllipsis)}
+			</IconBtn>
 		</span>
 	)
 }

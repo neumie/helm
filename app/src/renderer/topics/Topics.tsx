@@ -30,12 +30,11 @@ import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
-import { BriefPageAction, type BriefReceipt, BriefTileAction, briefReceiptText, useTopicBriefs } from './TopicBrief'
+import { type BriefReceipt, BriefTileAction, briefReceiptText, useTopicBriefs } from './TopicBrief'
 import { TopicComposer } from './TopicComposer'
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
-import { DEFAULT_BRIEF_PLACE, type TopicBriefPlace, briefOnPage, briefOnTile } from './brief-place'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -78,8 +77,6 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Where "Brief me" sits (D45, open; brief-place.ts). */
-	briefPlace?: TopicBriefPlace
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -113,8 +110,8 @@ function Tile({
 	now: number
 	selected: boolean
 	onOpen(): void
-	/** "Brief me"'s last receipt for this topic (D45 tile action), shown as one line under the meta. */
-	brief?: BriefReceipt
+	/** "Brief me"'s last receipt for this topic (§9 ruling 144), shown as one line under the meta. */
+	brief?: BriefReceipt | undefined
 }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
@@ -597,15 +594,12 @@ function TopicPage({
 	now,
 	mod,
 	onClose,
-	brief,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
-	/** "Brief me" in the page bar (D45 page action), before the status actions. */
-	brief?: ReactNode
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
 	const [problem, setProblem] = useState<string | null>(null)
@@ -767,7 +761,6 @@ function TopicPage({
 						Back
 					</Btn>
 					<span className="topics-title-fill" />
-					{brief}
 					<TopicStatusControls
 						status={view.status}
 						pending={pending}
@@ -866,12 +859,10 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-	briefPlace = DEFAULT_BRIEF_PLACE,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const briefs = useTopicBriefs(service)
 	const dispatcher = state.dispatcher
-	const tileBrief = briefOnTile(briefPlace)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
@@ -890,10 +881,9 @@ export function TopicsColumn({
 				now={now}
 				selected={open === topic.slug}
 				onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
-				{...(tileBrief ? { brief: briefs.receipts.get(topic.slug) } : {})}
+				brief={briefs.receipts.get(topic.slug)}
 			/>
 		)
-		if (!tileBrief) return card
 		// The tile is one button; its hover action sits beside it in the same slot, over the age.
 		return (
 			<div key={topic.slug} className="topics-tile-slot">
@@ -903,6 +893,7 @@ export function TopicsColumn({
 					dispatcher={dispatcher}
 					receipt={briefs.receipts.get(topic.slug)}
 					onAsk={() => void briefs.ask(topic.slug)}
+					onExplain={why => briefs.explain(topic.slug, why)}
 				/>
 			</div>
 		)
@@ -1023,24 +1014,7 @@ export function TopicsColumn({
 					: null}
 			</div>
 			{openSummary ? (
-				<TopicPage
-					key={openSummary.slug}
-					summary={openSummary}
-					service={service}
-					now={now}
-					mod={mod}
-					onClose={close}
-					brief={
-						briefOnPage(briefPlace) ? (
-							<BriefPageAction
-								dispatcher={dispatcher}
-								receipt={briefs.receipts.get(openSummary.slug)}
-								onAsk={() => void briefs.ask(openSummary.slug)}
-								onExplain={why => briefs.explain(openSummary.slug, why)}
-							/>
-						) : undefined
-					}
-				/>
+				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
 			) : null}
 		</section>
 	)
