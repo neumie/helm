@@ -974,6 +974,9 @@ export type TopicEventKind =
 export interface Topic {
 	id: number
 	slug: string
+	/** Its readable id `HELM·7` (src/topics/topic-id.ts): the area's code at creation and its number under it. */
+	code: string
+	seq: number
 	title: string
 	area: string
 	status: TopicStatus
@@ -1161,6 +1164,18 @@ export interface TopicDetail extends TopicSummary {
 	decisions: TopicDecision[]
 	links: TopicLink[]
 	events: TopicEvent[]
+}
+
+/** One topic `GET /api/topics/find` found, best first. */
+export interface TopicFindHit {
+	slug: string
+	field: 'id' | 'question-id' | 'title' | 'slug' | 'area' | 'next' | 'state' | 'question'
+	question: Pick<TopicQuestion, 'id' | 'text' | 'state' | 'for'> | null
+}
+
+export interface TopicFindResult {
+	query: string
+	hits: TopicFindHit[]
 }
 
 export interface TopicsSnapshot {

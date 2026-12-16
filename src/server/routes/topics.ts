@@ -17,9 +17,12 @@ import {
 } from '../../remote/topics-protocol.js'
 import {
 	EMPTY_TOPIC_LIVE,
+	TOPIC_FIND_QUESTION_TEXT,
 	TOPIC_SLUG,
 	type Topic,
 	type TopicDetail,
+	type TopicFindHit,
+	type TopicFindResult,
 	type TopicLink,
 	type TopicLive,
 	type TopicSummary,
@@ -35,6 +38,7 @@ import {
 	topicUpdateSchema,
 } from '../../topics/contract.js'
 import { projectRemoteTopicDetail, projectRemoteTopicList } from '../../topics/remote-projection.js'
+import { TOPIC_QUERY_MAX, searchTopics } from '../../topics/search.js'
 import { closeQuestionAsk, fileQuestionAsk, refreshQuestionAskLinks } from '../../topics/signals-bridge.js'
 import {
 	TopicConflictError,
@@ -43,6 +47,7 @@ import {
 	TopicNotFoundError,
 	type TopicStore,
 } from '../../topics/store.js'
+import { reservedTopicSlug } from '../../topics/topic-id.js'
 
 /** What Helm sees around topics right now (TopicsObserver); the routes add the Signals asks. */
 export interface TopicsLiveSource {
@@ -74,8 +79,6 @@ export interface TopicRouteDependencies {
 
 // An 8000-unit question (TOPIC_LIMITS.question) escaped in JSON plus eight references.
 const MAX_TOPIC_BODY_BYTES = 96 * 1024
-/** `/api/topics/remote` belongs to Helm Remote, so no topic may take that slug. */
-const RESERVED_SLUGS = new Set(['remote'])
 
 function numericId(raw: string): number | null {
 	if (!/^[1-9]\d{0,15}$/.test(raw)) return null
@@ -185,7 +188,8 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	routes.post('/', body, async c => {
 		const parsed = await parseBody(c, topicCreateSchema)
 		if ('error' in parsed) return parsed.error
-		if (RESERVED_SLUGS.has(parsed.data.slug))
+		// `remote` and `find` are routes, `t46`/`q187` read like ids (D45): never a slug.
+		if (reservedTopicSlug(parsed.data.slug))
 			return c.json({ error: `The slug ${parsed.data.slug} is reserved; choose another` }, 400)
 		try {
 			const topic = store().create({ ...parsed.data, by: writer(c, parsed.data.by) }, now())
@@ -308,6 +312,26 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		} catch (err) {
 			return failure(c, err)
 		}
+	})
+
+	// Find a topic by its id, a question's number or words (search.ts): the sidebar's search and `helm topic find`.
+	routes.get('/find', c => {
+		const query = (c.req.query('q') ?? '').slice(0, TOPIC_QUERY_MAX)
+		const { topics, questions } = store().searchSources()
+		const hits: TopicFindHit[] = searchTopics(query, topics, questions).map(hit => ({
+			slug: hit.slug,
+			field: hit.field,
+			question: hit.question
+				? {
+						id: hit.question.id,
+						text: hit.question.text.slice(0, TOPIC_FIND_QUESTION_TEXT),
+						state: hit.question.state,
+						for: hit.question.for,
+					}
+				: null,
+		}))
+		const result: TopicFindResult = { query, hits }
+		return c.json({ data: result })
 	})
 
 	routes.get('/:ref', c => {

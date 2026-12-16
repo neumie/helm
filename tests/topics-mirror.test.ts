@@ -44,15 +44,15 @@ test('renders stable facts with the marker; Helm overwrites only its own files',
 			links: db.topics.links(topic.id),
 			events: db.topics.events(topic.id, 40),
 		})
-		assert.ok(text.startsWith(`---\n${TOPIC_MIRROR_MARKER}\nslug: udrzba\ntitle: "Údržba & Servis"\n`))
+		assert.ok(text.startsWith(`---\n${TOPIC_MIRROR_MARKER}\nid: "JVS·1"\nslug: udrzba\ntitle: "Údržba & Servis"\n`))
 		// The state, Next, questions and decisions stay the Markdown their writer wrote.
 		assert.ok(text.includes('\nSpec **hotová**.\n\n- implementace ne\n- `P6` ano\n\n## Další\n1. call\n2. go\n'))
 		assert.match(text, /^\*\*Next:\*\* Dát \*\*go\*\* na P1$/m)
 		assert.match(text, /^# Údržba &amp; Servis$/m)
 		assert.match(text, /\*\*Waiting on:\*\* JVS/)
-		assert.match(text, /- \[ \] #1 for others \(spec Q1\): Název 4\. stavu\?/)
+		assert.match(text, /- \[ \] Q1 for others \(spec Q1\): Název 4\. stavu\?/)
 		assert.ok(text.includes('\n- 2026-12-04 (call): Notifikace pryč z MVP:\n  - e-mail\n  - push\n'))
-		assert.match(text, /- \[x\] #2 Žlutá\?\n {2}→ Jen semafor/)
+		assert.match(text, /- \[x\] Q2 Žlutá\?\n {2}→ Jen semafor/)
 		assert.match(text, /- pr: <https:\/\/github\.com\/contember\/crane\/pull\/12>/)
 
 		const dir = join(root, 'vault', 'Topics')

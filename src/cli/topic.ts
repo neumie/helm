@@ -15,12 +15,14 @@ import {
 	type TopicDecision,
 	type TopicDetail,
 	type TopicEvent,
+	type TopicFindResult,
 	type TopicLink,
 	type TopicQuestion,
 	type TopicSummary,
 	type TopicsSnapshot,
 	snoozeDay,
 } from '../topics/contract.js'
+import { parseQuestionIdLabel, questionIdLabel, topicIdLabel } from '../topics/topic-id.js'
 import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
@@ -32,7 +34,11 @@ client of the RUNNING Helm daemon; works from any directory. Jakub reads them
 in Helm (desktop and phone); agents keep them current with these commands.
 
 Commands:
-  ls                       Every open topic: whose move, next step, counts
+  ls                       Every open topic: id, whose move, next step, counts
+  find QUERY               Find topics: by id (HELM·7), a question's number
+                           (Q187 or #187: its topic, answered or not) or words
+                           of the title, slug, area, state, next step or an
+                           open question (accents optional). Best first.
   show SLUG                One topic: state, next step, open questions,
                            decisions, links, live worktrees/PRs/tasks, history
   add SLUG --title T       New topic (SLUG: lowercase letters, digits, dashes)
@@ -53,8 +59,11 @@ Commands:
                            what to look at first (a Storybook story, a spec),
                            shown under the question and on its Signals ask
   answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask);
-                           --decide also records the answer as a decision
-  drop SLUG QID            Drop a question no longer relevant (--reason)
+                           --decide also records the answer as a decision.
+                           QID: Q187, #187 or 187. SLUG may be left out
+                           when QID is written Q187: answer Q187 "TEXT"
+  drop SLUG QID            Drop a question no longer relevant (--reason);
+                           also drop Q187
   decide SLUG "TEXT"       Record a decision: TEXT is what holds now, short.
                            --question "…" what was being decided (shown dim
                            above it); --question QID settles that topic
@@ -73,6 +82,9 @@ Commands:
   log SLUG "TEXT"          History entry: --kind note|meeting|agent (or
                            --meeting), --at TIME
   help                     Show this help
+
+SLUG is a topic's slug or its id (HELM·7; also helm7, helm-7); helm topic find
+looks either up. Ids never change, not even when a topic moves to another area.
 
 Options:
   --by NAME          Who writes (default: this Okena terminal's name when
@@ -178,6 +190,7 @@ const LINK_OPTIONS = new Set(['--link', '--link-label'])
 
 const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	ls: new Set(['--json', '--all']),
+	find: new Set(['--json']),
 	show: new Set(['--json']),
 	add: new Set(['--json', '--by', '--title', '--area', '--state', '--state-file', '--next', '--waiting-on']),
 	set: new Set([
@@ -279,7 +292,8 @@ const TURN_WORD: Record<string, string> = { jakub: 'JAKUB', agent: 'AGENT', othe
 
 function lsLines(snapshot: TopicsSnapshot): string[] {
 	if (snapshot.topics.length === 0) return ['No topics. Add one with helm topic add SLUG --title "…".']
-	const slugWidth = Math.min(24, Math.max(...snapshot.topics.map(t => t.slug.length)))
+	const idWidth = Math.max(...snapshot.topics.map(t => topicIdLabel(t).length))
+	const slugWidth = Math.min(24, Math.max(...snapshot.topics.map(t => t.slug.length))) + idWidth + 2
 	const lines: string[] = []
 	for (const topic of snapshot.topics) {
 		const counts = [
@@ -293,7 +307,7 @@ function lsLines(snapshot: TopicsSnapshot): string[] {
 			.filter(Boolean)
 			.join(', ')
 		lines.push(
-			`${topic.slug.padEnd(slugWidth)}  ${(TURN_WORD[topic.turn.turn] ?? '').padEnd(6)}  ${safe(topic.title, 60)}${topic.status !== 'active' ? ` [${topic.status}]` : ''}`,
+			`${`${topicIdLabel(topic).padEnd(idWidth)}  ${topic.slug}`.padEnd(slugWidth)}  ${(TURN_WORD[topic.turn.turn] ?? '').padEnd(6)}  ${safe(topic.title, 60)}${topic.status !== 'active' ? ` [${topic.status}]` : ''}`,
 		)
 		lines.push(
 			`${' '.repeat(slugWidth)}  ${' '.repeat(6)}  ${safe(topic.turn.text, 80)}${counts ? ` · ${counts}` : ''}`,
@@ -311,7 +325,7 @@ function questionLines(q: TopicQuestion): string[] {
 		: q.terminal && q.state === 'open'
 			? ' · answer goes to its terminal'
 			: ''
-	const line = `  #${q.id} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}${delivery}`
+	const line = `  ${questionIdLabel(q)} [${q.for}]${q.source ? ` ${safe(q.source, 40)}:` : ''} ${safe(q.text, 200)}${tail}${delivery}`
 	// Older daemons send no links.
 	const links = (q.links ?? []).map(
 		link => `      ↗ ${safe(link.url, 300)}${link.label ? ` (${safe(link.label, 80)})` : ''}`,
@@ -324,13 +338,16 @@ function decisionLines(d: TopicDecision): string[] {
 	const who = d.decidedBy ? ` · ${safe(d.decidedBy, 40)} via ${safe(d.by, 40)}` : ''
 	const line = `  ${day(d.at)}  ${safe(d.text, 200)}${d.source ? ` (${safe(d.source, 40)})` : ''}${who}`
 	return d.question
-		? [line, `              on: ${safe(d.question, 200)}${d.questionId ? ` (question #${d.questionId})` : ''}`]
+		? [
+				line,
+				`              on: ${safe(d.question, 200)}${d.questionId ? ` (question ${questionIdLabel(d.questionId)})` : ''}`,
+			]
 		: [line]
 }
 
 function showLines(topic: TopicDetail): string[] {
 	const lines = [
-		`${safe(topic.title, 120)}  (${topic.slug}, #${topic.id})`,
+		`${topicIdLabel(topic) ? `${topicIdLabel(topic)}  ` : ''}${safe(topic.title, 120)}  (${topic.slug})`,
 		`status: ${topic.status}${topic.area ? ` · area: ${safe(topic.area, 60)}` : ''} · updated ${day(topic.updatedAt)}`,
 		`whose move: ${TURN_WORD[topic.turn.turn]} · ${safe(topic.turn.text, 120)}${topic.turn.manual ? ' (set by hand)' : ''}`,
 	]
@@ -390,6 +407,36 @@ function textArg(parsed: ParsedArgs, index: number, what: string): string {
 	const text = parsed.positional[index]
 	if (text === undefined || text.trim() === '') throw new UsageError(`Missing ${what}`)
 	return text
+}
+
+/** A question's number: `Q187`, `#187` or `187`. */
+function questionArg(parsed: ParsedArgs, index: number, what: string): number {
+	const id = parseQuestionIdLabel(parsed.positional[index] ?? '')
+	if (id === null) throw new UsageError(`Missing or bad ${what} (Q187, #187 or 187; helm topic show lists them)`)
+	return id
+}
+
+/** `answer Q187 "TEXT"`: a question written with its Q needs no SLUG (its topic is looked up). */
+function questionFirst(parsed: ParsedArgs): boolean {
+	return /^q\s*[1-9]\d{0,15}$/i.test((parsed.positional[1] ?? '').trim())
+}
+
+/** `find` results: one topic per line, a found question under it. */
+function findLines(result: TopicFindResult, topics: ReadonlyMap<string, TopicSummary>): string[] {
+	if (result.hits.length === 0) return [`Nothing matches "${safe(result.query, 80)}".`]
+	const lines: string[] = []
+	for (const hit of result.hits) {
+		const topic = topics.get(hit.slug)
+		const id = topic ? topicIdLabel(topic) : ''
+		lines.push(
+			`${id.padEnd(8)} ${topic ? safe(topic.title, 70) : hit.slug}${topic && topic.status !== 'active' ? ` [${topic.status}]` : ''}  (${hit.slug})`,
+		)
+		if (hit.question)
+			lines.push(
+				`      ${questionIdLabel(hit.question)} ${hit.question.state}${hit.question.state === 'open' ? ` (for ${hit.question.for})` : ''}: ${safe(hit.question.text.split('\n', 1)[0], 120)}`,
+			)
+	}
+	return lines
 }
 
 function idArg(parsed: ParsedArgs, index: number, what: string): number {
@@ -491,11 +538,31 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 			else for (const line of lines) await deps.out(line)
 		}
 		const path = (slug: string) => `/${encodeURIComponent(slug)}`
+		/** The slug of the topic holding question `Q187` (find by its number). */
+		const questionTopic = async (label: string): Promise<string> => {
+			const id = parseQuestionIdLabel(label)
+			const result = await call<TopicFindResult>('GET', `/find?q=${encodeURIComponent(`Q${id}`)}`)
+			const hit = result.hits.find(item => item.question?.id === id)
+			if (!hit) throw new UsageError(`No question ${safe(label, 20)}`)
+			return hit.slug
+		}
 
 		switch (command) {
 			case 'ls': {
 				const snapshot = await call<TopicsSnapshot>('GET', parsed.flags.has('--all') ? '?all=1' : '')
 				await print(snapshot, lsLines(snapshot))
+				return 0
+			}
+			case 'find': {
+				const query = parsed.positional.slice(1).join(' ').trim()
+				if (query === '') throw new UsageError('find needs a QUERY (HELM·7, Q187 or words)')
+				const result = await call<TopicFindResult>('GET', `/find?q=${encodeURIComponent(query)}`)
+				if (json) {
+					await print(result, [])
+					return 0
+				}
+				const snapshot = await call<TopicsSnapshot>('GET', '?all=1')
+				await print(result, findLines(result, new Map(snapshot.topics.map(topic => [topic.slug, topic]))))
 				return 0
 			}
 			case 'show': {
@@ -520,7 +587,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						by: await byValue(parsed, deps),
 					}),
 				)
-				await print(topic, [`Added topic ${topic.slug} (#${topic.id}).`])
+				await print(topic, [`Added topic ${topic.slug}${topicIdLabel(topic) ? ` (${topicIdLabel(topic)})` : ''}.`])
 				return 0
 			}
 			case 'set':
@@ -577,17 +644,20 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						by: await byValue(parsed, deps),
 					}),
 				)
+				// The topic as live events name it (its slug), also when it was asked by id (HELM·7).
+				const topicSlug = await questionTopic(questionIdLabel(question)).catch(() => slug)
 				await print(question, [
-					`Question #${question.id} open in ${slug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
+					`Question ${questionIdLabel(question)} open in ${topicSlug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
 					question.terminal
 						? `The answer will be typed into Okena terminal ${question.terminal}.`
-						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${slug} --question ${question.id}`,
+						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${topicSlug} --question ${question.id}`,
 				])
 				return 0
 			}
 			case 'answer': {
+				if (questionFirst(parsed)) parsed.positional.splice(1, 0, await questionTopic(parsed.positional[1] as string))
 				const slug = slugArg(parsed, 'answer')
-				const id = idArg(parsed, 2, 'question id')
+				const id = questionArg(parsed, 2, 'question id')
 				if (parsed.values.has('--decided-by') && !parsed.flags.has('--decide'))
 					throw new UsageError('--decided-by goes with --decide')
 				if (parsed.flags.has('--decide')) {
@@ -602,7 +672,9 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 							by: await byValue(parsed, deps),
 						}),
 					)
-					await print(decision, [`Question #${id} answered; decision #${decision.id} recorded in ${slug}.`])
+					await print(decision, [
+						`Question ${questionIdLabel(id)} answered; decision #${decision.id} recorded in ${slug}.`,
+					])
 					return 0
 				}
 				const question = await call<TopicQuestion>(
@@ -610,25 +682,26 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 					`${path(slug)}/questions/${id}/answer`,
 					compact({ text: textArg(parsed, 3, 'answer text'), by: await byValue(parsed, deps) }),
 				)
-				await print(question, [`Question #${question.id} answered.`])
+				await print(question, [`Question ${questionIdLabel(question)} answered.`])
 				return 0
 			}
 			case 'drop': {
+				if (questionFirst(parsed)) parsed.positional.splice(1, 0, await questionTopic(parsed.positional[1] as string))
 				const slug = slugArg(parsed, 'drop')
-				const id = idArg(parsed, 2, 'question id')
+				const id = questionArg(parsed, 2, 'question id')
 				const question = await call<TopicQuestion>(
 					'POST',
 					`${path(slug)}/questions/${id}/drop`,
 					compact({ reason: parsed.values.get('--reason'), by: await byValue(parsed, deps) }),
 				)
-				await print(question, [`Question #${question.id} dropped.`])
+				await print(question, [`Question ${questionIdLabel(question)} dropped.`])
 				return 0
 			}
 			case 'decide': {
 				const slug = slugArg(parsed, 'decide')
-				// --question: a topic question's id (12 or #12), else the question in words.
+				// --question: a topic question's id (Q12, #12 or 12), else the question in words.
 				const questionRaw = parsed.values.get('--question')?.trim()
-				const questionId = questionRaw !== undefined && /^#?\d+$/.test(questionRaw)
+				const questionId = questionRaw !== undefined && parseQuestionIdLabel(questionRaw) !== null
 				if (questionRaw === '') throw new UsageError('--question: a question id or the question in words')
 				const decision = await call<TopicDecision>(
 					'POST',
@@ -638,7 +711,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						at: parsed.values.get('--at'),
 						source: parsed.values.get('--source'),
 						question: questionId
-							? idArg({ ...parsed, positional: ['', '', questionRaw as string] }, 2, '--question')
+							? questionArg({ ...parsed, positional: ['', '', questionRaw as string] }, 2, '--question')
 							: undefined,
 						questionText: questionId ? undefined : questionRaw,
 						decidedBy: parsed.values.get('--decided-by'),

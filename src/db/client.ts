@@ -10,7 +10,7 @@ import { ScheduleStore } from '../scheduled-runs/store.js'
 import { SignalStore } from '../signals/store.js'
 import { TopicStore } from '../topics/store.js'
 import type { PollState } from '../types.js'
-import { MIGRATIONS } from './schema.js'
+import { MIGRATIONS, assignMissingTopicIds } from './schema.js'
 
 /**
  * One-way identity migration retained for pre-profile installations. New
@@ -52,6 +52,7 @@ export function migrateConnection(db: Database.Database): void {
 			if (migration.disableForeignKeys) db.pragma('foreign_keys = OFF')
 			db.transaction(() => {
 				db.exec(migration.sql)
+				migration.run?.(db)
 				if (migration.disableForeignKeys && (db.pragma('foreign_key_check') as unknown[]).length > 0) {
 					throw new Error(`Migration ${migration.version} foreign-key validation failed`)
 				}
@@ -61,6 +62,8 @@ export function migrateConnection(db: Database.Database): void {
 			if (migration.disableForeignKeys) db.pragma(`foreign_keys = ${foreignKeys ? 'ON' : 'OFF'}`)
 		}
 	}
+	// Topics an older daemon inserted into a migrated database have no readable id yet (migration 54).
+	if (currentVersion(db) >= 54) db.transaction(() => assignMissingTopicIds(db))()
 }
 
 export interface LegacyProfileDatabase {

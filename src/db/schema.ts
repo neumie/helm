@@ -1,6 +1,11 @@
+import type Database from 'better-sqlite3'
+import { areaCode } from '../topics/topic-id.js'
+
 interface Migration {
 	version: number
 	sql: string
+	/** Data the SQL alone cannot compute; runs after `sql` in the same transaction. */
+	run?: (db: Database.Database) => void
 	/** Parent-table rebuilds require FK enforcement disabled outside the transaction. */
 	disableForeignKeys?: boolean
 }
@@ -1461,4 +1466,39 @@ ALTER TABLE topic_decisions ADD COLUMN decided_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE topic_events ADD COLUMN context TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		// A topic's readable id (D46, `HELM·7`): its area's code and its number under that code (topic-id.ts).
+		// Given once when a topic is created and kept when it moves to another area. The older topics get
+		// theirs here, numbered in creation order within each code. The unique index leaves out seq 0 (no id
+		// yet): an older daemon run against this database (a rollback) inserts topics without one, and
+		// `assignMissingTopicIds` numbers those the next time this build opens it.
+		version: 54,
+		sql: `
+ALTER TABLE topics ADD COLUMN code TEXT NOT NULL DEFAULT '';
+ALTER TABLE topics ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
+`,
+		run: db => {
+			assignMissingTopicIds(db)
+			db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_code_seq ON topics(code, seq) WHERE seq > 0')
+		},
+	},
 ]
+
+/**
+ * Gives every topic without an id (seq 0) its area's code and the next number under that code, in creation
+ * order. Migration 54 runs it over every older topic; `migrateConnection` runs it on each open for topics an
+ * older daemon inserted after that. Call inside a transaction.
+ */
+export function assignMissingTopicIds(db: Database.Database): void {
+	const rows = db.prepare('SELECT id, area FROM topics WHERE seq = 0 ORDER BY id').all() as {
+		id: number
+		area: string
+	}[]
+	if (rows.length === 0) return
+	const last = db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM topics WHERE code = ?')
+	const set = db.prepare('UPDATE topics SET code = ?, seq = ? WHERE id = ?')
+	for (const row of rows) {
+		const code = areaCode(row.area)
+		set.run(code, (last.get(code) as { seq: number }).seq + 1, row.id)
+	}
+}

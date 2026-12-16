@@ -171,6 +171,8 @@ export const NATIVE_SHORTCUT_RESERVATIONS: readonly NativeShortcutReservation[] 
 	// Fixed renderer window-capture "go to Signals" (left-column.ts). macOS only: elsewhere
 	// Ctrl+Shift+I is the native DevTools toggle above.
 	{ chord: native('KeyI', { shift: true }), owner: 'Signals > Go to signals', platforms: darwinOnly },
+	// Fixed renderer window-capture "find a topic" (left-column.ts).
+	{ chord: native('KeyK'), owner: 'Topics > Find a topic', platforms: darwinOnly },
 ]
 
 export type ShortcutConflict =

@@ -2,6 +2,14 @@
 
 Témata drží dlouhodobou práci (Údržba, migrace klienta) na jednom místě: stav, další krok, čí je tah, otevřené otázky, rozhodnutí, odkazy a historii. Zdroj pravdy je databáze Helmu. Dispatcher je hlavní zapisovatel a píše jen přes `helm topic …` (tenký klient běžícího daemonu, funguje z libovolné složky). Jakub čte témata v Helmu (levý sloupec, přepínač Signals | Topics) a na telefonu (Helm Remote → Topics) a odpovídá tam na otázky. `helm topic help` vypíše všechny příkazy.
 
+## ID témat a otázek
+
+Každé téma má čitelné ID: kód oblasti a pořadí v ní, `HELM·7`, `JVS·12`, `OSOB·1` (bez oblasti `T·1`). Dostane ho při založení a už se nemění, ani když téma přesuneš do jiné oblasti. Otázka má ID `Q187` (její číslo). Jakub je vidí na dlaždicích, na stránce tématu, u otázek a v Signals asku, a hledá podle nich (⌘K v Helmu). V hlášeních Jakubovi piš téma jako `HELM·7` a otázku jako `Q187`, ne interní čísla.
+
+- Kde příkaz chce `<slug>`, funguje i ID v jakémkoli zápisu: `helm topic show HELM·7`, `helm topic ask helm7 "…"`, `helm topic next helm-7 "…"`.
+- `helm topic find <co>` najde téma podle ID, slugu, čísla otázky (`Q187`, `#187`, `187`) nebo slov (bez diakritiky stačí); `--json` pro skript.
+- Slug nesmí vypadat jako ID (`helm7`, `jvs-12`, `q187`), `find` a `remote` jsou rezervované; `helm topic add` takový odmítne.
+
 ## Kdy
 
 - **Nové téma**, když práce potrvá déle než pár dní nebo má víc větví, callů či otázek: `helm topic add <slug> --title "…" --area <klient>`. Slug je krátký a stálý (`udrzba`, `casova-osa`). Malé jednorázové úkoly téma nepotřebují.

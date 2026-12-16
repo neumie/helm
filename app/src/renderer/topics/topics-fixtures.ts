@@ -1,3 +1,5 @@
+import { searchTopics } from '../../../../src/topics/search.js'
+import { areaCode, topicRefs } from '../../../../src/topics/topic-id.js'
 import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 // Storybook / browser-test fixtures for the Topics column: the topics as they stood on 2026-12-09
 // (Jakub's vault notes, Okena, ClientCare, Wispr Flow), times relative to load so ages never drift,
@@ -650,9 +652,14 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		unavailable: [],
 		...seed.live,
 	}
+	// Its readable id as the daemon gives it: the area's code and the next number under it, in seed order.
+	const code = areaCode(seed.area)
+	const seq = SEEDS.slice(0, index + 1).filter(other => areaCode(other.area) === code).length
 	return {
 		id: topicId,
 		slug: seed.slug,
+		code,
+		seq,
 		title: seed.title,
 		area: seed.area,
 		status: seed.status ?? 'active',
@@ -937,6 +944,38 @@ export function createTopicsFixture({
 				if (dispatcher === 'dialog')
 					return { ok: false, error: `${DISPATCHER_NAME} has a dialog or a reply open: answer it first.` }
 				return { ok: true, delivery: dispatcher === 'working' ? 'queued' : 'typed', agent: DISPATCHER_NAME }
+			},
+			// The daemon's own matcher (src/topics/search.ts) over the fixture topics.
+			find: async query => {
+				const topics = details.map(item => ({
+					id: item.id,
+					slug: item.slug,
+					title: item.title,
+					area: item.area,
+					status: item.status,
+					state: item.state,
+					next: item.next,
+					waitingOn: item.waitingOn,
+					updatedAt: item.updatedAt,
+					refs: topicRefs(item),
+				}))
+				const questions = details.flatMap(item =>
+					item.questions.map(question => ({
+						id: question.id,
+						topicId: item.id,
+						text: question.text,
+						state: question.state,
+						for: question.for,
+					})),
+				)
+				const hits = searchTopics(query, topics, questions).map(hit => ({
+					slug: hit.slug,
+					field: hit.field,
+					question: hit.question
+						? { id: hit.question.id, text: hit.question.text, state: hit.question.state, for: hit.question.for }
+						: null,
+				}))
+				return { data: { query: query.trim(), hits } }
 			},
 			reveal: async terminal => {
 				fixture.reveals.push(terminal)

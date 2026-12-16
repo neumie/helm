@@ -16,10 +16,13 @@ import {
 	useSyncExternalStore,
 } from 'react'
 import { createRoot } from 'react-dom/client'
+import { questionIdLabel, topicIdLabel } from '../../../../src/topics/topic-id.js'
 import type { TopicWriteAs } from '../../shared'
 import type {
 	TopicDetail,
 	TopicEvent,
+	TopicFindHit,
+	TopicFindResult,
 	TopicQuestion,
 	TopicStatus,
 	TopicSummary,
@@ -77,7 +80,21 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** Review fixtures only: the search holding this text on first render. */
+	initialQuery?: string
+	/** mountTopics: hands the column's "go to search" to the window's ⌘K (left-column.ts). */
+	registerSearch?(focusSearch: (() => void) | null): void
 }
+
+/** How long typing settles before the daemon is asked (it answers in a few ms; this only spares keystrokes). */
+const FIND_DELAY_MS = 120
+
+/** A found question's first line on its tile. */
+function firstLine(text: string): string {
+	return topicPlainText(text).split('\n', 1)[0] ?? ''
+}
+
+const FOUND_STATE: Record<TopicQuestion['state'], string> = { open: '', answered: 'answered', dropped: 'dropped' }
 
 /** The class of every Markdown field on the topic page (topics.css). */
 const MD = 'topics-md'
@@ -105,6 +122,8 @@ function Tile({
 	selected,
 	onOpen,
 	brief,
+	id,
+	found,
 }: {
 	topic: TopicSummary
 	now: number
@@ -112,6 +131,10 @@ function Tile({
 	onOpen(): void
 	/** "Brief me"'s last receipt for this topic (§9 ruling 144), shown as one line under the meta. */
 	brief?: BriefReceipt | undefined
+	/** Its readable id `HELM·7` (§9 ruling 145), first in the meta line. */
+	id: string
+	/** The question a search found it by: shown under the next step. */
+	found?: TopicFindHit['question']
 }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
@@ -150,8 +173,15 @@ function Tile({
 					</span>
 				)}
 			</span>
-			{topic.next ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
+			{topic.next && !found ? <span className="topics-tile-next">{topicPlainText(topic.next)}</span> : null}
+			{found ? (
+				<span className="topics-tile-found">
+					<span className="topics-id">{questionIdLabel(found.id)}</span> {firstLine(found.text)}
+					{FOUND_STATE[found.state] ? <span className="topics-dim"> · {FOUND_STATE[found.state]}</span> : null}
+				</span>
+			) : null}
 			<span className="topics-tile-meta">
+				{id ? <span className="topics-id">{id}</span> : null}
 				{waiting ? <span data-meta="waiting">{waiting}</span> : null}
 				{questions ? (
 					<span data-meta="questions" data-attention="true">
@@ -287,6 +317,7 @@ function QuestionList({
 	onAnswer,
 	onAnswerOpen,
 	links,
+	found,
 }: {
 	questions: readonly TopicQuestion[]
 	now: number
@@ -294,11 +325,19 @@ function QuestionList({
 	links: TopicLinks
 	onAnswer?(question: TopicQuestion, text: string): Promise<string | null>
 	onAnswerOpen?(open: boolean): void
+	/** The question a search opened the page for: marked and scrolled to. */
+	found?: number | null
 }) {
 	return (
 		<ol className="topics-questions">
 			{questions.map(question => (
-				<li key={question.id} className="topics-question" data-for={question.for}>
+				<li
+					key={question.id}
+					className="topics-question"
+					data-for={question.for}
+					data-question={question.id}
+					data-found={found === question.id ? 'true' : undefined}
+				>
 					<span className="topics-question-mark" aria-hidden="true">
 						?
 					</span>
@@ -312,7 +351,11 @@ function QuestionList({
 						label="Links for this question"
 					/>
 					<span className="topics-question-meta">
-						{[question.source, question.askedBy, age(question.askedAt, now)].filter(Boolean).join(' · ')}
+						<span className="topics-id">{questionIdLabel(question)}</span>
+						{[question.source, question.askedBy, age(question.askedAt, now)]
+							.filter(Boolean)
+							.map(part => ` · ${part}`)
+							.join('')}
 						{onAnswer ? (
 							<>
 								{' · '}
@@ -594,12 +637,18 @@ function TopicPage({
 	now,
 	mod,
 	onClose,
+	id,
+	found,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
+	/** Its readable id `HELM·7` (§9 ruling 145), first in the header's meta line. */
+	id: string
+	/** The question a search opened it for: marked where it is, or shown first when it is no longer open. */
+	found: number | null
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
 	const [problem, setProblem] = useState<string | null>(null)
@@ -687,6 +736,33 @@ function TopicPage({
 	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
+	// A found question no longer open (answered or dropped) is nowhere else on the page: it leads it.
+	const foundQuestion = found === null ? null : (shown?.questions.find(question => question.id === found) ?? null)
+	const foundSection =
+		foundQuestion && foundQuestion.state !== 'open' ? (
+			<Section key="found" title={`Found ${questionIdLabel(foundQuestion)}`} className="topics-found">
+				<div data-question={foundQuestion.id} data-found="true">
+					<TopicQA
+						question={foundQuestion.text}
+						label={foundQuestion.state === 'answered' ? 'Answer' : 'Dropped'}
+						footer={[foundQuestion.resolvedBy, foundQuestion.resolvedAt ? dayLabel(foundQuestion.resolvedAt, now) : '']
+							.filter(Boolean)
+							.join(' · ')}
+					>
+						<TopicText text={foundQuestion.answer ?? 'No answer recorded.'} className={MD} links={links} />
+					</TopicQA>
+				</div>
+			</Section>
+		) : null
+	// Once the page has read the topic, the found question comes into view (once per opened question).
+	const scrolledTo = useRef<number | null>(null)
+	useEffect(() => {
+		if (found === null || shown === null || scrolledTo.current === found) return
+		const target = pageRef.current?.querySelector<HTMLElement>(`[data-question="${found}"]`)
+		if (!target) return
+		scrolledTo.current = found
+		target.scrollIntoView({ block: 'center' })
+	}, [found, shown])
 	const forYouSection =
 		forYou.length > 0 ? (
 			<Section key="for-you" title="For you" count={forYou.length} className="topics-for-you">
@@ -697,6 +773,7 @@ function TopicPage({
 					onAnswer={answer}
 					onAnswerOpen={answerOpen}
 					links={links}
+					found={found}
 				/>
 			</Section>
 		) : null
@@ -709,7 +786,7 @@ function TopicPage({
 	const othersSection =
 		forOthers.length > 0 ? (
 			<Section key="others" title="Waiting on others" count={forOthers.length}>
-				<QuestionList questions={forOthers} now={now} mod={mod} links={links} />
+				<QuestionList questions={forOthers} now={now} mod={mod} links={links} found={found} />
 			</Section>
 		) : null
 	const liveSection =
@@ -737,7 +814,7 @@ function TopicPage({
 				</ul>
 			</Section>
 		) : null
-	const empty = [forYouSection, referencesSection, othersSection, liveSection, decisionsSection].every(
+	const empty = [foundSection, forYouSection, referencesSection, othersSection, liveSection, decisionsSection].every(
 		section => section === null,
 	)
 	return (
@@ -777,6 +854,14 @@ function TopicPage({
 				<header className="topics-page-head">
 					<h2 className="topics-page-name">{view.title}</h2>
 					<p className="topics-page-meta">
+						{id ? (
+							<>
+								<span className="topics-id topics-page-id" title="Topic id: type it in search or helm topic show">
+									{id}
+								</span>
+								<span className="topics-dim"> · </span>
+							</>
+						) : null}
 						<TopicAgentLabel
 							turn={view.turn.turn}
 							text={view.turn.text}
@@ -826,6 +911,7 @@ function TopicPage({
 				{shown ? (
 					<>
 						<div className="topics-page-body">
+							{foundSection}
 							{forYouSection}
 							{referencesSection}
 							{othersSection}
@@ -859,6 +945,8 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
+	initialQuery = '',
+	registerSearch,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const briefs = useTopicBriefs(service)
@@ -867,6 +955,91 @@ export function TopicsColumn({
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
 	const topics = state.snapshot?.topics ?? []
+	// Search (§9 ruling 145): what is typed, what the daemon found for it, and the question a hit opened the page for.
+	const [query, setQuery] = useState(initialQuery)
+	const [results, setResults] = useState<TopicFindResult | null>(null)
+	const [searchProblem, setSearchProblem] = useState<string | null>(null)
+	const [found, setFound] = useState<{ slug: string; question: number } | null>(null)
+	const searchRef = useRef<HTMLInputElement>(null)
+	const asked = useRef(0)
+	const searching = query.trim() !== ''
+	// The list changes under a search too (a topic closed, a question answered): ask again then.
+	const listVersion = state.at
+	// biome-ignore lint/correctness/useExhaustiveDependencies: listVersion re-runs the search when the list changed
+	useEffect(() => {
+		const text = query.trim()
+		const ticket = ++asked.current
+		if (text === '') {
+			setResults(null)
+			setSearchProblem(null)
+			return
+		}
+		const timer = window.setTimeout(() => {
+			void service.find(text).then(result => {
+				if (ticket !== asked.current) return
+				if (result.data) {
+					setResults(result.data)
+					setSearchProblem(null)
+				} else setSearchProblem(result.error ?? 'Search failed.')
+			})
+		}, FIND_DELAY_MS)
+		return () => window.clearTimeout(timer)
+	}, [query, service, listVersion])
+	const focusSearch = useCallback(() => {
+		requestAnimationFrame(() => {
+			searchRef.current?.focus()
+			searchRef.current?.select()
+		})
+	}, [])
+	useEffect(() => {
+		registerSearch?.(focusSearch)
+		return () => registerSearch?.(null)
+	}, [registerSearch, focusSearch])
+	const current = searching && results?.query === query.trim()
+	const hits = current ? (results?.hits ?? null) : searching ? (results?.hits ?? null) : null
+	const openHit = useCallback((hit: TopicFindHit) => {
+		setFound(hit.question ? { slug: hit.slug, question: hit.question.id } : null)
+		setOpen(hit.slug)
+	}, [])
+	// Enter before the daemon answered for what is typed now waits for that answer: the list still showing
+	// belongs to the previous text, and its first hit may be another topic.
+	const [enterFor, setEnterFor] = useState<string | null>(null)
+	useEffect(() => {
+		if (enterFor === null) return
+		if (enterFor !== query.trim() || searchProblem) {
+			setEnterFor(null)
+			return
+		}
+		if (results?.query !== enterFor) return
+		setEnterFor(null)
+		const first = results.hits[0]
+		if (first) openHit(first)
+	}, [enterFor, query, results, searchProblem, openHit])
+	const onSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
+		if (event.key === 'Enter') {
+			event.preventDefault()
+			if (!searching) return
+			if (!current) {
+				setEnterFor(query.trim())
+				return
+			}
+			const first = hits?.[0]
+			if (first) openHit(first)
+			return
+		}
+		if (event.key === 'ArrowDown') {
+			event.preventDefault()
+			listRef.current?.querySelector<HTMLElement>('.topics-tile')?.focus()
+			return
+		}
+		if (event.key !== 'Escape') return
+		// Esc clears the search first; an empty field then behaves as the list (closes a page, leaves the column).
+		if (query !== '') {
+			event.preventDefault()
+			event.stopPropagation()
+			setQuery('')
+		}
+	}
 	const { open: openTopics, paused, closed } = useMemo(() => splitPaused(topics), [topics])
 	const areas = useMemo(() => topicsByArea(openTopics), [openTopics])
 	// Closed topics stay out of the way: folded under "N closed" at the end, never open on load (§9 ruling 135).
@@ -879,8 +1052,12 @@ export function TopicsColumn({
 				key={topic.slug}
 				topic={topic}
 				now={now}
+				id={topicIdLabel(topic)}
 				selected={open === topic.slug}
-				onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
+				onOpen={() => {
+					setFound(null)
+					setOpen(current => (current === topic.slug ? null : topic.slug))
+				}}
 				brief={briefs.receipts.get(topic.slug)}
 			/>
 		)
@@ -933,6 +1110,13 @@ export function TopicsColumn({
 			)
 	}
 	const onListKey = (event: React.KeyboardEvent) => {
+		// `/` from the list (not from a field) goes to the search, as in a browser's find.
+		const typing = event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable]')
+		if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+			event.preventDefault()
+			focusSearch()
+			return
+		}
 		if (event.key === 'Escape') {
 			event.preventDefault()
 			if (open !== null) close()
@@ -948,9 +1132,68 @@ export function TopicsColumn({
 		// The brief icon beside a tile counts as that tile.
 		const active = document.activeElement
 		const index = tiles.findIndex(tile => tile === active || tile.closest('.topics-tile-slot')?.contains(active))
+		// Up from the first tile goes back to the search field.
+		if (index === 0 && event.key === 'ArrowUp' && searchRef.current) {
+			searchRef.current.focus()
+			return
+		}
 		const next = event.key === 'ArrowDown' ? Math.min(tiles.length - 1, index + 1) : Math.max(0, index - 1)
 		tiles[index === -1 ? 0 : next]?.focus()
 	}
+	const searchField = (
+		<div className="topics-search">
+			<input
+				ref={searchRef}
+				className="input topics-search-input"
+				type="search"
+				value={query}
+				placeholder="Find: HELM·7, Q187 or words"
+				aria-label="Find a topic"
+				aria-keyshortcuts="Meta+K /"
+				spellCheck={false}
+				autoComplete="off"
+				onChange={event => setQuery(event.target.value)}
+				onKeyDown={onSearchKey}
+			/>
+			{query === '' ? (
+				<span className="topics-search-key" aria-hidden="true">
+					{mod === 'cmd' ? '⌘K' : 'Ctrl K'}
+				</span>
+			) : null}
+		</div>
+	)
+	const searchList = hits ? (
+		<section className="topics-area topics-results" aria-label="Search results">
+			<div className="topics-area-label" aria-live="polite">
+				{hits.length === 0
+					? `Nothing matches “${query.trim()}”`
+					: hits.length === 1
+						? '1 found'
+						: `${hits.length} found`}
+			</div>
+			{hits.length === 0 ? (
+				<p className="topics-problem topics-dim">Try its id, a question’s number (Q187) or a word from its title.</p>
+			) : null}
+			{hits.map(hit => {
+				const topic = topics.find(item => item.slug === hit.slug)
+				return topic ? (
+					<Tile
+						key={hit.slug}
+						topic={topic}
+						now={now}
+						id={topicIdLabel(topic)}
+						found={hit.question}
+						selected={open === topic.slug}
+						onOpen={() => openHit(hit)}
+					/>
+				) : null
+			})}
+		</section>
+	) : searchProblem ? (
+		<p className="topics-problem">{searchProblem}</p>
+	) : (
+		<p className="topics-problem topics-dim">Searching…</p>
+	)
 	return (
 		<section className="signals topics" aria-label="Topics" tabIndex={-1} onKeyDown={onListKey}>
 			<header className="signals-title">
@@ -960,61 +1203,76 @@ export function TopicsColumn({
 					{GLYPH.settings}
 				</IconBtn>
 			</header>
+			{searchField}
 			<div className="signals-scroll topics-list" ref={listRef}>
-				{state.error ? (
-					<p className="topics-problem" aria-live="polite">
-						{state.error}
-					</p>
-				) : null}
-				{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
-				{state.snapshot !== null && topics.length === 0 ? (
-					<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
-				) : null}
-				{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
-					<p className="topics-problem topics-dim">
-						{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
-					</p>
-				) : null}
-				{areas.map(group => {
-					// Topics waiting on others close their own area under a dim label (§9 ruling 142): Jakub can do
-					// nothing about them until their turn changes, which brings them back up by itself.
-					const inArea = splitWaiting(group.topics, topic => topic.turn.turn)
-					return (
-						<section key={group.area} className="topics-area" aria-label={group.area}>
-							<div className="topics-area-label">{group.area}</div>
-							{inArea.active.map(topic => tile(topic))}
-							{inArea.waiting.length > 0 ? (
-								<section className="topics-area-waiting" aria-label={`${group.area}: waiting on others`}>
-									<div className="topics-waiting-label">Waiting on others</div>
-									{inArea.waiting.map(topic => tile(topic))}
+				{searching ? searchList : null}
+				{searching ? null : (
+					<>
+						{state.error ? (
+							<p className="topics-problem" aria-live="polite">
+								{state.error}
+							</p>
+						) : null}
+						{state.snapshot === null && !state.error ? <p className="topics-problem topics-dim">Reading…</p> : null}
+						{state.snapshot !== null && topics.length === 0 ? (
+							<p className="topics-problem topics-dim">No topics. The dispatcher adds them with helm topic add.</p>
+						) : null}
+						{state.snapshot !== null && topics.length > 0 && openTopics.length === 0 ? (
+							<p className="topics-problem topics-dim">
+								{paused.length > 0 ? 'Every topic is paused or closed.' : 'Every topic is closed.'}
+							</p>
+						) : null}
+						{areas.map(group => {
+							// Topics waiting on others close their own area under a dim label (§9 ruling 142): Jakub can do
+							// nothing about them until their turn changes, which brings them back up by itself.
+							const inArea = splitWaiting(group.topics, topic => topic.turn.turn)
+							return (
+								<section key={group.area} className="topics-area" aria-label={group.area}>
+									<div className="topics-area-label">{group.area}</div>
+									{inArea.active.map(topic => tile(topic))}
+									{inArea.waiting.length > 0 ? (
+										<section className="topics-area-waiting" aria-label={`${group.area}: waiting on others`}>
+											<div className="topics-waiting-label">Waiting on others</div>
+											{inArea.waiting.map(topic => tile(topic))}
+										</section>
+									) : null}
 								</section>
-							) : null}
-						</section>
-					)
-				})}
-				{paused.length > 0
-					? fold({
-							label: pausedLabel(paused.length),
-							name: 'Paused topics',
-							shown: pausedShown,
-							toggle: () => setPausedShown(shown => !shown),
-							attention: waiting(paused),
-							children: paused.map(topic => tile(topic)),
-						})
-					: null}
-				{closed.length > 0
-					? fold({
-							label: closedLabel(closed.length),
-							name: 'Closed topics',
-							shown: closedShown,
-							toggle: () => setClosedShown(shown => !shown),
-							attention: 0,
-							children: closed.map(topic => tile(topic)),
-						})
-					: null}
+							)
+						})}
+						{paused.length > 0
+							? fold({
+									label: pausedLabel(paused.length),
+									name: 'Paused topics',
+									shown: pausedShown,
+									toggle: () => setPausedShown(shown => !shown),
+									attention: waiting(paused),
+									children: paused.map(topic => tile(topic)),
+								})
+							: null}
+						{closed.length > 0
+							? fold({
+									label: closedLabel(closed.length),
+									name: 'Closed topics',
+									shown: closedShown,
+									toggle: () => setClosedShown(shown => !shown),
+									attention: 0,
+									children: closed.map(topic => tile(topic)),
+								})
+							: null}
+					</>
+				)}
 			</div>
 			{openSummary ? (
-				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+				<TopicPage
+					key={openSummary.slug}
+					summary={openSummary}
+					service={service}
+					now={now}
+					mod={mod}
+					onClose={close}
+					id={topicIdLabel(openSummary)}
+					found={found?.slug === openSummary.slug ? found.question : null}
+				/>
 			) : null}
 		</section>
 	)
@@ -1022,13 +1280,26 @@ export function TopicsColumn({
 
 export interface MountedTopics {
 	focus(): void
+	/** ⌘K: the search field, with its text selected. */
+	focusSearch(): void
 	dispose(): void
 }
 
 export function mountTopics(host: HTMLElement, props: TopicsColumnProps): MountedTopics {
 	const root = createRoot(host)
-	root.render(<TopicsColumn {...props} />)
+	let search: (() => void) | null = null
+	root.render(
+		<TopicsColumn
+			{...props}
+			registerSearch={focus => {
+				search = focus
+			}}
+		/>,
+	)
 	return {
+		focusSearch() {
+			search?.()
+		},
 		focus() {
 			;(
 				host.querySelector<HTMLElement>('.topics-page') ??

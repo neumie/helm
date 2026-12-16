@@ -87,15 +87,15 @@ test('v1 migrates in memory and revisioned keyboard/folder updates preserve each
 		const keyboard = store.update({
 			...legacy,
 			optionAsMeta: false,
-			shortcuts: { ...legacy.shortcuts, sendInterrupt: [{ code: 'KeyK' }] },
+			shortcuts: { ...legacy.shortcuts, sendInterrupt: [{ code: 'KeyY' }] },
 		})
 		assert.equal(keyboard.defaultCwd, realpathSync.native(selected))
 		assert.equal(keyboard.optionAsMeta, false)
-		assert.deepEqual(keyboard.shortcuts.sendInterrupt, [{ code: 'KeyK' }])
+		assert.deepEqual(keyboard.shortcuts.sendInterrupt, [{ code: 'KeyY' }])
 		const folder = store.update({ revision: keyboard.revision, defaultCwd: null })
 		assert.equal(folder.defaultCwd, null)
 		assert.equal(folder.optionAsMeta, false)
-		assert.deepEqual(folder.shortcuts.sendInterrupt, [{ code: 'KeyK' }])
+		assert.deepEqual(folder.shortcuts.sendInterrupt, [{ code: 'KeyY' }])
 		assert.throws(() => store.update({ revision: keyboard.revision, optionAsMeta: true }), /changed in another window/)
 		assert.throws(
 			() =>

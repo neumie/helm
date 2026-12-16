@@ -79,3 +79,9 @@ export const BriefMeQueued: Story = { args: { topics: { start: 'topics', dispatc
 
 /** No dispatcher terminal set: the icon is dim, its tooltip and a click say why under the tile. */
 export const BriefMeOff: Story = { args: { topics: { start: 'topics', dispatcher: 'unset' } } }
+
+/**
+ * Search (§9 ruling 145): the field under the header holds a query on load; the daemon's own matcher over the
+ * fixture topics answers. Ids `JVS·1`, `HELM·2`, questions `Q101`: type them, or words without accents.
+ */
+export const Search: Story = { args: { topics: { start: 'topics', query: 'faktur' } } }

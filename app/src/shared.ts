@@ -511,6 +511,8 @@ export const TOPICS_IPC = {
 	 * through the agent dock (topic-brief.ts). A second click within 30 s answers with the first request.
 	 */
 	brief: 'topics:brief',
+	/** invoke(query) → topics found by id, a question's number or words (GET /api/topics/find). */
+	find: 'topics:find',
 } as const
 
 /** Whether the Topics column offers "Brief me" (topic-brief.ts `dispatcherView`). */
@@ -574,6 +576,8 @@ export interface TopicsApi {
 	write(slug: string, text: string, as: TopicWriteAs): Promise<import('./shared-helm').HelmResult<TopicWriteResult>>
 	/** Asks the dispatcher for a brief on the topic (typed into its terminal). */
 	brief(slug: string): Promise<TopicBriefResult>
+	/** Finds topics by id (HELM·7), a question's number (Q187) or words; best first. */
+	find(query: string): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicFindResult>>
 }
 
 export interface SignalsBridgeState {

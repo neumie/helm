@@ -96,7 +96,7 @@ test('CLI and routes: add, set, ask, decide, link, log, ls, show', async () => {
 
 		r = await cli(['show', 'udrzba'])
 		assert.equal(r.code, 0, r.err)
-		assert.match(r.out, /OPEN QUESTIONS\n {2}#1 \[others\] spec Q1: Název 4\. stavu\?/)
+		assert.match(r.out, /OPEN QUESTIONS\n {2}Q1 \[others\] spec Q1: Název 4\. stavu\?/)
 		assert.match(r.out, /DECISIONS\n {2}2026-12-04 {2}Notifikace pryč z MVP \(call\)/)
 		assert.match(r.out, /#1 branch {2}\*udrzba\* \(worktrees\)/)
 		assert.match(r.out, /meeting\s+Call s JVS · agent/)
@@ -167,7 +167,7 @@ test('CLI decisions: --question as text or id, --decided-by, answer --decide', a
 		assert.equal(r.code, 1)
 		// show: who decided via whom, and the question under the decision.
 		r = await cli(['show', 'jvs-casova-osa'])
-		assert.match(r.out, /Všichni · Jakub via dispecer\n {14}on: Kdo vidí etapy\? \(question #\d+\)/)
+		assert.match(r.out, /Všichni · Jakub via dispecer\n {14}on: Kdo vidí etapy\? \(question Q\d+\)/)
 	})
 })
 
@@ -197,13 +197,13 @@ test('a question for Jakub shows in Signals; his reply there answers it and clos
 		await cli(['add', 'udrzba', '--title', 'Údržba'])
 		const r = await cli(['ask', 'udrzba', 'Žlutá v semaforu?', '--source', 'P6', '--by', 'dispatcher'])
 		assert.equal(r.code, 0, r.err)
-		assert.match(r.out, /Question #1 open in udrzba \(Signals #\d+\)/)
+		assert.match(r.out, /Question Q1 open in udrzba \(Signals #\d+\)/)
 		const ask = db.signals.getAskByKey(topicQuestionAskKey('udrzba', 1))
 		assert.ok(ask)
 		assert.equal(ask.topic, 'udrzba')
 		assert.equal(ask.title, 'Žlutá v semaforu?')
 		assert.equal(ask.actor, 'dispatcher')
-		assert.match(ask.body ?? '', /Topic: Údržba · From: P6/)
+		assert.match(ask.body ?? '', /Topic: T·1 Údržba · Question Q1 · From: P6/)
 		// It counts once, as a question, not as an extra ask.
 		const before = await json<TopicsSnapshot>(await app.request('/api/topics'))
 		assert.equal(before.topics[0]?.turn.text, 'You: 1 question')
@@ -263,7 +263,7 @@ test('a long Markdown question (ask #77 as written) is kept whole in the topic a
 		assert.ok(ask?.body?.includes('| f | 33 údržeb před 2. 11. | vynechat |'))
 		assert.ok(ask?.body?.includes('**Doporučení:** vše dle návrhu.'))
 		assert.ok(ask?.body?.includes('- poznámka 59'))
-		assert.ok(ask?.body?.endsWith('Topic: JVS – uzavřít servisy před 2. 11.'))
+		assert.ok(ask?.body?.endsWith('Topic: T·1 JVS – uzavřít servisy před 2. 11. · Question Q1'))
 		// A decision repeats only the question's opening, not the whole table.
 		const d = await cli(['decide', 'jvs', 'Dle návrhu', '--question', '1'])
 		assert.equal(d.code, 0, d.err)

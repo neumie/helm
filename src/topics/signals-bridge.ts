@@ -8,6 +8,7 @@ import { oneLine } from '../agent-dock/text.js'
 import type { DB } from '../db/client.js'
 import { SIGNAL_LIMITS, type SignalThread } from '../signals/contract.js'
 import type { Topic, TopicQuestion } from './contract.js'
+import { questionIdLabel, topicIdLabel } from './topic-id.js'
 
 /** The Signals ask key of a Topic question. */
 export function topicQuestionAskKey(slug: string, questionId: number): string {
@@ -28,7 +29,11 @@ export function fileQuestionAsk(db: DB, topic: Topic, question: TopicQuestion, n
 	const firstLine = question.text.split('\n', 1)[0] ?? question.text
 	const title = oneLine(firstLine, SIGNAL_LIMITS.askTitle)
 	const rest = question.text === firstLine && firstLine.length <= SIGNAL_LIMITS.askTitle ? '' : question.text
-	const context = [`Topic: ${topic.title}`, question.source ? `From: ${question.source}` : '']
+	const context = [
+		`Topic: ${topicIdLabel(topic)} ${topic.title}`,
+		`Question ${questionIdLabel(question)}`,
+		question.source ? `From: ${question.source}` : '',
+	]
 		.filter(Boolean)
 		.join(' · ')
 	const body = [rest, context].filter(Boolean).join('\n\n')

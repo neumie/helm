@@ -136,6 +136,12 @@ export const TOPIC_LIMITS = {
 export interface Topic {
 	id: number
 	slug: string
+	/**
+	 * Its readable id `HELM·7` (topic-id.ts, D46): the area's code when it was created and its number under
+	 * that code. Never changes, not even when the topic moves to another area.
+	 */
+	code: string
+	seq: number
 	title: string
 	area: string
 	status: TopicStatus
@@ -413,6 +419,23 @@ export interface TopicsSnapshot {
 	topics: TopicSummary[]
 	observedAt: string | null
 }
+
+/** One topic `GET /api/topics/find` found (search.ts), best first. */
+export interface TopicFindHit {
+	slug: string
+	/** Where it matched: its id, a question's number, or the field its words were in. */
+	field: 'id' | 'question-id' | 'title' | 'slug' | 'area' | 'next' | 'state' | 'question'
+	/** The question the query named or matched (its text at most `TOPIC_FIND_QUESTION_TEXT`); null otherwise. */
+	question: Pick<TopicQuestion, 'id' | 'text' | 'state' | 'for'> | null
+}
+
+export interface TopicFindResult {
+	query: string
+	hits: TopicFindHit[]
+}
+
+/** How much of a found question's text a find result carries (the list shows its first line). */
+export const TOPIC_FIND_QUESTION_TEXT = 400
 
 export const EMPTY_TOPIC_LIVE: TopicLive = {
 	worktrees: [],

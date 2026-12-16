@@ -56,6 +56,7 @@ import type {
 	SignalThread,
 	SignalUpdate,
 	TopicDetail,
+	TopicFindResult,
 	TopicQuestion,
 	TopicStatus,
 } from './shared-helm'
@@ -147,6 +148,7 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	snooze: 'topics:snooze',
 	write: 'topics:write',
 	brief: 'topics:brief',
+	find: 'topics:find',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -459,6 +461,7 @@ const api: HelmApi = {
 			invokeHelm<TopicWriteResult>(TOPICS_CHANNELS.write, slug, text, as),
 		brief: (slug: string) =>
 			ipcRenderer.invoke(TOPICS_CHANNELS.brief, slug, sessionProfileToken) as Promise<TopicBriefResult>,
+		find: (query: string) => invokeHelm<TopicFindResult>(TOPICS_CHANNELS.find, query),
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),

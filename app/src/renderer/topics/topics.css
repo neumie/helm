@@ -1133,3 +1133,63 @@ a.topics-question-links-label:focus-visible {
 .topics-composer-receipt:not(:empty) {
 	margin-top: 8px;
 }
+
+/* Search and readable ids (§9 ruling 145): the §3.7 field, 28px, always under the column header; ⌘K hint
+   inside it while it is empty. */
+.topics-search {
+	position: relative;
+	flex: none;
+	padding: 0 16px 8px;
+}
+
+.topics-search-input {
+	padding-right: 32px;
+}
+
+.topics-search-input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.topics-search-key {
+	position: absolute;
+	top: 0;
+	right: 26px;
+	font: inherit;
+	line-height: 28px;
+	font-size: calc(12px * var(--ui-scale));
+	color: var(--dock-dim, var(--text-2));
+	pointer-events: none;
+}
+
+/* An id to say or type: the UI face, its digits tabular, a step brighter than the dim line around it. */
+.topics-id {
+	font-variant-numeric: tabular-nums;
+	color: var(--text-1);
+	user-select: text;
+}
+
+.topics-tile-meta .topics-id {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.topics-tile-found {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+
+.topics-results .topics-area-label {
+	padding: 0 8px;
+}
+
+/* The question a search opened the page for: a quiet fill around it, no shift in the layout. */
+.topics-question[data-found="true"],
+.topics-found [data-found="true"] {
+	border-radius: var(--radius-md);
+	background: var(--fill-subtle);
+	box-shadow: 0 0 0 6px var(--fill-subtle);
+}
