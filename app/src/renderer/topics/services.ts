@@ -1,6 +1,6 @@
 // What the Topics column reads and does, as an injected service: production wraps the preload bridge
 // (window.helm.topics); stories and browser tests pass the in-memory fixture (topics-fixtures.ts).
-import type { AgentDockApi, TopicsApi, TopicsBridgeState } from '../../shared'
+import type { AgentDockApi, TopicWriteAs, TopicWriteResult, TopicsApi, TopicsBridgeState } from '../../shared'
 import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicWorktreeTerminal } from '../../shared-helm'
 
 /** "Show in Okena": done, or why not (one quiet line under the worktree). */
@@ -18,6 +18,8 @@ export interface TopicsService {
 	setStatus(slug: string, status: TopicStatus, from: TopicStatus): Promise<HelmResult<TopicDetail>>
 	/** Snooze as Jakub: paused until `until` (null = no date); `from` as for setStatus. */
 	snooze(slug: string, until: string | null, from: TopicStatus): Promise<HelmResult<TopicDetail>>
+	/** Jakub writes what should happen: a history note (`topic.note`) or a decision (`topic.decision`). */
+	write(slug: string, text: string, as: TopicWriteAs): Promise<HelmResult<TopicWriteResult>>
 	/** Focus a worktree agent's Okena terminal and raise Okena (the agent dock's reveal: focus only, never input). */
 	reveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
 }
@@ -58,6 +60,7 @@ export function createTopicsService(
 		open: url => api.open(url).catch(failure),
 		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
+		write: (slug, text, as) => api.write(slug, text, as).catch(failure),
 		reveal: async terminal => {
 			if (!dock) return { ok: false, detail: REVEAL_UNAVAILABLE }
 			try {

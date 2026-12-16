@@ -501,7 +501,23 @@ export const TOPICS_IPC = {
 	setStatus: 'topics:set-status',
 	/** invoke(slug, until, from) → snoozes the topic as Jakub (paused until `until`; null = no date). */
 	snooze: 'topics:snooze',
+	/**
+	 * invoke(slug, text, as) → Jakub's own entry on the topic: `note` = a history note (live event
+	 * `topic.note`), `decision` = a decision (`topic.decision`). The dispatcher wakes on both.
+	 */
+	write: 'topics:write',
 } as const
+
+/** The longest note or decision Jakub writes on a topic (the daemon's TOPIC_LIMITS eventText and decision). */
+export const TOPIC_WRITE_MAX = 1_000
+
+/** How Jakub's entry from the topic page is recorded. */
+export type TopicWriteAs = 'note' | 'decision'
+
+/** What the daemon recorded for Jakub's entry: the history note, or the decision. */
+export type TopicWriteResult =
+	| { as: 'note'; event: import('./shared-helm').TopicEvent }
+	| { as: 'decision'; decision: import('./shared-helm').TopicDecision }
 
 export interface TopicsBridgeState {
 	snapshot: import('./shared-helm').TopicsSnapshot | null
@@ -535,6 +551,8 @@ export interface TopicsApi {
 		until: string | null,
 		from: import('./shared-helm').TopicStatus,
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
+	/** Jakub writes what should happen: a history note, or a decision. */
+	write(slug: string, text: string, as: TopicWriteAs): Promise<import('./shared-helm').HelmResult<TopicWriteResult>>
 }
 
 export interface SignalsBridgeState {

@@ -79,6 +79,8 @@ export interface SignalsWorkspaceProps {
 	topics?: TopicsFixtureOptions & {
 		start?: 'signals' | 'topics'
 		open?: string
+		/** Proposals / D44 only: where the topic page offers Jakub's field for what should happen. */
+		composerPlace?: TopicsColumnProps['composerPlace']
 	}
 }
 
@@ -245,6 +247,7 @@ export function SignalsWorkspace({
 								onLeave: () => focusActiveTerminal(root),
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
+								...(topics?.composerPlace ? { composerPlace: topics.composerPlace } : {}),
 							}),
 					}
 				: {}),

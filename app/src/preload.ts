@@ -34,6 +34,8 @@ import type {
 	TerminalTransferMoveResult,
 	TerminalTransferPreflight,
 	ThemeListEntry,
+	TopicWriteAs,
+	TopicWriteResult,
 	TopicsApi,
 	TopicsBridgeState,
 	UiPreview,
@@ -142,6 +144,7 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	open: 'topics:open',
 	setStatus: 'topics:set-status',
 	snooze: 'topics:snooze',
+	write: 'topics:write',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -450,6 +453,8 @@ const api: HelmApi = {
 			invokeHelm<TopicDetail>(TOPICS_CHANNELS.setStatus, slug, status, from),
 		snooze: (slug: string, until: string | null, from: TopicStatus) =>
 			invokeHelm<TopicDetail>(TOPICS_CHANNELS.snooze, slug, until, from),
+		write: (slug: string, text: string, as: TopicWriteAs) =>
+			invokeHelm<TopicWriteResult>(TOPICS_CHANNELS.write, slug, text, as),
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),

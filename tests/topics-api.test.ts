@@ -376,6 +376,36 @@ test('only Helm writes as Jakub; topic: ask keys are reserved for Topics', async
 	})
 })
 
+test("Jakub's note and decision from the topic page: written as his, a topic.note / topic.decision event the dispatcher wakes on", async () => {
+	await withApp(async ({ cli, app, db }) => {
+		await cli(['add', 'poradniky', '--title', 'Úprava pořadníků'])
+		const since = db.events.after(0).at(-1)?.id ?? 0
+		const post = (path: string, body: unknown) =>
+			app.request(`/api/topics/poradniky/${path}`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json', [JAKUB]: '1' },
+				body: JSON.stringify(body),
+			})
+		const note = await post('log', { text: 'Pořadníky řaď podle data, ne abecedy.', kind: 'note' })
+		assert.equal(note.status, 201)
+		assert.equal((await json<{ source: string; kind: string }>(note)).source, 'Jakub')
+		const decision = await post('decisions', { text: 'Řazení podle data' })
+		assert.equal(decision.status, 201)
+		assert.equal((await json<{ by: string }>(decision)).by, 'Jakub')
+		const events = db.events.after(since)
+		assert.deepEqual(
+			events.map(event => [event.kind, event.author, event.text]),
+			[
+				['topic.note', 'Jakub', 'Pořadníky řaď podle data, ne abecedy.'],
+				['topic.decision', 'Jakub', 'Řazení podle data'],
+			],
+		)
+		const shown = await cli(['show', 'poradniky'])
+		assert.match(shown.out, /Pořadníky řaď podle data, ne abecedy\./)
+		assert.match(shown.out, /Řazení podle data/)
+	})
+})
+
 test('helm topic snooze and set --until: paused with a date; set --status active resumes', async () => {
 	await withApp(async ({ cli, db }) => {
 		await cli(['add', 'udrzba', '--title', 'Údržba'])

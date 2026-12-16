@@ -1,12 +1,21 @@
 // The Topics column's main-process side: reads `/api/topics` only while some window shows the
 // column (every 5 s, single flight, pushes only on change), reads one topic on demand, saves
 // Jakub's answer to a topic question (the daemon request carries the local control token, so it is
-// recorded as Jakub's and closes the question's Signals ask), closes/pauses/reopens a topic as his, and opens a topic's links in the
-// browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses both writes.
+// recorded as Jakub's and closes the question's Signals ask), writes his own note or decision on a topic (what should
+// happen; the dispatcher wakes on its live event), closes/pauses/reopens a topic as his, and opens a topic's links in the
+// browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
 
 import { parseExternalHttpUrl } from './external-url'
-import { TOPICS_IPC, type TopicsBridgeState } from './shared'
-import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicsSnapshot } from './shared-helm'
+import { TOPICS_IPC, TOPIC_WRITE_MAX, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
+import type {
+	HelmResult,
+	TopicDecision,
+	TopicDetail,
+	TopicEvent,
+	TopicQuestion,
+	TopicStatus,
+	TopicsSnapshot,
+} from './shared-helm'
 
 export const TOPICS_POLL_MS = 5_000
 export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
@@ -16,6 +25,11 @@ const STATUSES: readonly TopicStatus[] = ['active', 'paused', 'done']
 const isStatus = (value: unknown): value is TopicStatus => STATUSES.includes(value as TopicStatus)
 /** `mailto:` with one plain address and nothing else (no query: no prefilled subject, body or copies). */
 const MAILTO = /^mailto:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
+
+function mapResult<T, U>(result: HelmResult<T>, map: (data: T) => U): HelmResult<U> {
+	if (result.data !== undefined) return { data: map(result.data) }
+	return { error: result.error ?? 'Request failed', ...(result.status === undefined ? {} : { status: result.status }) }
+}
 
 export type TopicsRequest = <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<HelmResult<T>>
 
@@ -177,6 +191,38 @@ export class TopicsMain {
 		return result
 	}
 
+	/**
+	 * Jakub writes what should happen on a topic: a history note (`topic.note`) or a decision
+	 * (`topic.decision`), recorded as his (the control token). The dispatcher wakes on either event.
+	 */
+	async write(slug: unknown, text: unknown, as: unknown): Promise<HelmResult<TopicWriteResult>> {
+		if (this.options.readOnly)
+			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (as !== 'note' && as !== 'decision') return { error: 'Not a note or a decision.', status: 400 }
+		if (typeof text !== 'string' || text.trim() === '') return { error: 'Nothing written.', status: 400 }
+		if (text.trim().length > TOPIC_WRITE_MAX) return { error: `At most ${TOPIC_WRITE_MAX} characters.`, status: 400 }
+		const kind: TopicWriteAs = as
+		const result: HelmResult<TopicWriteResult> =
+			kind === 'note'
+				? mapResult(
+						await this.call<TopicEvent>('POST', `/topics/${slug}/log`, { text: text.trim(), kind: 'note' }),
+						event => ({
+							as: 'note',
+							event,
+						}),
+					)
+				: mapResult(
+						await this.call<TopicDecision>('POST', `/topics/${slug}/decisions`, { text: text.trim() }),
+						decision => ({
+							as: 'decision',
+							decision,
+						}),
+					)
+		void this.refresh()
+		return result
+	}
+
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
 		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
@@ -213,6 +259,9 @@ export class TopicsMain {
 		)
 		ipc.handle(TOPICS_IPC.snooze, (event, slug, until, from, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.snooze(slug, until, from) : refused,
+		)
+		ipc.handle(TOPICS_IPC.write, (event, slug, text, as, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.write(slug, text, as) : refused,
 		)
 	}
 

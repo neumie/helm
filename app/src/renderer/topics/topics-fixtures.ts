@@ -2,7 +2,7 @@
 // (Jakub's vault notes, Okena, ClientCare, Wispr Flow), times relative to load so ages never drift,
 // and an in-memory TopicsService that records what the column asked for. Never imported by
 // production renderer code.
-import type { TopicsBridgeState } from '../../shared'
+import type { TopicWriteAs, TopicWriteResult, TopicsBridgeState } from '../../shared'
 import type {
 	HelmResult,
 	TopicDecision,
@@ -713,6 +713,8 @@ export interface TopicsFixture {
 	answers: { slug: string; questionId: number; text: string }[]
 	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus }[]
 	snoozes: { slug: string; until: string | null; from: TopicStatus }[]
+	/** Notes and decisions Jakub wrote from the topic page. */
+	writes: { slug: string; text: string; as: TopicWriteAs }[]
 	opened: string[]
 	visible: boolean[]
 	/** Browser tests only: the daemon now derives this turn for a topic (e.g. the others answered: Jakub's move). */
@@ -782,6 +784,7 @@ export function createTopicsFixture({
 		answers: [],
 		statusChanges: [],
 		snoozes: [],
+		writes: [],
 		opened: [],
 		visible: [],
 		setTurn(slug, turn, text) {
@@ -822,6 +825,37 @@ export function createTopicsFixture({
 				detail.updatedAt = at
 				publish()
 				return { data: question }
+			},
+			write: async (slug, text, as): Promise<HelmResult<TopicWriteResult>> => {
+				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
+				fixture.writes.push({ slug, text, as })
+				const detail = details.find(item => item.slug === slug)
+				if (!detail) return { error: `Topic ${slug} not found`, status: 404 }
+				const at = new Date().toISOString()
+				const id = Date.now()
+				const event = { id, topicId: detail.id, at, kind: as, text, context: '', source: 'Jakub' } as const
+				detail.events.unshift(event)
+				detail.updatedAt = at
+				if (as === 'decision') {
+					const decision = {
+						id,
+						topicId: detail.id,
+						text,
+						question: '',
+						questionId: null,
+						decidedBy: '',
+						by: 'Jakub',
+						at,
+						source: '',
+						createdAt: at,
+					}
+					detail.decisions.unshift(decision)
+					detail.counts.decisions += 1
+					publish()
+					return { data: { as, decision } }
+				}
+				publish()
+				return { data: { as, event } }
 			},
 			open: async url => {
 				fixture.opened.push(url)

@@ -25,6 +25,8 @@ function harness(options: { readOnly?: boolean; fail?: boolean } = {}) {
 		if (options.fail) return { error: 'connect ECONNREFUSED' }
 		if (path === '/topics?all=1') return { data: { topics, observedAt: null } as T }
 		if (path.endsWith('/answer')) return { data: { id: 3, state: 'answered' } as T }
+		if (path.endsWith('/log')) return { data: { id: 7, kind: 'note' } as T }
+		if (path.endsWith('/decisions')) return { data: { id: 9, text: 'x' } as T }
 		return { data: { slug: 'udrzba' } as T }
 	}
 	const main = new TopicsMain({
@@ -169,6 +171,34 @@ test('detail checks the slug; only web and mail links open', async () => {
 	assert.deepEqual(opened, ['https://github.com/a/b/pull/7', 'mailto:tomas@abra.cz'])
 })
 
+test("Jakub's own note or decision is checked first, sent to the daemon's log or decisions, refused read-only", async () => {
+	const { main, calls } = harness()
+	assert.equal((await main.write('../x', 'Mergni to', 'note')).status, 400)
+	assert.equal((await main.write('udrzba', 'Mergni to', 'answer')).status, 400)
+	assert.equal((await main.write('udrzba', '  \n ', 'note')).status, 400)
+	assert.equal((await main.write('udrzba', 42, 'note')).status, 400)
+	assert.equal((await main.write('udrzba', 'x'.repeat(1001), 'decision')).status, 400)
+	assert.equal(calls.length, 0)
+	const note = await main.write('udrzba', '  Mergni #1049, majory v lednu.  ', 'note')
+	assert.deepEqual(note.data, { as: 'note', event: { id: 7, kind: 'note' } })
+	assert.deepEqual(calls[0], {
+		method: 'POST',
+		path: '/topics/udrzba/log',
+		body: { text: 'Mergni #1049, majory v lednu.', kind: 'note' },
+	})
+	const decision = await main.write('udrzba', 'Majory až v lednu', 'decision')
+	assert.deepEqual(decision.data, { as: 'decision', decision: { id: 9, text: 'x' } })
+	assert.deepEqual(
+		calls.find(call => call.path === '/topics/udrzba/decisions'),
+		{ method: 'POST', path: '/topics/udrzba/decisions', body: { text: 'Majory až v lednu' } },
+	)
+	const failing = harness({ fail: true })
+	assert.equal((await failing.main.write('udrzba', 'Mergni to', 'note')).error, 'Helm daemon is not reachable')
+	const readOnly = harness({ readOnly: true })
+	assert.equal((await readOnly.main.write('udrzba', 'Mergni to', 'note')).status, 403)
+	assert.equal(readOnly.calls.length, 0)
+})
+
 test('IPC refuses a foreign window or a stale profile token', async () => {
 	const { main } = harness()
 	const handlers = new Map<string, (event: { sender: unknown }, ...args: unknown[]) => unknown>()
@@ -183,6 +213,12 @@ test('IPC refuses a foreign window or a stale profile token', async () => {
 	assert.equal(foreign.status, 409)
 	const stale = (await answer({ sender: WINDOW }, 'udrzba', 3, 'x', 'work:0')) as { status?: number }
 	assert.equal(stale.status, 409)
+	const write = handlers.get('topics:write')
+	assert.ok(write)
+	const foreignWrite = (await write({ sender: { id: 2 } }, 'udrzba', 'x', 'note', TOKEN)) as { status?: number }
+	assert.equal(foreignWrite.status, 409)
+	const ownWrite = (await write({ sender: WINDOW }, 'udrzba', 'x', 'note', TOKEN)) as { data?: unknown }
+	assert.deepEqual(ownWrite.data, { as: 'note', event: { id: 7, kind: 'note' } })
 	listeners.get('topics:set-visible')?.({ sender: { id: 2 } }, true, TOKEN)
 	assert.equal(main.isPolling(), false)
 	listeners.get('topics:set-visible')?.({ sender: WINDOW }, true, TOKEN)

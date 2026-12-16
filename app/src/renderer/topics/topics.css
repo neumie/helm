@@ -1024,3 +1024,98 @@ a.topics-question-links-label:focus-visible {
 	padding: 0 8px;
 	color: var(--dock-dim, var(--text-2));
 }
+
+/* ---------- Jakub's own field: what should happen (TopicComposer.tsx; place D44, open) ----------
+ * The answer field's well (fill-subtle, no border), growing with its text up to twelve lines; below it the key hint
+ * (or the problem, or the count near the limit), Save as decision and Send. `head`: under the state and Next,
+ * its actions only while it holds focus or text. `bottom`: held at the page's bottom edge on --pane with a
+ * hairline above, at the reading measure. `next`: a row in the Next grid, a quiet link until opened. */
+.topics-composer {
+	margin: 16px 0 0;
+	max-width: 66ch;
+}
+
+.topics-composer-inner {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.topics-composer-input {
+	min-height: calc(40px * var(--ui-scale));
+	max-height: calc(240px * var(--ui-scale));
+	padding: 8px 10px;
+	border: none;
+	border-radius: var(--radius-sm);
+	background: var(--fill-subtle);
+	color: var(--text-0);
+	font: inherit;
+	font-size: var(--dock-prose-fs, calc(13px * var(--ui-scale)));
+	line-height: var(--dock-prose-lh, calc(20px * var(--ui-scale)));
+	field-sizing: content;
+	resize: none;
+}
+
+.topics-composer-input::placeholder {
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-composer-input:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+
+.topics-composer-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.topics-composer-actions > :first-child {
+	flex: 1 1 auto;
+}
+
+.topics-composer-receipt {
+	display: block;
+	margin: 0;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-composer[data-place="head"][data-empty="true"]:not(:focus-within) .topics-composer-actions {
+	display: none;
+}
+
+.topics-composer[data-place="next"] {
+	display: grid;
+	grid-template-columns: 80px minmax(0, 1fr);
+	gap: 4px 12px;
+	justify-items: start;
+	margin-top: 4px;
+}
+
+.topics-composer[data-place="next"] .topics-composer-inner {
+	justify-self: stretch;
+}
+
+.topics-composer[data-place="next"] > * {
+	grid-column: 2;
+}
+
+.topics-composer[data-place="bottom"] {
+	position: sticky;
+	bottom: 0;
+	z-index: var(--z-local-1);
+	flex: none;
+	max-width: none;
+	margin: auto 0 0;
+	padding: 12px 0 16px;
+	background: var(--pane);
+	box-shadow: inset 0 1px var(--hairline);
+}
+
+.topics-composer[data-place="bottom"] .topics-composer-inner {
+	box-sizing: content-box;
+	max-width: var(--topic-measure);
+	margin: 0 auto;
+	padding: 0 32px;
+}
