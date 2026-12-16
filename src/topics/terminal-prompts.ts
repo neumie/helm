@@ -27,6 +27,22 @@ export interface TerminalPrompt {
 	text: string
 }
 
+/** One of Jakub's prompts, with what the agent said just before it (`scanTranscript`). */
+export interface JakubPrompt extends TerminalPrompt {
+	/** Questions in the agent's last message before it (`questionLines`); null when none was read. */
+	agentQuestions: number | null
+	/** When the agent got its previous prompt (anyone's, ms); null when none was read before this one. */
+	previousPromptAt: number | null
+}
+
+/** What a scan carries from one read of a transcript to the next. */
+export interface TranscriptCarry {
+	agentQuestions: number | null
+	previousPromptAt: number | null
+}
+
+export const EMPTY_CARRY: TranscriptCarry = { agentQuestions: null, previousPromptAt: null }
+
 export type NotJakubReason = 'empty' | 'command' | 'automatic' | 'interrupt' | 'helm' | 'dispatcher'
 
 const PASTED_OPEN = /<pasted_content\b[^>]*>/g
@@ -188,18 +204,99 @@ function ownCopy(text: string): string {
 	return Buffer.from(text, 'utf8').toString('utf8')
 }
 
-/** Pure: Jakub's prompts among transcript lines, in transcript order. */
-export function jakubPromptsOfLines(lines: readonly string[]): TerminalPrompt[] {
-	const out: TerminalPrompt[] = []
+/** Pure: the text of a main-thread assistant message line, or null. */
+export function agentTextOfLine(line: string): string | null {
+	let value: unknown
+	try {
+		value = JSON.parse(line)
+	} catch {
+		return null
+	}
+	if (!value || typeof value !== 'object') return null
+	const record = value as { type?: unknown; isSidechain?: unknown; message?: { content?: unknown } }
+	if (record.type !== 'assistant' || record.isSidechain === true) return null
+	const content = record.message?.content
+	if (!Array.isArray(content)) return null
+	const texts: string[] = []
+	for (const block of content) {
+		if (!block || typeof block !== 'object') continue
+		const { type, text } = block as { type?: unknown; text?: unknown }
+		if (type === 'text' && typeof text === 'string') texts.push(text)
+	}
+	return texts.length > 0 ? texts.join('\n') : null
+}
+
+/** Closing marks after a question's "?" (Markdown emphasis, brackets, quotes). */
+const QUESTION_TAIL = /[\s*_)\]"'“”„»«`]+$/
+
+/** Pure: how many lines of an agent's message ask something (end in "?"); fenced code does not count. */
+export function questionLines(text: string): number {
+	let count = 0
+	let fenced = false
+	for (const line of text.split('\n')) {
+		if (/^\s*(```|~~~)/.test(line)) {
+			fenced = !fenced
+			continue
+		}
+		if (!fenced && line.replace(QUESTION_TAIL, '').endsWith('?')) count += 1
+	}
+	return count
+}
+
+/** Jakub asking back instead of answering ("nechápu", "jak to myslíš", any question mark). */
+const ASKS_BACK = /\b(nechapu|nerozumim|jak to myslis|co tim myslis|jak myslis)\b/
+
+/** Pure: Jakub's prompt asks the agent something back rather than (only) answering it. */
+export function asksBack(text: string): boolean {
+	return text.includes('?') || ASKS_BACK.test(fold(text))
+}
+
+/**
+ * Pure: Jakub's prompts among transcript lines in transcript order, each with what the agent said just before
+ * it. `carry` continues an earlier read of the same transcript (EMPTY_CARRY for a fresh window).
+ */
+export function scanTranscript(
+	lines: readonly string[],
+	carry: TranscriptCarry = EMPTY_CARRY,
+): { prompts: JakubPrompt[]; carry: TranscriptCarry } {
+	const out: JakubPrompt[] = []
+	let { agentQuestions, previousPromptAt } = carry
 	for (const line of lines) {
-		// Most lines are assistant output and tool results: skip them before parsing.
+		// Most lines are tool calls and results: skip them before parsing.
+		if (line.includes('"type":"assistant"')) {
+			if (!line.includes('"text"')) continue
+			const text = agentTextOfLine(line)
+			if (text !== null) agentQuestions = questionLines(text)
+			continue
+		}
 		if (!line.includes('"type":"user"') && !line.includes('"queued_command"')) continue
 		const prompt = terminalPromptOfLine(line)
-		if (!prompt || promptNotByJakub(prompt.text) !== null) continue
-		// His words without Claude Code's paste markers: that is what the answer shows.
-		out.push({ ...prompt, text: ownCopy(promptText(prompt.text)) })
+		if (!prompt) continue
+		if (promptNotByJakub(prompt.text) === null)
+			// His words without Claude Code's paste markers: that is what the answer shows.
+			out.push({ ...prompt, text: ownCopy(promptText(prompt.text)), agentQuestions, previousPromptAt })
+		previousPromptAt = prompt.at
 	}
-	return out
+	return { prompts: out, carry: { agentQuestions, previousPromptAt } }
+}
+
+/** Pure: Jakub's prompts among transcript lines, in transcript order. */
+export function jakubPromptsOfLines(lines: readonly string[]): JakubPrompt[] {
+	return scanTranscript(lines).prompts
+}
+
+/**
+ * Pure: whether a prompt certainly answers this question, so Helm may close it. Only the plain case: the
+ * question was asked in the agent's latest exchange (no other prompt since), it is the terminal's only open
+ * question asked before the prompt, the agent's last message asked exactly one thing, and Jakub does not ask
+ * back. Anything else may be about something else ("3 nechápu…" after two questions, a reply to a design pick
+ * while a second question waits): the question stays open and is only marked.
+ */
+export function answersCertainly(prompt: JakubPrompt, askedAt: number, openBefore: number): boolean {
+	if (openBefore !== 1) return false
+	if (prompt.agentQuestions !== 1) return false
+	if (prompt.previousPromptAt !== null && prompt.previousPromptAt >= askedAt) return false
+	return !asksBack(prompt.text)
 }
 
 /** Conversation records read to decide where a window that starts mid-file begins. */
@@ -239,12 +336,12 @@ export function coverageStart(lines: readonly string[], fromStart = false): numb
  * Pure: which open questions a prompt answered. Each question takes the first of Jakub's prompts written after
  * it was asked (he usually answers several at once: "1. ne 2. ano 3. B" closes every question asked before it).
  */
-export function answeringPrompts<Q extends { id: number; askedAt: string }>(
+export function answeringPrompts<Q extends { id: number; askedAt: string }, P extends TerminalPrompt>(
 	questions: readonly Q[],
-	prompts: readonly TerminalPrompt[],
-): { question: Q; prompt: TerminalPrompt }[] {
+	prompts: readonly P[],
+): { question: Q; prompt: P }[] {
 	const sorted = [...prompts].sort((a, b) => a.at - b.at)
-	const out: { question: Q; prompt: TerminalPrompt }[] = []
+	const out: { question: Q; prompt: P }[] = []
 	for (const question of questions) {
 		const asked = Date.parse(question.askedAt)
 		if (!Number.isFinite(asked)) continue

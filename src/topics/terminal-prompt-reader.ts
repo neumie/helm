@@ -11,7 +11,13 @@
 import { type JsonlCursor, readAppendedJsonl } from '../provider-files/bounded-jsonl.js'
 import { locateClaudeTranscript } from '../provider-files/claude-transcripts.js'
 import { type ClaudeTerminalReader, createClaudeTerminalReader } from './claude-session.js'
-import { type TerminalPrompt, coverageStart, jakubPromptsOfLines } from './terminal-prompts.js'
+import {
+	EMPTY_CARRY,
+	type JakubPrompt,
+	type TranscriptCarry,
+	coverageStart,
+	scanTranscript,
+} from './terminal-prompts.js'
 
 /** The transcript's end read the first time: a question asked within it finds the first answer after it. */
 export const FIRST_READ_BYTES = 16 * 1024 * 1024
@@ -28,7 +34,7 @@ export interface TerminalTranscript {
 	 */
 	coveredFrom: number | null
 	/** Jakub's prompts read from it (terminal-prompts.ts), oldest first, at most PROMPTS_KEPT. */
-	prompts: readonly TerminalPrompt[]
+	prompts: readonly JakubPrompt[]
 }
 
 export interface TerminalPromptReader {
@@ -39,7 +45,8 @@ export interface TerminalPromptReader {
 interface Held {
 	cursor: JsonlCursor | null
 	coveredFrom: number | null
-	prompts: TerminalPrompt[]
+	prompts: JakubPrompt[]
+	carry: TranscriptCarry
 }
 
 export function createTerminalPromptReader(
@@ -58,10 +65,13 @@ export function createTerminalPromptReader(
 		if (read.fresh) {
 			state.prompts = []
 			state.coveredFrom = null
+			state.carry = EMPTY_CARRY
 		}
 		state.cursor = read.cursor
 		if (state.coveredFrom === null) state.coveredFrom = coverageStart(read.lines, read.fresh && read.fromStart === true)
-		const prompts = jakubPromptsOfLines(read.lines)
+		const scan = scanTranscript(read.lines, state.carry)
+		state.carry = scan.carry
+		const prompts = scan.prompts
 		if (prompts.length === 0) return
 		const all = [...state.prompts, ...prompts]
 		const dropped = all.length - PROMPTS_KEPT
@@ -80,7 +90,7 @@ export function createTerminalPromptReader(
 			if (!session) return null
 			const found = await locateClaudeTranscript(terminals.roots, session.sessionId, session.cwd)
 			if (!found) return null
-			const state = held.get(found.path) ?? { cursor: null, coveredFrom: null, prompts: [] }
+			const state = held.get(found.path) ?? { cursor: null, coveredFrom: null, prompts: [], carry: EMPTY_CARRY }
 			held.delete(found.path)
 			held.set(found.path, state)
 			while (held.size > TRANSCRIPTS_KEPT) held.delete(held.keys().next().value as string)

@@ -349,6 +349,9 @@ export interface TopicObservation {
 
 /** Appended to an answer Jakub gave by prompting the asking agent directly (TopicTerminalAnswers). */
 export const TOPIC_TERMINAL_ANSWER_NOTE = '(Answered directly in the agent’s terminal.)'
+/** History note when Jakub wrote in the question's terminal but it may be about something else. */
+export const TOPIC_TERMINAL_REPLY_NOTE =
+	'Jakub replied in the agent’s terminal; the question stays open: check whether that answered it'
 /** Jakub's prompt as such an answer: clipped so the answer and its note fit one history row. */
 const TERMINAL_ANSWER_TEXT = 900
 const TERMINAL_ANSWER_LINES = 16
@@ -814,6 +817,37 @@ export class TopicStore {
 			this.touch(row.topic_id, now.toISOString())
 			this.resolved(row, 'topic.answer', answer, LIVE_EVENT_JAKUB, at, { via: 'terminal' })
 			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
+	/**
+	 * Jakub wrote to the agent in the question's terminal after it was asked, but Helm cannot tell whether that
+	 * answered it (TopicTerminalAnswers): one history note by Helm and a `topic.note` live event, the question
+	 * stays open. False when the question is no longer open or was already marked.
+	 */
+	markTerminalReply(id: number, terminal: string, promptAt: Date, now: Date): boolean {
+		const at = now.toISOString()
+		return this.transaction(() => {
+			const row = this.db.prepare('SELECT * FROM topic_questions WHERE id = ?').get(id) as QuestionRow | undefined
+			if (!row || row.state !== 'open' || row.for_whom !== 'jakub') return false
+			if (!row.terminal || row.terminal !== terminal.toLowerCase()) return false
+			if (!(Date.parse(row.asked_at) < promptAt.getTime())) return false
+			const topic = this.db.prepare('SELECT * FROM topics WHERE id = ?').get(row.topic_id) as TopicRow | undefined
+			if (!topic) return false
+			const text = `${TOPIC_TERMINAL_REPLY_NOTE} (question #${row.id}: ${gist(row.text)})`
+			const marked = this.observe(
+				row.topic_id,
+				{ kind: 'note', text, source: TOPIC_WAKER, dedupeKey: `terminal-reply:q${row.id}`, at },
+				now,
+			)
+			if (!marked) return false
+			this.emit('topic.note', topic, {
+				at,
+				author: TOPIC_WAKER,
+				text,
+				detail: { kind: 'note', question: row.id, via: 'terminal' },
+			})
+			return true
 		})
 	}
 
