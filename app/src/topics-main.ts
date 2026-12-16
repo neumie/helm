@@ -5,7 +5,7 @@
 // happen; the dispatcher wakes on its live event), closes/pauses/reopens a topic as his, and opens a topic's links in the
 // browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
 
-import { isTopicWriteKind, topicWriteRefusal } from '../../src/topics/write-rules'
+import { TOPIC_WRITE_UNCONFIRMED, isTopicWriteKind, topicWriteRefusal } from '../../src/topics/write-rules'
 import { parseExternalHttpUrl } from './external-url'
 import { TOPICS_IPC, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
 import type {
@@ -207,23 +207,27 @@ export class TopicsMain {
 		const refused = topicWriteRefusal(trimmed, as)
 		if (refused !== null) return { error: refused || 'Nothing written.', status: 400 }
 		const kind: TopicWriteAs = as
+		// `by: 'Jakub'`: the control token makes the daemon write it as Jakub; without the token the daemon refuses the
+		// name (400) instead of recording Jakub's words under the default author.
 		const result: HelmResult<TopicWriteResult> =
 			kind === 'note'
 				? mapResult(
-						await this.call<TopicEvent>('POST', `/topics/${slug}/log`, { text: trimmed, kind: 'note' }),
+						await this.call<TopicEvent>('POST', `/topics/${slug}/log`, { text: trimmed, kind: 'note', by: 'Jakub' }),
 						event => ({
 							as: 'note',
 							event,
 						}),
 					)
 				: mapResult(
-						await this.call<TopicDecision>('POST', `/topics/${slug}/decisions`, { text: trimmed }),
+						await this.call<TopicDecision>('POST', `/topics/${slug}/decisions`, { text: trimmed, by: 'Jakub' }),
 						decision => ({
 							as: 'decision',
 							decision,
 						}),
 					)
 		void this.refresh()
+		// No daemon status = no answer (timeout, dropped connection): it may have been recorded.
+		if (result.error !== undefined && result.status === undefined) return { error: TOPIC_WRITE_UNCONFIRMED }
 		return result
 	}
 

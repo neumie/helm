@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import topicsMainModule from '../app/src/topics-main.ts'
+import { TOPIC_WRITE_UNCONFIRMED } from '../src/topics/write-rules.ts'
 
 type TopicsMainModule = typeof import('../app/src/topics-main.ts')
 type TopicsBridgeState = import('../app/src/shared.ts').TopicsBridgeState
@@ -191,16 +192,18 @@ test("Jakub's own note or decision is checked first, sent to the daemon's log or
 	assert.deepEqual(calls[0], {
 		method: 'POST',
 		path: '/topics/udrzba/log',
-		body: { text: 'Mergni #1049, majory v lednu.', kind: 'note' },
+		// `by: 'Jakub'`: with the control token the daemon writes it as Jakub; without it the daemon refuses the name.
+		body: { text: 'Mergni #1049, majory v lednu.', kind: 'note', by: 'Jakub' },
 	})
 	const decision = await main.write('udrzba', 'Majory až v lednu', 'decision')
 	assert.deepEqual(decision.data, { as: 'decision', decision: { id: 9, text: 'x' } })
 	assert.deepEqual(
 		calls.find(call => call.path === '/topics/udrzba/decisions'),
-		{ method: 'POST', path: '/topics/udrzba/decisions', body: { text: 'Majory až v lednu' } },
+		{ method: 'POST', path: '/topics/udrzba/decisions', body: { text: 'Majory až v lednu', by: 'Jakub' } },
 	)
 	const failing = harness({ fail: true })
-	assert.equal((await failing.main.write('udrzba', 'Mergni to', 'note')).error, 'Helm daemon is not reachable')
+	// No answer from the daemon: it may be recorded, so the field never sends it again by itself.
+	assert.deepEqual(await failing.main.write('udrzba', 'Mergni to', 'note'), { error: TOPIC_WRITE_UNCONFIRMED })
 	const readOnly = harness({ readOnly: true })
 	assert.equal((await readOnly.main.write('udrzba', 'Mergni to', 'note')).status, 403)
 	assert.equal(readOnly.calls.length, 0)

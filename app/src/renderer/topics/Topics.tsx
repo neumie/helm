@@ -795,7 +795,14 @@ function TopicPage({
 						</dl>
 					) : null}
 					{/* Jakub's own field under the state and Next (§9 ruling 143). */}
-					<TopicComposer slug={slug} mod={mod} primary={openAnswers === 0} onWrite={write} />
+					<TopicComposer
+						key={slug}
+						slug={slug}
+						mod={mod}
+						primary={openAnswers === 0}
+						onWrite={write}
+						onChecked={() => void load()}
+					/>
 				</header>
 				{problem && !shown ? (
 					<p className="topics-page-problem" role="alert">

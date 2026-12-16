@@ -331,8 +331,12 @@ test("Jakub's own note and decision from the phone: written as his, live events,
 		assert.equal((await h.post(write, { text: lines(21), as: 'note' })).status, 400)
 		assert.equal((await h.post(write, { text: lines(13), as: 'decision' })).status, 400)
 		assert.equal((await h.post(write, { text: lines(13), as: 'note' })).status, 200)
-		assert.equal(count(), written + 1)
+		// Marks the store drops do not count: 1000 characters it keeps go through whole.
+		assert.equal((await h.post(write, { text: `${'y'.repeat(1000)}\u200e`, as: 'decision' })).status, 200)
+		assert.ok(h.db.topics.decisions(h.db.topics.require('udrzba').id).some(d => d.text === 'y'.repeat(1000)))
+		assert.equal(count(), written + 2)
 		assert.equal((await h.post(write, { text: '   ', as: 'note' })).status, 400)
+		assert.equal((await h.post(write, { text: '\u200e\u0007', as: 'note' })).status, 400)
 		assert.equal((await h.post(write, { text: 'x', as: 'answer' })).status, 400)
 		assert.equal((await h.post(write, { text: 'x', as: 'note', by: 'agent' })).status, 400, 'strict')
 		assert.equal((await h.post(route(DAEMON_TOPICS_PATHS.write('nope')), { text: 'x', as: 'note' })).status, 404)

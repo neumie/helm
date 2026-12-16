@@ -432,6 +432,18 @@ function TopicWriter({
 	useEffect(() => {
 		if (write?.status === 'sent') setText(controller.draft(key))
 	}, [write?.status, controller, key])
+	// Once a send ends, focus goes back to the field (the buttons were disabled, which drops focus to the body), unless
+	// Jakub has put it somewhere else meanwhile.
+	const section = useRef<HTMLElement>(null)
+	const wasSending = useRef(sending)
+	useLayoutEffect(() => {
+		const ended = wasSending.current && !sending
+		wasSending.current = sending
+		if (!ended) return
+		const active = document.activeElement
+		if (active === null || active === document.body || section.current?.contains(active))
+			field.current?.focus({ preventScroll: true })
+	}, [sending])
 	if (!state.canAnswer) return null
 	const trimmed = text.trim()
 	const refusal = (as: TopicWriteKind) => topicWriteRefusal(trimmed, as)
@@ -440,22 +452,26 @@ function TopicWriter({
 		void controller.write(topic.slug, text, as)
 	}
 	const refused = refusal('note') || refusal('decision')
-	const note =
-		write && write.status !== 'sending' ? (
-			<output className="remote-topic-answer-note" data-status={write.status}>
-				{write.message}
-			</output>
-		) : refused ? (
-			<span className="remote-topic-answer-note" data-status={refusal('note') ? 'failed' : undefined}>
-				{refused}
-			</span>
-		) : trimmed.length >= TOPIC_WRITE_COUNT_FROM ? (
-			<span className="remote-topic-answer-note">
-				{trimmed.length} / {TOPIC_WRITE_MAX}
-			</span>
-		) : null
+	const settled = write && write.status !== 'sending' ? write : null
+	// The outcome is read from an output that is always there (a live region inserted with its text is often not
+	// announced); the refusal or the count show beside it only while there is no outcome.
+	const note = (
+		<div
+			className="remote-topic-answer-note"
+			data-status={settled ? settled.status : refusal('note') ? 'failed' : undefined}
+		>
+			<output>{settled ? settled.message : ''}</output>
+			{settled ? null : refused ? (
+				<span>{refused}</span>
+			) : trimmed.length >= TOPIC_WRITE_COUNT_FROM ? (
+				<span>
+					{trimmed.length} / {TOPIC_WRITE_MAX}
+				</span>
+			) : null}
+		</div>
+	)
 	return (
-		<section className="remote-topic-writer" aria-label="What should happen">
+		<section ref={section} className="remote-topic-writer" aria-label="What should happen">
 			<textarea
 				ref={field}
 				rows={2}
@@ -479,7 +495,15 @@ function TopicWriter({
 			<div className="remote-topic-answer-actions">
 				{note}
 				{write?.status === 'unknown' ? (
-					<Btn tone="quiet" sm onClick={() => controller.clearWrite(topic.slug)}>
+					<Btn
+						tone="quiet"
+						sm
+						onClick={() => {
+							// The button leaves once checked: focus goes to the field, not the body.
+							field.current?.focus({ preventScroll: true })
+							controller.clearWrite(topic.slug)
+						}}
+					>
 						Checked
 					</Btn>
 				) : null}

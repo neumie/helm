@@ -1,3 +1,4 @@
+import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 // Storybook / browser-test fixtures for the Topics column: the topics as they stood on 2026-12-09
 // (Jakub's vault notes, Okena, ClientCare, Wispr Flow), times relative to load so ages never drift,
 // and an in-memory TopicsService that records what the column asked for. Never imported by
@@ -719,6 +720,11 @@ export interface TopicsFixture {
 	visible: boolean[]
 	/** Browser tests only: the daemon now derives this turn for a topic (e.g. the others answered: Jakub's move). */
 	setTurn(slug: string, turn: TopicTurn, text: string): void
+	/** Browser tests only: the next writes wait until `releaseWrites()`. */
+	holdWrites: boolean
+	releaseWrites(): void
+	/** Browser tests only: the next write is recorded but no answer comes back (main's "not confirmed"). */
+	unconfirmNextWrite: boolean
 }
 
 export interface TopicsFixtureOptions {
@@ -779,6 +785,7 @@ export function createTopicsFixture({
 		state = { snapshot: snapshot(), error: null, at: Date.now() }
 		for (const listener of listeners) listener()
 	}
+	const held: (() => void)[] = []
 	const fixture: TopicsFixture = {
 		reveals: [],
 		answers: [],
@@ -793,6 +800,12 @@ export function createTopicsFixture({
 			detail.turn = { turn, text, manual: false }
 			publish()
 		},
+		holdWrites: false,
+		releaseWrites() {
+			fixture.holdWrites = false
+			for (const release of held.splice(0)) release()
+		},
+		unconfirmNextWrite: false,
 		service: {
 			getState: () => state,
 			subscribe(listener) {
@@ -828,7 +841,10 @@ export function createTopicsFixture({
 			},
 			write: async (slug, text, as): Promise<HelmResult<TopicWriteResult>> => {
 				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
+				if (fixture.holdWrites) await new Promise<void>(done => held.push(done))
 				fixture.writes.push({ slug, text, as })
+				const unconfirmed = fixture.unconfirmNextWrite
+				fixture.unconfirmNextWrite = false
 				const detail = details.find(item => item.slug === slug)
 				if (!detail) return { error: `Topic ${slug} not found`, status: 404 }
 				const at = new Date().toISOString()
@@ -852,10 +868,10 @@ export function createTopicsFixture({
 					detail.decisions.unshift(decision)
 					detail.counts.decisions += 1
 					publish()
-					return { data: { as, decision } }
+					return unconfirmed ? { error: TOPIC_WRITE_UNCONFIRMED } : { data: { as, decision } }
 				}
 				publish()
-				return { data: { as, event } }
+				return unconfirmed ? { error: TOPIC_WRITE_UNCONFIRMED } : { data: { as, event } }
 			},
 			open: async url => {
 				fixture.opened.push(url)

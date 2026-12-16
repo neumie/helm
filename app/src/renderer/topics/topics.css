@@ -1080,6 +1080,11 @@ a.topics-question-links-label:focus-visible {
 	color: var(--dock-dim, var(--text-2));
 }
 
+/* A write with no answer reads like the phone's: it may be recorded, so it stands out until Checked. */
+.topics-composer-receipt[data-status="unknown"] {
+	color: var(--danger);
+}
+
 /* Empty it stays mounted (a live region) but takes no room. */
 .topics-composer-receipt:not(:empty) {
 	margin-top: 8px;

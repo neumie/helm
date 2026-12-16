@@ -20,7 +20,7 @@ import {
 	TOPIC_STATUSES,
 	TOPIC_TURNS,
 } from '../topics/contract.js'
-import { TOPIC_WRITE_KINDS, TOPIC_WRITE_LINES, TOPIC_WRITE_MAX, topicWriteLines } from '../topics/write-rules.js'
+import { TOPIC_WRITE_KINDS, TOPIC_WRITE_MAX, topicWriteRefusal } from '../topics/write-rules.js'
 
 /** Negotiated like every other optional Remote capability: no echoed header means no Topics view. */
 export const TOPICS_HEADER = 'X-Helm-Topics'
@@ -310,12 +310,17 @@ export type RemoteTopicStatusRequest = z.infer<typeof remoteTopicStatusRequestSc
  * the characters or lines it keeps, src/topics/write-rules.ts) is refused (400), never cut.
  */
 const topicWriteFields = {
-	text: z.string().trim().min(1).max(TOPIC_WRITE_MAX),
+	// The raw bound only caps the work: bidi marks and controls the store drops do not count against what it keeps.
+	text: z
+		.string()
+		.trim()
+		.min(1)
+		.max(TOPIC_WRITE_MAX * 4),
 	as: z.enum(TOPIC_WRITE_KINDS),
 }
 const withinLines = (value: { text: string; as: (typeof TOPIC_WRITE_KINDS)[number] }) =>
-	topicWriteLines(value.text) <= TOPIC_WRITE_LINES[value.as]
-const tooManyLines = { message: 'Too many lines', path: ['text'] }
+	topicWriteRefusal(value.text, value.as) === null
+const tooManyLines = { message: 'Empty, or more than the store keeps whole', path: ['text'] }
 export const daemonTopicWriteSchema = z.object(topicWriteFields).strict().refine(withinLines, tooManyLines)
 export type DaemonTopicWrite = z.infer<typeof daemonTopicWriteSchema>
 /** Daemon write result `data`: the topic after the entry. */

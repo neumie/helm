@@ -179,6 +179,69 @@ test('Jakub writes what should happen under the state and Next: a note, a decisi
 	await expect(view.page.locator('.topics-composer .btn-primary')).toHaveCount(0)
 })
 
+test('a send belongs to the topic: reopened while it runs it shows it running, gets its receipt and never sends twice', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--topic')
+	const field = () => view.page.getByRole('textbox', { name: 'What should happen' })
+	await page.evaluate(() => {
+		if (window.__topicsFixture) window.__topicsFixture.holdWrites = true
+	})
+	await field().fill('Jen jednou.')
+	await page.keyboard.press('Meta+Enter')
+	await expect(field()).toHaveAttribute('aria-busy', 'true')
+	// Close the page while it runs, open it again: still running, nothing to send twice.
+	await page.keyboard.press('Escape')
+	await page.keyboard.press('Escape')
+	await expect(view.page).toBeHidden()
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(field()).toHaveValue('Jen jednou.')
+	await expect(field()).toHaveAttribute('aria-busy', 'true')
+	await expect(view.page.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await page.evaluate(() => window.__topicsFixture?.releaseWrites())
+	await expect(view.page.locator('.topics-composer output')).toHaveText('Sent. It is in History as your note.')
+	await expect(field()).toHaveValue('')
+	expect(await page.evaluate(() => window.__topicsFixture?.writes.length)).toBe(1)
+	// Focus Jakub put elsewhere while a send ran stays there.
+	await page.evaluate(() => {
+		if (window.__topicsFixture) window.__topicsFixture.holdWrites = true
+	})
+	await field().fill('Druhá.')
+	await page.keyboard.press('Meta+Enter')
+	await view.page.locator('.topics-question[data-for="jakub"]').first().getByRole('button', { name: 'Answer' }).click()
+	const answer = view.page.locator('.topics-question[data-for="jakub"]').first().getByRole('textbox')
+	await expect(answer).toBeFocused()
+	await page.evaluate(() => window.__topicsFixture?.releaseWrites())
+	await expect(view.page.locator('.topics-composer output')).toHaveText('Sent. It is in History as your note.')
+	await expect(answer).toBeFocused()
+})
+
+test('a write with no answer is never sent again until Jakub has checked the history', async ({ page }) => {
+	const view = await open(page, 'views-topics--topic')
+	const composer = view.page.getByRole('region', { name: 'What should happen' })
+	const field = composer.getByRole('textbox', { name: 'What should happen' })
+	await page.evaluate(() => {
+		if (window.__topicsFixture) window.__topicsFixture.unconfirmNextWrite = true
+	})
+	await field.fill('Možná zapsáno.')
+	await page.keyboard.press('Meta+Enter')
+	await expect(composer.locator('output')).toHaveText('Not confirmed. Check the topic’s history before sending again.')
+	await expect(field).toHaveValue('Možná zapsáno.')
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await expect(composer.getByRole('button', { name: 'Save as decision' })).toBeDisabled()
+	await page.keyboard.press('Meta+Enter')
+	// It stays fenced across closing and opening the page.
+	await page.keyboard.press('Escape')
+	await page.keyboard.press('Escape')
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await composer.getByRole('button', { name: 'Checked' }).click()
+	await expect(composer.locator('output')).toHaveText('')
+	await expect(field).toBeFocused()
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeEnabled()
+	expect(await page.evaluate(() => window.__topicsFixture?.writes.length)).toBe(1)
+})
+
 test('an empty or unreachable list says so', async ({ page }) => {
 	let view = await open(page, 'views-topics--empty')
 	await expect(view.topics.locator('.topics-problem')).toContainText('No topics')

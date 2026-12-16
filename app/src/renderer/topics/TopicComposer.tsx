@@ -4,94 +4,155 @@
 // page (Back, Esc, another topic) never loses it; a refused send keeps the text and says why. Text the daemon would cut
 // (over 1000 characters, more lines than a note / a decision keeps) is refused here first (src/topics/write-rules.ts,
 // shared with the phone).
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+//
+// A send belongs to the topic, not to the component: a page closed and reopened while it runs shows it running and
+// gets its outcome. A write Helm never got an answer for may be recorded, so it is never sent again until Jakub has
+// checked the history (Checked), like the phone.
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
 	TOPIC_WRITE_COUNT_FROM,
 	TOPIC_WRITE_MAX,
 	TOPIC_WRITE_RECEIPT,
+	TOPIC_WRITE_UNCONFIRMED,
 	type TopicWriteKind,
 	topicWriteRefusal,
 } from '../../../../src/topics/write-rules.js'
 import { Btn } from '../button'
 
+interface Flight {
+	as: TopicWriteKind
+	text: string
+}
+interface Outcome {
+	status: 'sent' | 'failed' | 'unknown'
+	as: TopicWriteKind
+	/** The text that went (a reopened page clears its field only when it still holds exactly that). */
+	text: string
+	message: string
+}
+
 /** Drafts by topic slug, memory only (never stored, never sent until Jakub sends). */
 const drafts = new Map<string, string>()
-/**
- * Topics with a send in flight. Module-wide like the drafts: a page closed and reopened during a slow send gets a
- * new component, which must not send the same draft again.
- */
-const sending = new Set<string>()
+/** Sends in flight and the last outcome, by topic slug: module-wide like the drafts. */
+const flights = new Map<string, Flight>()
+const outcomes = new Map<string, Outcome>()
+const listeners = new Set<() => void>()
+let version = 0
+const changed = () => {
+	version += 1
+	for (const listener of listeners) listener()
+}
+const subscribe = (listener: () => void) => {
+	listeners.add(listener)
+	return () => {
+		listeners.delete(listener)
+	}
+}
+const snapshot = () => version
+const forget = (slug: string) => {
+	if (outcomes.delete(slug)) changed()
+}
 
 export function TopicComposer({
 	slug,
 	mod,
 	primary = true,
 	onWrite,
+	onChecked,
 }: {
 	slug: string
 	mod: 'cmd' | 'ctrl'
 	/** Send is the page's filled action; false while another field (an answer) holds it: one primary per surface. */
 	primary?: boolean
-	/** Records the entry; resolves to an error to show, or null when it is recorded. */
+	/** Records the entry; resolves to an error to show (TOPIC_WRITE_UNCONFIRMED = no answer), or null when recorded. */
 	onWrite(text: string, as: TopicWriteKind): Promise<string | null>
+	/** Jakub has checked the history after a write with no answer: re-read the topic. */
+	onChecked?(): void
 }) {
+	useSyncExternalStore(subscribe, snapshot)
+	const flight = flights.get(slug) ?? null
+	const outcome = outcomes.get(slug) ?? null
+	const busy = flight?.as ?? null
+	const unknown = outcome?.status === 'unknown'
 	const [text, setTextState] = useState(() => drafts.get(slug) ?? '')
-	const [busy, setBusy] = useState<TopicWriteKind | null>(null)
-	const [problem, setProblem] = useState<string | null>(null)
-	const [receipt, setReceipt] = useState<TopicWriteKind | null>(null)
-	// Focus goes back to the field once the render that ends a send has committed (it is read-only while sending).
-	const [refocus, setRefocus] = useState(false)
 	const field = useRef<HTMLTextAreaElement>(null)
-	const mounted = useRef(true)
-	useEffect(() => {
-		mounted.current = true
-		return () => {
-			mounted.current = false
-		}
-	}, [])
+	const section = useRef<HTMLElement>(null)
 	const setText = (value: string) => {
 		setTextState(value)
 		if (value === '') drafts.delete(slug)
 		else drafts.set(slug, value)
 	}
-	// Another topic: its own draft.
+	// Another topic: its own draft. A receipt or a refusal belongs to the page that showed it; a write with no answer
+	// stays until Jakub has checked.
 	useEffect(() => {
 		setTextState(drafts.get(slug) ?? '')
-		setProblem(null)
-		setReceipt(null)
+		return () => {
+			if (outcomes.get(slug)?.status !== 'unknown') forget(slug)
+		}
 	}, [slug])
+	// A send that settles while this page shows it (also one started before the page was reopened): the text that went
+	// leaves the field; an edit made meanwhile stays.
+	const handled = useRef<Outcome | null>(outcome)
+	useEffect(() => {
+		if (outcome === handled.current) return
+		handled.current = outcome
+		if (outcome?.status === 'sent') setTextState(current => (current.trim() === outcome.text ? '' : current))
+	}, [outcome])
+	// Once a send ends, focus goes back to the field, unless Jakub has put it somewhere else meanwhile (the field is
+	// read-only and the button disabled while it runs, so focus there means body or this section).
+	const wasBusy = useRef(busy)
 	useLayoutEffect(() => {
-		if (!refocus) return
-		field.current?.focus({ preventScroll: true })
-		setRefocus(false)
-	}, [refocus])
+		const ended = wasBusy.current !== null && busy === null
+		wasBusy.current = busy
+		if (!ended) return
+		const active = document.activeElement
+		if (active === null || active === document.body || section.current?.contains(active))
+			field.current?.focus({ preventScroll: true })
+	}, [busy])
 	const trimmed = text.trim()
 	const refusal = (as: TopicWriteKind) => topicWriteRefusal(trimmed, as)
+	const blocked = busy !== null || unknown
 	const send = async (as: TopicWriteKind) => {
-		if (sending.has(slug) || refusal(as) !== null) return
+		if (flights.has(slug) || outcomes.get(slug)?.status === 'unknown' || refusal(as) !== null) return
 		const sentFor = slug
 		const sentText = trimmed
-		sending.add(sentFor)
-		setBusy(as)
-		setProblem(null)
-		setReceipt(null)
-		const error = await onWrite(sentText, as).finally(() => sending.delete(sentFor))
+		flights.set(sentFor, { as, text: sentText })
+		outcomes.delete(sentFor)
+		changed()
+		let error: string | null
+		try {
+			error = await onWrite(sentText, as)
+		} catch {
+			error = TOPIC_WRITE_UNCONFIRMED
+		}
 		// Only the text that went leaves the drafts: an edit made meanwhile (on a reopened page) stays.
 		if (!error && (drafts.get(sentFor) ?? '').trim() === sentText) drafts.delete(sentFor)
-		if (!mounted.current) return
-		setBusy(null)
-		setRefocus(true)
-		if (error) {
-			setProblem(error)
-			return
-		}
-		setTextState(current => (current.trim() === sentText ? '' : current))
-		setReceipt(as)
+		flights.delete(sentFor)
+		outcomes.set(sentFor, {
+			status: !error ? 'sent' : error === TOPIC_WRITE_UNCONFIRMED ? 'unknown' : 'failed',
+			as,
+			text: sentText,
+			message: error ?? TOPIC_WRITE_RECEIPT[as],
+		})
+		changed()
+	}
+	const checked = () => {
+		field.current?.focus({ preventScroll: true })
+		forget(slug)
+		onChecked?.()
 	}
 	const keys = mod === 'cmd' ? '⌘↵' : 'Ctrl+↵'
 	const refused = refusal('note') || refusal('decision')
+	// What the actions row says: a failed send's reason until the text is edited, else the live refusal, the count or
+	// the key. A receipt or "not confirmed" is read from the output below.
+	const failed = outcome?.status === 'failed' ? outcome.message : null
 	return (
-		<section className="topics-composer" data-empty={text === '' ? 'true' : undefined} aria-label="What should happen">
+		<section
+			ref={section}
+			className="topics-composer"
+			data-empty={text === '' && !unknown ? 'true' : undefined}
+			aria-label="What should happen"
+		>
 			<textarea
 				ref={field}
 				className="topics-composer-input"
@@ -104,7 +165,7 @@ export function TopicComposer({
 				aria-busy={busy !== null}
 				onChange={event => {
 					setText(event.target.value)
-					if (receipt) setReceipt(null)
+					if (outcome && outcome.status !== 'unknown') forget(slug)
 				}}
 				onKeyDown={event => {
 					if (event.key === 'Enter' && (mod === 'cmd' ? event.metaKey : event.ctrlKey)) {
@@ -119,9 +180,9 @@ export function TopicComposer({
 				}}
 			/>
 			<div className="topics-composer-actions">
-				{problem ? (
+				{failed ? (
 					<span className="topics-answer-problem" role="alert">
-						{problem}
+						{failed}
 					</span>
 				) : refused ? (
 					<span className={refusal('note') ? 'topics-answer-problem' : 'topics-dim'}>{refused}</span>
@@ -132,11 +193,16 @@ export function TopicComposer({
 				) : (
 					<span className="topics-dim">{keys} send</span>
 				)}
+				{unknown ? (
+					<Btn tone="quiet" sm onClick={checked}>
+						Checked
+					</Btn>
+				) : null}
 				<Btn
 					tone="quiet"
 					sm
 					busy={busy === 'decision'}
-					disabled={busy !== null || refusal('decision') !== null}
+					disabled={blocked || refusal('decision') !== null}
 					onClick={() => void send('decision')}
 				>
 					Save as decision
@@ -145,7 +211,7 @@ export function TopicComposer({
 					tone={primary ? 'primary' : 'quiet'}
 					sm
 					busy={busy === 'note'}
-					disabled={busy !== null || refusal('note') !== null}
+					disabled={blocked || refusal('note') !== null}
 					ariaKeyShortcuts={mod === 'cmd' ? 'Meta+Enter' : 'Control+Enter'}
 					onClick={() => void send('note')}
 				>
@@ -153,7 +219,9 @@ export function TopicComposer({
 				</Btn>
 			</div>
 			{/* Always mounted, so a screen reader hears the receipt when its text appears. */}
-			<output className="topics-composer-receipt">{receipt ? TOPIC_WRITE_RECEIPT[receipt] : ''}</output>
+			<output className="topics-composer-receipt" data-status={outcome?.status}>
+				{outcome && outcome.status !== 'failed' ? outcome.message : ''}
+			</output>
 		</section>
 	)
 }

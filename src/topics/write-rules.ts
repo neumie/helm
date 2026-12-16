@@ -22,24 +22,49 @@ export const TOPIC_WRITE_RECEIPT: Readonly<Record<TopicWriteKind, string>> = {
 	decision: 'Saved under Decisions as yours.',
 }
 
+/**
+ * A write whose outcome Helm never learnt (a timeout or a dropped connection after it went out): it may be recorded.
+ * Notes and decisions have no guard against a second copy, so the field never sends it again by itself; Jakub checks
+ * the history and says so (Checked) first. Electron main returns exactly this text, the renderer keys on it.
+ */
+export const TOPIC_WRITE_UNCONFIRMED = 'Not confirmed. Check the topic’s history before sending again.'
+
 export const isTopicWriteKind = (value: unknown): value is TopicWriteKind => value === 'note' || value === 'decision'
 
-/** Lines as the store counts them: a run of blank lines is one, leading and trailing blank lines none. */
-export function topicWriteLines(text: string): number {
-	const lines: string[] = []
-	for (const raw of text.replace(/\r\n|[\r\u2028\u2029]/g, '\n').split('\n')) {
+/** Bidi overrides/isolates and marks: the store drops them before it counts anything. */
+const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/**
+ * The lines the store keeps of a multi-line text, before any limit: bidi marks and controls dropped, tabs as spaces,
+ * every line break one LF, trailing spaces gone, a run of blank lines one, leading and trailing blank lines none.
+ * store.ts cleanMultiline calls this too, so the refusal below and what the store keeps cannot drift apart.
+ */
+export function topicKeptLines(text: string): string[] {
+	const kept: string[] = []
+	for (const raw of text
+		.replace(BIDI, '')
+		.replace(/\r\n|[\r\u2028\u2029]/g, '\n')
+		.replace(/\t/g, ' ')
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping controls is the point
+		.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
+		.split('\n')) {
 		const line = raw.trimEnd()
-		if (line === '' && (lines.length === 0 || lines.at(-1) === '')) continue
-		lines.push(line)
+		if (line === '' && (kept.length === 0 || kept.at(-1) === '')) continue
+		kept.push(line)
 	}
-	while (lines.at(-1) === '') lines.pop()
-	return lines.length
+	while (kept.at(-1) === '') kept.pop()
+	return kept
 }
+
+/** Lines as the store counts them. */
+export const topicWriteLines = (text: string): number => topicKeptLines(text).length
 
 /** Why `as` cannot take this (already trimmed) text: '' = nothing written yet, null = it can go. */
 export function topicWriteRefusal(trimmed: string, as: TopicWriteKind): string | null {
-	if (trimmed === '') return ''
-	if (trimmed.length > TOPIC_WRITE_MAX) return `At most ${TOPIC_WRITE_MAX} characters.`
-	if (topicWriteLines(trimmed) > TOPIC_WRITE_LINES[as]) return `A ${as} keeps at most ${TOPIC_WRITE_LINES[as]} lines.`
+	const kept = topicKeptLines(trimmed)
+	const keptText = kept.join('\n').trim()
+	if (keptText === '') return ''
+	if (keptText.length > TOPIC_WRITE_MAX) return `At most ${TOPIC_WRITE_MAX} characters.`
+	if (kept.length > TOPIC_WRITE_LINES[as]) return `A ${as} keeps at most ${TOPIC_WRITE_LINES[as]} lines.`
 	return null
 }

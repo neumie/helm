@@ -129,9 +129,12 @@ test('on a phone Jakub writes what should happen under Next: a note, a decision,
 	const field = writer.getByRole('textbox', { name: 'What should happen' })
 	await expect(writer.getByRole('button', { name: 'Send' })).toBeDisabled()
 	await field.fill('Nejdřív P1.')
+	await expect(writer.getByRole('status')).toHaveText('')
 	await writer.getByRole('button', { name: 'Send' }).click()
 	await expect(writer.getByRole('status')).toHaveText('Sent. It is in History as your note.')
 	await expect(field).toHaveValue('')
+	// The disabled button dropped focus while sending: it comes back to the field.
+	await expect(field).toBeFocused()
 	await field.fill(Array.from({ length: 13 }, (_, i) => `- ${i + 1}`).join('\n'))
 	await expect(writer.getByText('A decision keeps at most 12 lines.')).toBeVisible()
 	await expect(writer.getByRole('button', { name: 'Save as decision' })).toBeDisabled()
@@ -160,7 +163,9 @@ test('a not-confirmed write is never sent again until Jakub checks', async ({ pa
 	await expect(writer.getByRole('status')).toHaveText('Not confirmed. Check the topic’s history before sending again.')
 	await expect(writer.getByRole('button', { name: 'Send' })).toBeDisabled()
 	await writer.getByRole('button', { name: 'Checked' }).click()
-	await expect(writer.getByRole('status')).toHaveCount(0)
+	await expect(writer.getByRole('status')).toHaveText('')
+	await expect(writer.getByRole('textbox', { name: 'What should happen' })).toBeFocused()
+	await expect(writer.getByRole('button', { name: 'Send' })).toBeEnabled()
 	expect(await page.evaluate(() => window.__remoteTopicsFixture?.writes.length)).toBe(1)
 })
 

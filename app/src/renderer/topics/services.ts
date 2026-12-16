@@ -1,3 +1,4 @@
+import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 // What the Topics column reads and does, as an injected service: production wraps the preload bridge
 // (window.helm.topics); stories and browser tests pass the in-memory fixture (topics-fixtures.ts).
 import type { AgentDockApi, TopicWriteAs, TopicWriteResult, TopicsApi, TopicsBridgeState } from '../../shared'
@@ -60,7 +61,8 @@ export function createTopicsService(
 		open: url => api.open(url).catch(failure),
 		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
-		write: (slug, text, as) => api.write(slug, text, as).catch(failure),
+		// A rejected invoke says nothing about whether main sent it: never a plain "not sent".
+		write: (slug, text, as) => api.write(slug, text, as).catch(() => ({ error: TOPIC_WRITE_UNCONFIRMED })),
 		reveal: async terminal => {
 			if (!dock) return { ok: false, detail: REVEAL_UNAVAILABLE }
 			try {

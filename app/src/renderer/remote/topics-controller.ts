@@ -11,7 +11,12 @@ import type {
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
-import { TOPIC_WRITE_RECEIPT, type TopicWriteKind, topicWriteRefusal } from '../../../../src/topics/write-rules.js'
+import {
+	TOPIC_WRITE_RECEIPT,
+	TOPIC_WRITE_UNCONFIRMED,
+	type TopicWriteKind,
+	topicWriteRefusal,
+} from '../../../../src/topics/write-rules.js'
 import { HISTORY_FILTERS } from '../topics/model.js'
 import { RemoteAccessError, RemoteTopicsError, type RemoteTransport } from './transport.js'
 
@@ -218,7 +223,7 @@ function writeFailure(error: unknown, as: TopicWriteKind): TopicWrite {
 	const fail = (message: string): TopicWrite => ({ status: 'failed', as, message })
 	switch (reason) {
 		case 'unknown':
-			return { status: 'unknown', as, message: 'Not confirmed. Check the topic’s history before sending again.' }
+			return { status: 'unknown', as, message: TOPIC_WRITE_UNCONFIRMED }
 		case 'stale_target':
 			return fail('Not sent: Helm Remote restarted. Read it again.')
 		case 'not_found':

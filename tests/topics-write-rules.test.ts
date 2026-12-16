@@ -31,10 +31,14 @@ test('lines: blank runs count once, leading and trailing blank lines not at all,
 	assert.equal(topicWriteLines('\n\na\n\n\n\nb\n\n'), 3)
 	assert.equal(topicWriteLines('a\r\nb\rc d e'), 5)
 	assert.equal(topicWriteLines('a  \n   \nb'), 3)
+	// The store drops bidi marks and controls before it counts: such a line is blank there.
+	assert.equal(topicWriteLines('a\n\u200e\u2067\n\n\u0085\nb'), 3)
+	assert.equal(topicWriteLines('a\n\t\nb'), 3)
 })
 
 test('refusal: nothing, characters, lines per kind', () => {
 	assert.equal(topicWriteRefusal('', 'note'), '')
+	assert.equal(topicWriteRefusal('\u200e\u0007', 'note'), '')
 	assert.equal(topicWriteRefusal('x'.repeat(1000), 'decision'), null)
 	assert.equal(topicWriteRefusal('x'.repeat(1001), 'note'), 'At most 1000 characters.')
 	const thirteen = Array.from({ length: 13 }, (_, i) => `- ${i}`).join('\n')
@@ -44,7 +48,7 @@ test('refusal: nothing, characters, lines per kind', () => {
 	assert.ok(!isTopicWriteKind('answer') && !isTopicWriteKind(undefined))
 })
 
-/** Deterministic texts with runs of blank lines, CRLF, trailing spaces and long lines. */
+/** Deterministic texts: blank runs, CRLF/CR/LS breaks, trailing spaces, tabs, controls, bidi-only lines, long lines. */
 function* texts(): Generator<string> {
 	let seed = 7
 	const next = (n: number) => {
@@ -55,10 +59,24 @@ function* texts(): Generator<string> {
 		const parts: string[] = []
 		const count = 1 + next(30)
 		for (let j = 0; j < count; j += 1) {
-			const shape = next(6)
-			parts.push(shape === 0 ? '' : shape === 1 ? '   ' : `řádek ${j}${shape === 2 ? '  ' : ''}`)
+			const shape = next(11)
+			parts.push(
+				[
+					'',
+					'   ',
+					`řádek ${j}  `,
+					`řádek ${j}`,
+					'\u200e\u2067',
+					'\u0085',
+					'\t\t',
+					`\tod\u0007sazené ${j}`,
+					'x'.repeat(180 + next(120)),
+					'\u202e ',
+					`řádek ${j}\u200f`,
+				][shape] ?? '',
+			)
 		}
-		const text = parts.join(next(3) === 0 ? '\r\n' : '\n').trim()
+		const text = parts.join(['\r\n', '\n', '\u2028', '\r'][next(4)] ?? '\n').trim()
 		if (text !== '') yield text
 	}
 }
@@ -71,12 +89,17 @@ test('what the field lets through the store keeps whole; what it refuses on line
 		let checked = 0
 		for (const text of texts()) {
 			for (const as of ['note', 'decision'] as const) {
+				const refused = topicWriteRefusal(text, as)
+				if (refused === '') {
+					// Nothing the store keeps (bidi marks, controls only): the store refuses it as empty too.
+					assert.throws(() => db.topics.log('pravidla', { text, kind: 'note', by: 'Jakub' }, T0), /empty/)
+					continue
+				}
 				const stored =
 					as === 'note'
 						? db.topics.log('pravidla', { text, kind: 'note', by: 'Jakub' }, T0).text
 						: db.topics.decide('pravidla', { text, by: 'Jakub' }, T0).text
 				const cut = stored.endsWith('…')
-				const refused = topicWriteRefusal(text, as)
 				assert.equal(cut, refused !== null, `${as} ${JSON.stringify(text)} → ${JSON.stringify(stored)}`)
 				checked += 1
 			}

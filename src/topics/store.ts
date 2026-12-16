@@ -36,6 +36,7 @@ import {
 	snoozeRefusal,
 	topicStatusChange,
 } from './contract.js'
+import { topicKeptLines } from './write-rules.js'
 
 export class TopicNotFoundError extends Error {
 	constructor(what: string) {
@@ -156,19 +157,7 @@ function clean(value: string | undefined | null, max: number): string {
 /** Multi-line untrusted text: line breaks kept, other controls and bidi stripped, blank runs folded. */
 function cleanMultiline(value: string | undefined | null, max: number, maxLines: number): string {
 	if (typeof value !== 'string') return ''
-	const kept: string[] = []
-	for (const raw of value
-		.replace(BIDI, '')
-		.replace(/\r\n|[\r\u2028\u2029]/g, '\n')
-		.replace(/\t/g, ' ')
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping controls is the point
-		.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, '')
-		.split('\n')) {
-		const line = raw.trimEnd()
-		if (line === '' && (kept.length === 0 || kept.at(-1) === '')) continue
-		kept.push(line)
-	}
-	while (kept.at(-1) === '') kept.pop()
+	const kept = topicKeptLines(value)
 	if (kept.length > maxLines) {
 		kept.length = maxLines
 		kept[maxLines - 1] = `${kept[maxLines - 1]}…`
