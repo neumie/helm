@@ -190,12 +190,20 @@ function AnswerField({
 	question,
 	mod,
 	onAnswer,
+	onOpenChange,
 }: {
 	question: TopicQuestion
 	mod: 'cmd' | 'ctrl'
 	onAnswer(text: string): Promise<string | null>
+	/** An open answer field holds the page's one primary action (the composer's Send goes quiet meanwhile). */
+	onOpenChange?(open: boolean): void
 }) {
 	const [open, setOpen] = useState(false)
+	useEffect(() => {
+		if (!open) return
+		onOpenChange?.(true)
+		return () => onOpenChange?.(false)
+	}, [open, onOpenChange])
 	const [text, setText] = useState('')
 	const [busy, setBusy] = useState(false)
 	const [problem, setProblem] = useState<string | null>(null)
@@ -266,6 +274,7 @@ function QuestionList({
 	now,
 	mod,
 	onAnswer,
+	onAnswerOpen,
 	links,
 }: {
 	questions: readonly TopicQuestion[]
@@ -273,6 +282,7 @@ function QuestionList({
 	mod: 'cmd' | 'ctrl'
 	links: TopicLinks
 	onAnswer?(question: TopicQuestion, text: string): Promise<string | null>
+	onAnswerOpen?(open: boolean): void
 }) {
 	return (
 		<ol className="topics-questions">
@@ -295,7 +305,12 @@ function QuestionList({
 						{onAnswer ? (
 							<>
 								{' · '}
-								<AnswerField question={question} mod={mod} onAnswer={text => onAnswer(question, text)} />
+								<AnswerField
+									question={question}
+									mod={mod}
+									onAnswer={text => onAnswer(question, text)}
+									onOpenChange={onAnswerOpen}
+								/>
 							</>
 						) : null}
 					</span>
@@ -608,6 +623,12 @@ function TopicPage({
 	const [pending, setPending] = useState<TopicStatus | 'snooze' | null>(null)
 	const [statusProblem, setStatusProblem] = useState<string | null>(null)
 	const changing = useRef(false)
+	// Answer fields open on this page: while one is, it holds the page's one filled action (§3.1).
+	const [openAnswers, setOpenAnswers] = useState(0)
+	const answerOpen = useCallback(
+		(opened: boolean) => setOpenAnswers(count => Math.max(0, count + (opened ? 1 : -1))),
+		[],
+	)
 	// One change at a time, sent as from the status on screen (main and the daemon refuse a moved topic).
 	const setStatus = async (to: TopicStatus | { until: string | null }) => {
 		const snooze = typeof to === 'object'
@@ -641,7 +662,9 @@ function TopicPage({
 		await load()
 		return null
 	}
-	const composer = <TopicComposer slug={slug} place={composerPlace} mod={mod} onWrite={write} />
+	const composer = (
+		<TopicComposer slug={slug} place={composerPlace} mod={mod} primary={openAnswers === 0} onWrite={write} />
+	)
 	const open = useCallback(
 		(url: string) => {
 			void service.open(url)
@@ -661,7 +684,14 @@ function TopicPage({
 	const forYouSection =
 		forYou.length > 0 ? (
 			<Section key="for-you" title="For you" count={forYou.length} className="topics-for-you">
-				<QuestionList questions={forYou} now={now} mod={mod} onAnswer={answer} links={links} />
+				<QuestionList
+					questions={forYou}
+					now={now}
+					mod={mod}
+					onAnswer={answer}
+					onAnswerOpen={answerOpen}
+					links={links}
+				/>
 			</Section>
 		) : null
 	const referencesSection =

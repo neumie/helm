@@ -1043,7 +1043,7 @@ a.topics-question-links-label:focus-visible {
 
 .topics-composer-input {
 	min-height: calc(40px * var(--ui-scale));
-	max-height: calc(240px * var(--ui-scale));
+	max-height: calc(256px * var(--ui-scale)); /* twelve 20px lines, the most a decision keeps, plus padding */
 	padding: 8px 10px;
 	border: none;
 	border-radius: var(--radius-sm);

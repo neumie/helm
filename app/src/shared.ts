@@ -510,6 +510,20 @@ export const TOPICS_IPC = {
 
 /** The longest note or decision Jakub writes on a topic (the daemon's TOPIC_LIMITS eventText and decision). */
 export const TOPIC_WRITE_MAX = 1_000
+/** Lines a note / a decision keeps (TOPIC_LIMITS eventLines / decisionLines); the daemon cuts the rest with "…". */
+export const TOPIC_WRITE_LINES = { note: 20, decision: 12 } as const
+
+/** Lines the daemon counts (store cleanMultiline): runs of blank lines are one, leading and trailing ones none. */
+export function topicWriteLines(text: string): number {
+	const lines: string[] = []
+	for (const raw of text.replace(/\r\n|[\r\u2028\u2029]/g, '\n').split('\n')) {
+		const line = raw.trimEnd()
+		if (line === '' && (lines.length === 0 || lines.at(-1) === '')) continue
+		lines.push(line)
+	}
+	while (lines.at(-1) === '') lines.pop()
+	return lines.length
+}
 
 /** How Jakub's entry from the topic page is recorded. */
 export type TopicWriteAs = 'note' | 'decision'

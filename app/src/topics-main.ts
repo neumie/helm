@@ -6,7 +6,15 @@
 // browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
 
 import { parseExternalHttpUrl } from './external-url'
-import { TOPICS_IPC, TOPIC_WRITE_MAX, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
+import {
+	TOPICS_IPC,
+	TOPIC_WRITE_LINES,
+	TOPIC_WRITE_MAX,
+	type TopicWriteAs,
+	type TopicWriteResult,
+	type TopicsBridgeState,
+	topicWriteLines,
+} from './shared'
 import type {
 	HelmResult,
 	TopicDecision,
@@ -202,6 +210,9 @@ export class TopicsMain {
 		if (as !== 'note' && as !== 'decision') return { error: 'Not a note or a decision.', status: 400 }
 		if (typeof text !== 'string' || text.trim() === '') return { error: 'Nothing written.', status: 400 }
 		if (text.trim().length > TOPIC_WRITE_MAX) return { error: `At most ${TOPIC_WRITE_MAX} characters.`, status: 400 }
+		// The daemon would cut longer text with "…" without saying so: refuse it here instead.
+		if (topicWriteLines(text) > TOPIC_WRITE_LINES[as])
+			return { error: `A ${as} keeps at most ${TOPIC_WRITE_LINES[as]} lines.`, status: 400 }
 		const kind: TopicWriteAs = as
 		const result: HelmResult<TopicWriteResult> =
 			kind === 'note'

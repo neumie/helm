@@ -178,7 +178,14 @@ test("Jakub's own note or decision is checked first, sent to the daemon's log or
 	assert.equal((await main.write('udrzba', '  \n ', 'note')).status, 400)
 	assert.equal((await main.write('udrzba', 42, 'note')).status, 400)
 	assert.equal((await main.write('udrzba', 'x'.repeat(1001), 'decision')).status, 400)
+	// Lines the daemon would cut with "…": 21 for a note, 13 for a decision (blank runs count once).
+	const lines = (n: number) => Array.from({ length: n }, (_, i) => `řádek ${i}`).join('\n\n\n')
+	assert.equal((await main.write('udrzba', lines(11), 'note')).status, 400)
+	assert.equal((await main.write('udrzba', lines(7), 'decision')).status, 400)
 	assert.equal(calls.length, 0)
+	assert.ok((await main.write('udrzba', lines(10), 'note')).data)
+	assert.ok((await main.write('udrzba', lines(6), 'decision')).data)
+	calls.length = 0
 	const note = await main.write('udrzba', '  Mergni #1049, majory v lednu.  ', 'note')
 	assert.deepEqual(note.data, { as: 'note', event: { id: 7, kind: 'note' } })
 	assert.deepEqual(calls[0], {
