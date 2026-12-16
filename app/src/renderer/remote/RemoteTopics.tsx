@@ -12,6 +12,7 @@ import {
 	TOPIC_WRITE_COUNT_FROM,
 	TOPIC_WRITE_MAX,
 	type TopicWriteKind,
+	topicWriteLength,
 	topicWriteRefusal,
 } from '../../../../src/topics/write-rules.js'
 import { Btn } from '../button.js'
@@ -447,6 +448,7 @@ function TopicWriter({
 	if (!state.canAnswer) return null
 	const trimmed = text.trim()
 	const refusal = (as: TopicWriteKind) => topicWriteRefusal(trimmed, as)
+	const length = topicWriteLength(trimmed)
 	const send = (as: TopicWriteKind) => {
 		if (blocked || refusal(as) !== null) return
 		void controller.write(topic.slug, text, as)
@@ -463,9 +465,9 @@ function TopicWriter({
 			<output>{settled ? settled.message : ''}</output>
 			{settled ? null : refused ? (
 				<span>{refused}</span>
-			) : trimmed.length >= TOPIC_WRITE_COUNT_FROM ? (
+			) : length >= TOPIC_WRITE_COUNT_FROM ? (
 				<span>
-					{trimmed.length} / {TOPIC_WRITE_MAX}
+					{length} / {TOPIC_WRITE_MAX}
 				</span>
 			) : null}
 		</div>

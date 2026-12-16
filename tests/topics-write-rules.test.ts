@@ -12,6 +12,7 @@ import {
 	TOPIC_WRITE_LINES,
 	TOPIC_WRITE_MAX,
 	isTopicWriteKind,
+	topicWriteLength,
 	topicWriteLines,
 	topicWriteRefusal,
 } from '../src/topics/write-rules.js'
@@ -39,6 +40,10 @@ test('lines: blank runs count once, leading and trailing blank lines not at all,
 test('refusal: nothing, characters, lines per kind', () => {
 	assert.equal(topicWriteRefusal('', 'note'), '')
 	assert.equal(topicWriteRefusal('\u200e\u0007', 'note'), '')
+	// What the store bounds: spaces behind a leading mark count, trailing spaces and blank runs do not.
+	assert.equal(topicWriteRefusal(`\u200e  ${'a'.repeat(999)}`, 'note'), 'At most 1000 characters.')
+	assert.equal(topicWriteRefusal(`${'a'.repeat(500)}   \n\n\n\n${'b'.repeat(498)}`, 'note'), null)
+	assert.equal(topicWriteLength('a  \r\n\r\n\r\nb\u200e'), 4)
 	assert.equal(topicWriteRefusal('x'.repeat(1000), 'decision'), null)
 	assert.equal(topicWriteRefusal('x'.repeat(1001), 'note'), 'At most 1000 characters.')
 	const thirteen = Array.from({ length: 13 }, (_, i) => `- ${i}`).join('\n')
@@ -76,7 +81,9 @@ function* texts(): Generator<string> {
 				][shape] ?? '',
 			)
 		}
-		const text = parts.join(['\r\n', '\n', '\u2028', '\r'][next(4)] ?? '\n').trim()
+		// A leading mark keeps the spaces after it past trim(); the store still counts them.
+		const lead = next(5) === 0 ? `\u200e${' '.repeat(1 + next(3))}` : ''
+		const text = (lead + parts.join(['\r\n', '\n', '\u2028', '\r'][next(4)] ?? '\n')).trim()
 		if (text !== '') yield text
 	}
 }

@@ -15,6 +15,7 @@ import {
 	TOPIC_WRITE_RECEIPT,
 	TOPIC_WRITE_UNCONFIRMED,
 	type TopicWriteKind,
+	topicWriteLength,
 	topicWriteRefusal,
 } from '../../../../src/topics/write-rules.js'
 import { Btn } from '../button'
@@ -111,6 +112,8 @@ export function TopicComposer({
 	}, [busy])
 	const trimmed = text.trim()
 	const refusal = (as: TopicWriteKind) => topicWriteRefusal(trimmed, as)
+	// The count the refusal uses: characters the store keeps, not the raw field.
+	const length = topicWriteLength(trimmed)
 	const blocked = busy !== null || unknown
 	const send = async (as: TopicWriteKind) => {
 		if (flights.has(slug) || outcomes.get(slug)?.status === 'unknown' || refusal(as) !== null) return
@@ -186,9 +189,9 @@ export function TopicComposer({
 					</span>
 				) : refused ? (
 					<span className={refusal('note') ? 'topics-answer-problem' : 'topics-dim'}>{refused}</span>
-				) : trimmed.length >= TOPIC_WRITE_COUNT_FROM ? (
+				) : length >= TOPIC_WRITE_COUNT_FROM ? (
 					<span className="topics-dim">
-						{trimmed.length} / {TOPIC_WRITE_MAX}
+						{length} / {TOPIC_WRITE_MAX}
 					</span>
 				) : (
 					<span className="topics-dim">{keys} send</span>

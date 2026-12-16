@@ -201,6 +201,10 @@ test("Jakub's own note or decision is checked first, sent to the daemon's log or
 		calls.find(call => call.path === '/topics/udrzba/decisions'),
 		{ method: 'POST', path: '/topics/udrzba/decisions', body: { text: 'Majory až v lednu', by: 'Jakub' } },
 	)
+	// Main sends what the store keeps: 1005 raw characters of which the store keeps 1000 pass the daemon's own max too.
+	calls.length = 0
+	assert.ok((await main.write('udrzba', `${'a'.repeat(500)}   \n\n\n\n${'b'.repeat(498)}\u200e`, 'note')).data)
+	assert.equal((calls[0]?.body as { text: string }).text, `${'a'.repeat(500)}\n\n${'b'.repeat(498)}`)
 	const failing = harness({ fail: true })
 	// No answer from the daemon: it may be recorded, so the field never sends it again by itself.
 	assert.deepEqual(await failing.main.write('udrzba', 'Mergni to', 'note'), { error: TOPIC_WRITE_UNCONFIRMED })

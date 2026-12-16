@@ -5,7 +5,12 @@
 // happen; the dispatcher wakes on its live event), closes/pauses/reopens a topic as his, and opens a topic's links in the
 // browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
 
-import { TOPIC_WRITE_UNCONFIRMED, isTopicWriteKind, topicWriteRefusal } from '../../src/topics/write-rules'
+import {
+	TOPIC_WRITE_UNCONFIRMED,
+	isTopicWriteKind,
+	topicKeptText,
+	topicWriteRefusal,
+} from '../../src/topics/write-rules'
 import { parseExternalHttpUrl } from './external-url'
 import { TOPICS_IPC, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
 import type {
@@ -202,10 +207,12 @@ export class TopicsMain {
 		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
 		if (!isTopicWriteKind(as)) return { error: 'Not a note or a decision.', status: 400 }
 		if (typeof text !== 'string') return { error: 'Nothing written.', status: 400 }
-		const trimmed = text.trim()
-		// The daemon would cut longer text with "…" without saying so: refuse it here instead.
-		const refused = topicWriteRefusal(trimmed, as)
+		// The daemon would cut longer text with "…" without saying so: refuse it here instead. What goes is the text the
+		// store keeps (marks, controls, trailing spaces and blank runs already folded), so the daemon's own length check
+		// sees what the refusal measured.
+		const refused = topicWriteRefusal(text, as)
 		if (refused !== null) return { error: refused || 'Nothing written.', status: 400 }
+		const trimmed = topicKeptText(text).trim()
 		const kind: TopicWriteAs = as
 		// `by: 'Jakub'`: the control token makes the daemon write it as Jakub; without the token the daemon refuses the
 		// name (400) instead of recording Jakub's words under the default author.

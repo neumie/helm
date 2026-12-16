@@ -56,14 +56,20 @@ export function topicKeptLines(text: string): string[] {
 	return kept
 }
 
+/** The text the store bounds (before its final trim): what Helm measures and what main sends. */
+export const topicKeptText = (text: string): string => topicKeptLines(text).join('\n')
+
+/** Characters the store counts against TOPIC_WRITE_MAX: what the field's count shows. */
+export const topicWriteLength = (text: string): number => topicKeptText(text).length
+
 /** Lines as the store counts them. */
 export const topicWriteLines = (text: string): number => topicKeptLines(text).length
 
-/** Why `as` cannot take this (already trimmed) text: '' = nothing written yet, null = it can go. */
-export function topicWriteRefusal(trimmed: string, as: TopicWriteKind): string | null {
-	const kept = topicKeptLines(trimmed)
-	const keptText = kept.join('\n').trim()
-	if (keptText === '') return ''
+/** Why `as` cannot take this text: '' = nothing written yet, null = it can go. */
+export function topicWriteRefusal(text: string, as: TopicWriteKind): string | null {
+	const kept = topicKeptLines(text)
+	const keptText = kept.join('\n')
+	if (keptText.trim() === '') return ''
 	if (keptText.length > TOPIC_WRITE_MAX) return `At most ${TOPIC_WRITE_MAX} characters.`
 	if (kept.length > TOPIC_WRITE_LINES[as]) return `A ${as} keeps at most ${TOPIC_WRITE_LINES[as]} lines.`
 	return null
