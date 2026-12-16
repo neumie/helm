@@ -37,6 +37,8 @@ import { createSpawner } from './spawner/registry.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { TopicSnoozeWaker } from './topics/snooze-waker.js'
+import { TopicTerminalAnswers } from './topics/terminal-answers.js'
+import { createTerminalPromptReader } from './topics/terminal-prompt-reader.js'
 import { scrubAgentSessionEnv } from './util/agent-session-env.js'
 import { log } from './util/logger.js'
 
@@ -132,6 +134,10 @@ async function main() {
 	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
 	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
 	const topicSnoozeWaker = new TopicSnoozeWaker(() => db.topics, { onWoken: () => topicsMirror.changed() })
+	// A question bound to an agent's terminal closes when Jakub answers that agent there (terminal-answers.ts).
+	const topicTerminalAnswers = new TopicTerminalAnswers(db, createTerminalPromptReader(), {
+		onAnswered: () => topicsMirror.changed(),
+	})
 	// Answers to Topic questions bound to an Okena terminal are typed into it (docs/live-events.md).
 	const okena = new OkenaClient()
 	const topicAnswerDelivery = new TopicAnswerDelivery({
@@ -257,6 +263,7 @@ async function main() {
 	topicsMirror.start()
 	topicSnoozeWaker.start()
 	topicAnswerDelivery.start()
+	topicTerminalAnswers.start()
 
 	// Graceful shutdown. Enricher/Drainer/HTTP do not yet expose a complete
 	// admission-and-drain contract, so SQLite deliberately remains open until
@@ -280,6 +287,7 @@ async function main() {
 				topicsObserver.stop(),
 				topicsMirror.stop(),
 				topicAnswerDelivery.stop(),
+				topicTerminalAnswers.stop(),
 			])
 			process.exit(0)
 		})()

@@ -4,7 +4,7 @@
 // one-line fields lose controls and bidi marks, multi-line ones keep line breaks only.
 import type Database from 'better-sqlite3'
 import { boundText, oneLine } from '../agent-dock/text.js'
-import { type LiveEventKind, authorKey } from '../events/contract.js'
+import { LIVE_EVENT_JAKUB, type LiveEventKind, authorKey } from '../events/contract.js'
 import type { LiveEventInput, LiveEventStore } from '../events/store.js'
 import { signalAskLinkUrl } from '../signals/contract.js'
 import {
@@ -345,6 +345,25 @@ export interface TopicObservation {
 	at: string
 	/** Stable per observed change; the same key never writes a second row. */
 	dedupeKey: string
+}
+
+/** Appended to an answer Jakub gave by prompting the asking agent directly (TopicTerminalAnswers). */
+export const TOPIC_TERMINAL_ANSWER_NOTE = '(Answered directly in the agent’s terminal.)'
+/** Jakub's prompt as such an answer: clipped so the answer and its note fit one history row. */
+const TERMINAL_ANSWER_TEXT = 900
+const TERMINAL_ANSWER_LINES = 16
+/** Open terminal-bound questions looked at per check. */
+const TERMINAL_QUESTIONS_MAX = 200
+
+/** An open question for Jakub bound to an Okena terminal. */
+export interface TerminalQuestion {
+	id: number
+	topicId: number
+	/** Lowercase Okena terminal id. */
+	terminal: string
+	/** The asking agent's Claude session (`--deliver`), null when not recorded: only that session answers it. */
+	session: string | null
+	askedAt: string
 }
 
 /** An answer (or drop) waiting to be typed into the asking agent's terminal. */
@@ -739,6 +758,65 @@ export class TopicStore {
 		})
 	}
 
+	/**
+	 * Open questions for Jakub bound to an Okena terminal (`helm topic ask --terminal`/`--deliver`) on topics not
+	 * closed, newest first (questions of a pane long gone never crowd out live ones): TopicTerminalAnswers closes
+	 * them when Jakub answers in that terminal.
+	 */
+	openTerminalQuestions(): TerminalQuestion[] {
+		const rows = this.db
+			.prepare(
+				`SELECT q.id, q.topic_id, q.terminal, q.terminal_session, q.asked_at
+				 FROM topic_questions q JOIN topics t ON t.id = q.topic_id
+				 WHERE q.state = 'open' AND q.for_whom = 'jakub' AND q.terminal IS NOT NULL AND t.status <> 'done'
+				 ORDER BY q.asked_at DESC, q.id DESC LIMIT ?`,
+			)
+			.all(TERMINAL_QUESTIONS_MAX) as {
+			id: number
+			topic_id: number
+			terminal: string
+			terminal_session: string | null
+			asked_at: string
+		}[]
+		return rows.map(row => ({
+			id: row.id,
+			topicId: row.topic_id,
+			terminal: row.terminal,
+			session: row.terminal_session,
+			askedAt: row.asked_at,
+		}))
+	}
+
+	/**
+	 * Jakub answered an open question bound to a terminal by prompting that agent directly (TopicTerminalAnswers):
+	 * answered as Jakub with his prompt (clipped) plus TOPIC_TERMINAL_ANSWER_NOTE, at the prompt's time, and
+	 * never delivered back (the agent already has the prompt). Null when it is no longer open, not bound to that
+	 * terminal, or the prompt is not later than the question.
+	 */
+	answerFromTerminal(id: number, terminal: string, prompt: string, promptAt: Date, now: Date): TopicQuestion | null {
+		const body = cleanMultiline(prompt, TERMINAL_ANSWER_TEXT, TERMINAL_ANSWER_LINES)
+		if (body === '') return null
+		const answer = `${body}\n\n${TOPIC_TERMINAL_ANSWER_NOTE}`
+		// The prompt's own time places it in the history; never in the future.
+		const at = new Date(Math.min(promptAt.getTime(), now.getTime())).toISOString()
+		return this.transaction(() => {
+			const row = this.db.prepare('SELECT * FROM topic_questions WHERE id = ?').get(id) as QuestionRow | undefined
+			if (!row || row.state !== 'open' || row.for_whom !== 'jakub') return null
+			if (!row.terminal || row.terminal !== terminal.toLowerCase()) return null
+			if (!(Date.parse(row.asked_at) < promptAt.getTime())) return null
+			this.db
+				.prepare(
+					`UPDATE topic_questions SET state = 'answered', answer = ?, resolved_at = ?, resolved_by = ? WHERE id = ?`,
+				)
+				.run(answer, at, LIVE_EVENT_JAKUB, id)
+			this.insertEvent(row.topic_id, 'answer', answer, LIVE_EVENT_JAKUB, at, row.text)
+			// The topic changed now (a catch-up may find an older prompt): never move updated_at back.
+			this.touch(row.topic_id, now.toISOString())
+			this.resolved(row, 'topic.answer', answer, LIVE_EVENT_JAKUB, at, { via: 'terminal' })
+			return toQuestion(this.requireQuestion(id))
+		})
+	}
+
 	/** Drop an open question (no longer relevant). Already dropped changes nothing. */
 	drop(id: number, reason: string | undefined, by: string | undefined, now: Date): TopicQuestion {
 		const at = now.toISOString()
@@ -1003,9 +1081,21 @@ export class TopicStore {
 	 * After a question was answered or dropped: the live event, and when it is bound to a terminal and
 	 * someone other than its asker resolved it, a pending delivery (TopicAnswerDelivery types it in).
 	 */
-	private resolved(row: QuestionRow, kind: 'topic.answer' | 'topic.drop', text: string, who: string, at: string): void {
+	private resolved(
+		row: QuestionRow,
+		kind: 'topic.answer' | 'topic.drop',
+		text: string,
+		who: string,
+		at: string,
+		options: { via?: 'terminal' } = {},
+	): void {
 		const topic = this.requireRow(row.topic_id)
-		const deliver = row.terminal !== null && row.terminal !== undefined && authorKey(who) !== authorKey(row.asked_by)
+		// Answered in the asking agent's own terminal: it already has the answer, nothing to type in.
+		const deliver =
+			options.via !== 'terminal' &&
+			row.terminal !== null &&
+			row.terminal !== undefined &&
+			authorKey(who) !== authorKey(row.asked_by)
 		if (deliver)
 			this.db
 				.prepare(
@@ -1020,7 +1110,13 @@ export class TopicStore {
 			text,
 			question: row.id,
 			terminal: row.terminal ?? null,
-			detail: { question: gist(row.text), askedBy: row.asked_by, for: row.for_whom, deliver },
+			detail: {
+				question: gist(row.text),
+				askedBy: row.asked_by,
+				for: row.for_whom,
+				deliver,
+				...(options.via ? { via: options.via } : {}),
+			},
 		})
 	}
 

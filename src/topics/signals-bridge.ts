@@ -91,10 +91,20 @@ export function answerQuestionFromSignal(db: DB, thread: SignalThread, now: Date
 	return answered
 }
 
-/** After a Topic question was answered or dropped: close its Signals ask, if still open. */
-export function closeQuestionAsk(db: DB, question: TopicQuestion, now: Date, by: 'jakub' | 'agent'): void {
+/**
+ * After a Topic question was answered or dropped: close its Signals ask, if still open. `note` replaces the
+ * default closed reason (an answer given in the asking agent's terminal closes it as answered there).
+ */
+export function closeQuestionAsk(
+	db: DB,
+	question: TopicQuestion,
+	now: Date,
+	by: 'jakub' | 'agent',
+	note?: string,
+): void {
 	if (question.signalId === null) return
 	const thread = db.signals.get(question.signalId)
 	if (!thread || thread.state === 'done') return
-	db.signals.done(thread.id, question.state === 'dropped' ? TOPIC_ASK_DROPPED_NOTE : TOPIC_ASK_ANSWERED_NOTE, now, by)
+	const reason = note ?? (question.state === 'dropped' ? TOPIC_ASK_DROPPED_NOTE : TOPIC_ASK_ANSWERED_NOTE)
+	db.signals.done(thread.id, reason, now, by)
 }

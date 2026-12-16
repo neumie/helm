@@ -188,6 +188,10 @@ async function readProcesses(pids: readonly number[]): Promise<Map<number, Proce
 export interface ClaudeTerminalReader {
 	/** The last message of the Claude agent running in this Okena terminal; null when none can be read. */
 	lastMessage(terminalId: string): Promise<string | null>
+	/** The interactive Claude session running in this Okena terminal now (id compared case-insensitively). */
+	session(terminalId: string): Promise<ClaudeSessionFile | null>
+	/** The Claude config dirs it reads. */
+	readonly roots: readonly string[]
 }
 
 /** Reads Claude Code's own session registry and transcripts (default config dirs unless `roots`). */
@@ -212,7 +216,17 @@ export function createClaudeTerminalReader(
 		cached = { at: now(), map: built }
 		return built
 	}
+	const sessionOf = async (terminalId: string): Promise<ClaudeSessionFile | null> => {
+		const sessions = await map()
+		const exact = sessions.get(terminalId)
+		if (exact) return exact
+		const wanted = terminalId.toLowerCase()
+		for (const [terminal, session] of sessions) if (terminal.toLowerCase() === wanted) return session
+		return null
+	}
 	return {
+		roots,
+		session: sessionOf,
 		async lastMessage(terminalId) {
 			const session = (await map()).get(terminalId)
 			if (!session) return null
