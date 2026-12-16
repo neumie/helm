@@ -8,6 +8,12 @@
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
 import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
+import {
+	TOPIC_WRITE_COUNT_FROM,
+	TOPIC_WRITE_MAX,
+	type TopicWriteKind,
+	topicWriteRefusal,
+} from '../../../../src/topics/write-rules.js'
 import { Btn } from '../button.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/TopicAgent.js'
@@ -43,6 +49,7 @@ import {
 	topicAnswerKey,
 	topicClock,
 	topicDay,
+	topicWriteKey,
 } from './topics-controller.js'
 
 /**
@@ -296,11 +303,14 @@ function Answer({
 	questionId,
 	state,
 	controller,
+	onOpenChange,
 }: {
 	topic: RemoteTopicDetail
 	questionId: number
 	state: RemoteTopicsState
 	controller: RemoteTopicsController
+	/** Tells the page an answer field holds the page's primary action (Jakub's own field's Send goes quiet). */
+	onOpenChange?(open: boolean): void
 }) {
 	const key = topicAnswerKey(topic.slug, questionId)
 	const [opened, setOpened] = useState(() => controller.draft(key) !== '')
@@ -313,6 +323,12 @@ function Answer({
 	useLayoutEffect(() => {
 		if (opened) field.current?.focus({ preventScroll: false })
 	}, [opened])
+	const shown = opened && state.canAnswer
+	useEffect(() => {
+		if (!shown) return
+		onOpenChange?.(true)
+		return () => onOpenChange?.(false)
+	}, [shown, onOpenChange])
 	if (!state.canAnswer) return null
 	// Not confirmed is never retried by itself: once Jakub has checked the topic he may answer again.
 	const checkedAgain =
@@ -390,6 +406,107 @@ function Answer({
 }
 
 /**
+ * Jakub's own field on the topic page, under the state and Next (§9 ruling 143), as the desktop's: what should
+ * happen, sent as his history note (`topic.note`) or saved as his decision (`topic.decision`). The draft stays per
+ * topic in the controller until the text that went is recorded; text the daemon would cut is refused here, a refusal
+ * keeps the text and says why, a not-confirmed write is never sent again until Jakub checks the history.
+ */
+function TopicWriter({
+	topic,
+	state,
+	controller,
+	primary,
+}: {
+	topic: RemoteTopicDetail
+	state: RemoteTopicsState
+	controller: RemoteTopicsController
+	primary: boolean
+}) {
+	const key = topicWriteKey(topic.slug)
+	const [text, setText] = useState(() => controller.draft(key))
+	const field = useRef<HTMLTextAreaElement>(null)
+	const write = state.writes.get(topic.slug)
+	const sending = write?.status === 'sending'
+	const blocked = sending || write?.status === 'unknown'
+	// The recorded text leaves the field; an edit made while sending stays.
+	useEffect(() => {
+		if (write?.status === 'sent') setText(controller.draft(key))
+	}, [write?.status, controller, key])
+	if (!state.canAnswer) return null
+	const trimmed = text.trim()
+	const refusal = (as: TopicWriteKind) => topicWriteRefusal(trimmed, as)
+	const send = (as: TopicWriteKind) => {
+		if (blocked || refusal(as) !== null) return
+		void controller.write(topic.slug, text, as)
+	}
+	const refused = refusal('note') || refusal('decision')
+	const note =
+		write && write.status !== 'sending' ? (
+			<output className="remote-topic-answer-note" data-status={write.status}>
+				{write.message}
+			</output>
+		) : refused ? (
+			<span className="remote-topic-answer-note" data-status={refusal('note') ? 'failed' : undefined}>
+				{refused}
+			</span>
+		) : trimmed.length >= TOPIC_WRITE_COUNT_FROM ? (
+			<span className="remote-topic-answer-note">
+				{trimmed.length} / {TOPIC_WRITE_MAX}
+			</span>
+		) : null
+	return (
+		<section className="remote-topic-writer" aria-label="What should happen">
+			<textarea
+				ref={field}
+				rows={2}
+				aria-label="What should happen"
+				placeholder="What should happen next…"
+				value={text}
+				readOnly={sending}
+				aria-busy={sending}
+				onChange={event => {
+					setText(event.target.value)
+					controller.setDraft(key, event.target.value)
+					if (write && write.status !== 'sending' && write.status !== 'unknown') controller.clearWrite(topic.slug)
+				}}
+				onKeyDown={event => {
+					if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+						event.preventDefault()
+						send('note')
+					}
+				}}
+			/>
+			<div className="remote-topic-answer-actions">
+				{note}
+				{write?.status === 'unknown' ? (
+					<Btn tone="quiet" sm onClick={() => controller.clearWrite(topic.slug)}>
+						Checked
+					</Btn>
+				) : null}
+				<Btn
+					tone="quiet"
+					sm
+					busy={sending && write?.as === 'decision'}
+					disabled={blocked || refusal('decision') !== null}
+					onClick={() => send('decision')}
+				>
+					Save as decision
+				</Btn>
+				<Btn
+					tone={primary ? 'primary' : 'quiet'}
+					sm
+					busy={sending && write?.as === 'note'}
+					disabled={blocked || refusal('note') !== null}
+					onClick={() => send('note')}
+				>
+					Send
+				</Btn>
+			</div>
+		</section>
+	)
+}
+
+/**
  * A worktree's Okena column in the tile's words (§9 ruling 133): `You` while it sits in Human, `Agent` with the
  * ActivityIndicator while its agent works; other columns by name. The Okena column is the tooltip.
  */
@@ -462,6 +579,9 @@ function Overview({
 	// The topic's web references (older daemons send none): material to read before answering, the
 	// section after For you on the phone (D33 C, §9 ruling 132; the desktop puts it first beside the history).
 	const references = questionReferenceItems(topic.references)
+	// An open answer field holds the page's one primary action; Jakub's own field's Send is quiet meanwhile.
+	const [openAnswers, setOpenAnswers] = useState(0)
+	const answerOpen = useCallback((open: boolean) => setOpenAnswers(count => Math.max(0, count + (open ? 1 : -1))), [])
 	return (
 		<>
 			{topic.state && <TopicState text={topic.state} className={MD} links="anchor" compactToggle={false} />}
@@ -483,6 +603,7 @@ function Overview({
 					)}
 				</dl>
 			)}
+			<TopicWriter topic={topic} state={state} controller={controller} primary={openAnswers === 0} />
 			{forYou.length > 0 && (
 				<section className="remote-topic-block" aria-label="For you">
 					<h3 className="remote-section-heading">
@@ -507,7 +628,13 @@ function Overview({
 									{question.askedBy} · {topicAge(question.askedAt, now)}
 									{question.source ? ` · ${question.source}` : ''}
 								</p>
-								<Answer topic={topic} questionId={question.id} state={state} controller={controller} />
+								<Answer
+									topic={topic}
+									questionId={question.id}
+									state={state}
+									controller={controller}
+									onOpenChange={answerOpen}
+								/>
 							</li>
 						))}
 					</ul>

@@ -2834,6 +2834,30 @@ a.remote-topic-question-links-label::after {
 .remote-topic-live a {
 	color: var(--accent);
 }
+/* Jakub's own field under the state and Next (§9 ruling 143): the answer field's well, two lines at rest. */
+.remote-topic-writer {
+	margin-top: 12px;
+	display: grid;
+	gap: 8px;
+}
+.remote-topic-writer textarea {
+	width: 100%;
+	min-height: 64px;
+	max-height: 40dvh;
+	padding: 10px 12px;
+	border: 0;
+	border-radius: var(--radius-touch);
+	background: var(--fill-subtle);
+	color: var(--text-0);
+	font-family: inherit;
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.45;
+	field-sizing: content;
+	resize: none;
+}
+.remote-topic-writer textarea::placeholder {
+	color: var(--text-2);
+}
 .remote-topic-answer-row {
 	margin-top: 8px;
 	display: flex;

@@ -9,7 +9,12 @@ import type { Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { z } from 'zod'
 import type { DB } from '../../db/client.js'
-import { TOPICS_REQUEST_BYTES, daemonTopicAnswerSchema, daemonTopicStatusSchema } from '../../remote/topics-protocol.js'
+import {
+	TOPICS_REQUEST_BYTES,
+	daemonTopicAnswerSchema,
+	daemonTopicStatusSchema,
+	daemonTopicWriteSchema,
+} from '../../remote/topics-protocol.js'
 import {
 	EMPTY_TOPIC_LIVE,
 	TOPIC_SLUG,
@@ -277,6 +282,28 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			)
 			changed(updated.slug)
 			const projected = remoteDetail(updated, at)
+			return projected ? c.json({ data: { topic: projected } }) : c.json({ error: 'Topic not found' }, 404)
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// The phone is Jakub: what he writes on the topic page himself (§9 ruling 143) is recorded as his, a history note
+	// (`topic.note`) or a decision (`topic.decision`); the dispatcher wakes on either. Text the store would cut is
+	// refused by the schema (400), never cut.
+	routes.post('/remote/:slug/write', remoteBody, async c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const parsed = await parseBody(c, daemonTopicWriteSchema)
+		if ('error' in parsed) return parsed.error
+		const topic = remoteTopic(c.req.param('slug'))
+		if (!topic) return c.json({ error: 'Topic not found' }, 404)
+		try {
+			const at = now()
+			if (parsed.data.as === 'note') store().log(topic.id, { text: parsed.data.text, kind: 'note', by: 'Jakub' }, at)
+			else store().decide(topic.id, { text: parsed.data.text, by: 'Jakub' }, at)
+			changed(topic.slug)
+			const projected = remoteDetail(store().require(topic.id), at)
 			return projected ? c.json({ data: { topic: projected } }) : c.json({ error: 'Topic not found' }, 404)
 		} catch (err) {
 			return failure(c, err)

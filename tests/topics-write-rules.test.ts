@@ -1,0 +1,89 @@
+// Jakub's own note / decision on a topic page (src/topics/write-rules.ts, §9 ruling 143): Helm refuses before the
+// daemon would cut. These numbers must stay the store's TOPIC_LIMITS, and the line count the store's: for any text
+// the field lets through, the stored text is never cut with "…"; for any it refuses on lines, the store would cut.
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { DB } from '../src/db/client.js'
+import { TOPIC_LIMITS } from '../src/topics/contract.js'
+import {
+	TOPIC_WRITE_LINES,
+	TOPIC_WRITE_MAX,
+	isTopicWriteKind,
+	topicWriteLines,
+	topicWriteRefusal,
+} from '../src/topics/write-rules.js'
+
+const T0 = new Date('2026-12-16T09:00:00.000Z')
+
+test('the limits are the store limits', () => {
+	assert.equal(TOPIC_WRITE_MAX, TOPIC_LIMITS.eventText)
+	assert.equal(TOPIC_WRITE_MAX, TOPIC_LIMITS.decision)
+	assert.equal(TOPIC_WRITE_LINES.note, TOPIC_LIMITS.eventLines)
+	assert.equal(TOPIC_WRITE_LINES.decision, TOPIC_LIMITS.decisionLines)
+})
+
+test('lines: blank runs count once, leading and trailing blank lines not at all, CRLF and LS are breaks', () => {
+	assert.equal(topicWriteLines(''), 0)
+	assert.equal(topicWriteLines('a'), 1)
+	assert.equal(topicWriteLines('\n\na\n\n\n\nb\n\n'), 3)
+	assert.equal(topicWriteLines('a\r\nb\rc d e'), 5)
+	assert.equal(topicWriteLines('a  \n   \nb'), 3)
+})
+
+test('refusal: nothing, characters, lines per kind', () => {
+	assert.equal(topicWriteRefusal('', 'note'), '')
+	assert.equal(topicWriteRefusal('x'.repeat(1000), 'decision'), null)
+	assert.equal(topicWriteRefusal('x'.repeat(1001), 'note'), 'At most 1000 characters.')
+	const thirteen = Array.from({ length: 13 }, (_, i) => `- ${i}`).join('\n')
+	assert.equal(topicWriteRefusal(thirteen, 'note'), null)
+	assert.equal(topicWriteRefusal(thirteen, 'decision'), 'A decision keeps at most 12 lines.')
+	assert.ok(isTopicWriteKind('note') && isTopicWriteKind('decision'))
+	assert.ok(!isTopicWriteKind('answer') && !isTopicWriteKind(undefined))
+})
+
+/** Deterministic texts with runs of blank lines, CRLF, trailing spaces and long lines. */
+function* texts(): Generator<string> {
+	let seed = 7
+	const next = (n: number) => {
+		seed = (seed * 1103515245 + 12345) % 2 ** 31
+		return seed % n
+	}
+	for (let i = 0; i < 400; i += 1) {
+		const parts: string[] = []
+		const count = 1 + next(30)
+		for (let j = 0; j < count; j += 1) {
+			const shape = next(6)
+			parts.push(shape === 0 ? '' : shape === 1 ? '   ' : `řádek ${j}${shape === 2 ? '  ' : ''}`)
+		}
+		const text = parts.join(next(3) === 0 ? '\r\n' : '\n').trim()
+		if (text !== '') yield text
+	}
+}
+
+test('what the field lets through the store keeps whole; what it refuses on lines the store would cut', () => {
+	const root = mkdtempSync(join(tmpdir(), 'helm-topic-write-rules-'))
+	const db = new DB(join(root, 'helm.db'), 'alpha')
+	try {
+		db.topics.create({ slug: 'pravidla', title: 'Pravidla', by: 'dispatcher' }, T0)
+		let checked = 0
+		for (const text of texts()) {
+			for (const as of ['note', 'decision'] as const) {
+				const stored =
+					as === 'note'
+						? db.topics.log('pravidla', { text, kind: 'note', by: 'Jakub' }, T0).text
+						: db.topics.decide('pravidla', { text, by: 'Jakub' }, T0).text
+				const cut = stored.endsWith('…')
+				const refused = topicWriteRefusal(text, as)
+				assert.equal(cut, refused !== null, `${as} ${JSON.stringify(text)} → ${JSON.stringify(stored)}`)
+				checked += 1
+			}
+		}
+		assert.ok(checked > 400)
+	} finally {
+		db.close()
+		rmSync(root, { recursive: true, force: true })
+	}
+})

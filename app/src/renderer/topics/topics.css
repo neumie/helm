@@ -1025,24 +1025,19 @@ a.topics-question-links-label:focus-visible {
 	color: var(--dock-dim, var(--text-2));
 }
 
-/* ---------- Jakub's own field: what should happen (TopicComposer.tsx; place D44, open) ----------
- * The answer field's well (fill-subtle, no border), growing with its text up to twelve lines; below it the key hint
- * (or the problem, or the count near the limit), Save as decision and Send. `head`: under the state and Next,
- * its actions only while it holds focus or text. `bottom`: held at the page's bottom edge on --pane with a
- * hairline above, at the reading measure. `next`: a row in the Next grid, a quiet link until opened. */
+/* ---------- Jakub's own field: what should happen (TopicComposer.tsx; §9 ruling 143) ----------
+ * Under the state and Next in the page header, at the state's 66ch measure: the answer field's well (fill-subtle,
+ * no border), two lines at rest, growing with its text up to twelve; under it the key hint (or the problem, or the
+ * count near the limit), Save as decision and Send, shown only while the field holds focus or text. */
 .topics-composer {
-	margin: 16px 0 0;
-	max-width: 66ch;
-}
-
-.topics-composer-inner {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	max-width: 66ch;
+	margin: 16px 0 0;
 }
 
 .topics-composer-input {
-	min-height: calc(40px * var(--ui-scale));
+	min-height: calc(56px * var(--ui-scale)); /* two 20px lines plus padding */
 	max-height: calc(256px * var(--ui-scale)); /* twelve 20px lines, the most a decision keeps, plus padding */
 	padding: 8px 10px;
 	border: none;
@@ -1069,53 +1064,23 @@ a.topics-question-links-label:focus-visible {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	margin-top: 8px;
 }
 
 .topics-composer-actions > :first-child {
 	flex: 1 1 auto;
 }
 
-.topics-composer-receipt {
-	display: block;
-	margin: 0;
-	color: var(--dock-dim, var(--text-2));
-}
-
-.topics-composer[data-place="head"][data-empty="true"]:not(:focus-within) .topics-composer-actions {
+.topics-composer[data-empty="true"]:not(:focus-within) .topics-composer-actions {
 	display: none;
 }
 
-.topics-composer[data-place="next"] {
-	display: grid;
-	grid-template-columns: 80px minmax(0, 1fr);
-	gap: 4px 12px;
-	justify-items: start;
-	margin-top: 4px;
+.topics-composer-receipt {
+	display: block;
+	color: var(--dock-dim, var(--text-2));
 }
 
-.topics-composer[data-place="next"] .topics-composer-inner {
-	justify-self: stretch;
-}
-
-.topics-composer[data-place="next"] > * {
-	grid-column: 2;
-}
-
-.topics-composer[data-place="bottom"] {
-	position: sticky;
-	bottom: 0;
-	z-index: var(--z-local-1);
-	flex: none;
-	max-width: none;
-	margin: auto 0 0;
-	padding: 12px 0 16px;
-	background: var(--pane);
-	box-shadow: inset 0 1px var(--hairline);
-}
-
-.topics-composer[data-place="bottom"] .topics-composer-inner {
-	box-sizing: content-box;
-	max-width: var(--topic-measure);
-	margin: 0 auto;
-	padding: 0 32px;
+/* Empty it stays mounted (a live region) but takes no room. */
+.topics-composer-receipt:not(:empty) {
+	margin-top: 8px;
 }

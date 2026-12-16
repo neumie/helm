@@ -20,6 +20,7 @@ import {
 	TOPIC_STATUSES,
 	TOPIC_TURNS,
 } from '../topics/contract.js'
+import { TOPIC_WRITE_KINDS, TOPIC_WRITE_LINES, TOPIC_WRITE_MAX, topicWriteLines } from '../topics/write-rules.js'
 
 /** Negotiated like every other optional Remote capability: no echoed header means no Topics view. */
 export const TOPICS_HEADER = 'X-Helm-Topics'
@@ -30,6 +31,7 @@ export const DAEMON_TOPICS_PATHS = {
 	topic: (slug: string) => `/api/topics/remote/${slug}`,
 	answer: (slug: string, questionId: number) => `/api/topics/remote/${slug}/questions/${questionId}/answer`,
 	status: (slug: string) => `/api/topics/remote/${slug}/status`,
+	write: (slug: string) => `/api/topics/remote/${slug}/write`,
 } as const
 
 /** Browser routes on the Remote host. */
@@ -38,6 +40,7 @@ export const REMOTE_TOPICS_PATHS = {
 	topic: (slug: string) => `/v1/topics/${slug}`,
 	answer: (slug: string, questionId: number) => `/v1/topics/${slug}/questions/${questionId}/answer`,
 	status: (slug: string) => `/v1/topics/${slug}/status`,
+	write: (slug: string) => `/v1/topics/${slug}/write`,
 } as const
 
 /** Body caps. An answer is ≤2000 UTF-16 units, ≤6000 UTF-8 bytes plus JSON escaping. */
@@ -300,6 +303,30 @@ export const remoteTopicStatusResultSchema = z.object({ topic: remoteTopicDetail
 /** Browser status body: the daemon body plus the host epoch the phone read. */
 export const remoteTopicStatusRequestSchema = daemonTopicStatusSchema.extend({ hostEpoch: z.string().uuid() }).strict()
 export type RemoteTopicStatusRequest = z.infer<typeof remoteTopicStatusRequestSchema>
+
+/**
+ * Daemon write body: what Jakub writes on the topic page himself (§9 ruling 143), recorded as his. `note` = a history
+ * note (live event `topic.note`), `decision` = a decision (`topic.decision`). Text the store would cut with "…" (over
+ * the characters or lines it keeps, src/topics/write-rules.ts) is refused (400), never cut.
+ */
+const topicWriteFields = {
+	text: z.string().trim().min(1).max(TOPIC_WRITE_MAX),
+	as: z.enum(TOPIC_WRITE_KINDS),
+}
+const withinLines = (value: { text: string; as: (typeof TOPIC_WRITE_KINDS)[number] }) =>
+	topicWriteLines(value.text) <= TOPIC_WRITE_LINES[value.as]
+const tooManyLines = { message: 'Too many lines', path: ['text'] }
+export const daemonTopicWriteSchema = z.object(topicWriteFields).strict().refine(withinLines, tooManyLines)
+export type DaemonTopicWrite = z.infer<typeof daemonTopicWriteSchema>
+/** Daemon write result `data`: the topic after the entry. */
+export const remoteTopicWriteResultSchema = z.object({ topic: remoteTopicDetailSchema }).strict()
+
+/** Browser write body: the daemon body plus the host epoch the phone read. */
+export const remoteTopicWriteRequestSchema = z
+	.object({ ...topicWriteFields, hostEpoch: z.string().uuid() })
+	.strict()
+	.refine(withinLines, tooManyLines)
+export type RemoteTopicWriteRequest = z.infer<typeof remoteTopicWriteRequestSchema>
 
 /**
  * Remote write outcome words the phone shows. `stale` = the question is no longer open (answered or

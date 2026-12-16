@@ -7,7 +7,7 @@ import type {
 	RemoteTopicSummary,
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
-import type { TopicDetail } from '../../shared-helm'
+import type { TopicDecision, TopicDetail, TopicEvent } from '../../shared-helm'
 import { snoozeDay, tileCounts } from '../topics/model.js'
 import { WAITING_AGENT_MESSAGE, topicDetailFixtures } from '../topics/topics-fixtures.js'
 import { RemoteTopicsError, type RemoteTransport } from './transport.js'
@@ -154,13 +154,14 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 		waiting.message = options.agentWaits === 'message' ? { text: WAITING_AGENT_MESSAGE, clipped: false } : null
 	const answers: TopicsFixtureAnswer[] = []
 	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string; until?: string | null }[] = []
+	const writes: { slug: string; text: string; as: 'note' | 'decision'; hostEpoch: string }[] = []
 	const next = { stale: options.stale === true, unknown: options.unknown === true }
 	const timers = new Set<ReturnType<typeof setTimeout>>()
 
 	if (options.unsupported) {
-		for (const member of ['topics', 'topic', 'answerTopic', 'setTopicStatus'] as const)
+		for (const member of ['topics', 'topic', 'answerTopic', 'setTopicStatus', 'writeTopic'] as const)
 			Reflect.deleteProperty(transport, member)
-		return { answers, statusChanges, next, dispose: () => {} }
+		return { answers, statusChanges, writes, next, dispose: () => {} }
 	}
 
 	const wait = (signal: AbortSignal) =>
@@ -319,9 +320,58 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 		}
 		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
 	}
+	transport.writeTopic = async (slug, request, signal) => {
+		writes.push({ slug, text: request.text, as: request.as, hostEpoch: request.hostEpoch })
+		await wait(signal)
+		if (request.hostEpoch !== hostEpoch) throw new RemoteTopicsError(409, 'stale_target')
+		if (!canAnswer) throw new RemoteTopicsError(403, 'forbidden')
+		find(slug)
+		const at = new Date().toISOString()
+		details = details.map(value => {
+			if (value.slug !== slug) return value
+			const event: TopicEvent = {
+				id: Math.max(0, ...value.events.map(item => item.id)) + 1,
+				topicId: value.id,
+				kind: request.as,
+				at,
+				text: request.text,
+				context: '',
+				source: 'Jakub',
+			}
+			const decision: TopicDecision = {
+				id: Math.max(0, ...value.decisions.map(item => item.id)) + 1,
+				topicId: value.id,
+				text: request.text,
+				question: '',
+				questionId: null,
+				decidedBy: '',
+				by: 'Jakub',
+				at,
+				source: '',
+				createdAt: at,
+			}
+			return {
+				...value,
+				updatedAt: at,
+				events: [...value.events, event],
+				...(request.as === 'decision'
+					? {
+							decisions: [decision, ...value.decisions],
+							counts: { ...value.counts, decisions: value.counts.decisions + 1 },
+						}
+					: {}),
+			}
+		})
+		if (next.unknown) {
+			next.unknown = false
+			throw new RemoteTopicsError(504, 'unknown')
+		}
+		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
+	}
 	return {
 		answers,
 		statusChanges,
+		writes,
 		next,
 		dispose: () => {
 			for (const timer of timers) clearTimeout(timer)

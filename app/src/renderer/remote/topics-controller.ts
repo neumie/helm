@@ -11,6 +11,7 @@ import type {
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
+import { TOPIC_WRITE_RECEIPT, type TopicWriteKind, topicWriteRefusal } from '../../../../src/topics/write-rules.js'
 import { HISTORY_FILTERS } from '../topics/model.js'
 import { RemoteAccessError, RemoteTopicsError, type RemoteTransport } from './transport.js'
 
@@ -117,6 +118,15 @@ export interface RemoteTopicsState {
 	answers: ReadonlyMap<string, TopicAnswer>
 	/** Close / pause / reopen in flight or refused, by topic slug. */
 	statusChanges: ReadonlyMap<string, TopicStatusChange>
+	/** Jakub's own note or decision (§9 ruling 143) in flight, refused or recorded, by topic slug. */
+	writes: ReadonlyMap<string, TopicWrite>
+}
+
+export interface TopicWrite {
+	/** `sent`: recorded (its receipt shows until the next edit). */
+	status: 'sending' | 'failed' | 'unknown' | 'sent'
+	as: TopicWriteKind
+	message: string
 }
 
 export interface TopicStatusChange {
@@ -137,6 +147,7 @@ const INITIAL: RemoteTopicsState = {
 	detailErrors: new Map(),
 	answers: new Map(),
 	statusChanges: new Map(),
+	writes: new Map(),
 }
 
 export const TOPICS_SHOWN_POLL_MS = 5_000
@@ -155,6 +166,8 @@ const browserClock: TopicsClock = {
 }
 
 export const topicAnswerKey = (slug: string, questionId: number): string => `${slug}:${questionId}`
+/** The draft key of Jakub's own field on a topic (never a question key: those carry `:<id>`). */
+export const topicWriteKey = (slug: string): string => `${slug}:write`
 
 const sameList = (a: RemoteTopicsResponse | null, b: RemoteTopicsResponse): boolean =>
 	!!a && JSON.stringify({ ...a, generatedAt: '' }) === JSON.stringify({ ...b, generatedAt: '' })
@@ -200,6 +213,25 @@ function statusFailure(error: unknown, to: TopicStatus): TopicStatusChange {
 	}
 }
 
+function writeFailure(error: unknown, as: TopicWriteKind): TopicWrite {
+	const reason = error instanceof RemoteTopicsError ? error.reason : error instanceof RemoteAccessError ? '' : 'unknown'
+	const fail = (message: string): TopicWrite => ({ status: 'failed', as, message })
+	switch (reason) {
+		case 'unknown':
+			return { status: 'unknown', as, message: 'Not confirmed. Check the topic’s history before sending again.' }
+		case 'stale_target':
+			return fail('Not sent: Helm Remote restarted. Read it again.')
+		case 'not_found':
+			return fail('Not sent: this topic is gone.')
+		case 'forbidden':
+			return fail('This device can only read Topics.')
+		case 'unavailable':
+			return fail('Not sent: Helm on your Mac is unavailable.')
+		default:
+			return fail('Not sent. Read the topic again before retrying.')
+	}
+}
+
 /**
  * Reads the host's Topics list once to learn whether the host has Topics, then every 5 s while the
  * destination is shown and nothing otherwise (Topics adds no navigation count: its questions for
@@ -223,6 +255,7 @@ export class RemoteTopicsController {
 	private detailErrors = new Map<string, string>()
 	private answers = new Map<string, TopicAnswer>()
 	private statusChanges = new Map<string, TopicStatusChange>()
+	private writes = new Map<string, TopicWrite>()
 	private drafts = new Map<string, string>()
 
 	constructor(
@@ -413,6 +446,69 @@ export class RemoteTopicsController {
 		if (status === 'unknown') this.readDetail(slug)
 	}
 
+	/**
+	 * Records Jakub's own note or decision on a topic (§9 ruling 143), as his. False when refused before anything
+	 * was sent (no grant, nothing read, text the daemon would cut, a write for this topic in flight or unconfirmed).
+	 * Single-flight per topic and never retried; the draft (`setDraft(topicWriteKey(slug), …)`) leaves only once the
+	 * text that went is recorded.
+	 */
+	write(slug: string, text: string, as: TopicWriteKind): false | Promise<TopicWrite | null> {
+		const send = this.transport.writeTopic
+		const hostEpoch = this.state.response?.hostEpoch
+		const trimmed = text.trim()
+		const existing = this.writes.get(slug)
+		if (!send || !hostEpoch || this.retired || !this.state.canAnswer) return false
+		if (topicWriteRefusal(trimmed, as) !== null) return false
+		if (existing && (existing.status === 'sending' || existing.status === 'unknown')) return false
+		const sending: TopicWrite = { status: 'sending', as, message: 'Sending…' }
+		this.writes.set(slug, sending)
+		this.publish()
+		const generation = this.generation
+		const key = topicWriteKey(slug)
+		return send(slug, { text: trimmed, as, hostEpoch }, new AbortController().signal).then(
+			result => {
+				if (this.retired || this.writes.get(slug) !== sending) return null
+				const sent: TopicWrite = { status: 'sent', as, message: TOPIC_WRITE_RECEIPT[as] }
+				this.writes.set(slug, sent)
+				// Only the text that went leaves: an edit made meanwhile stays.
+				if ((this.drafts.get(key) ?? '').trim() === trimmed) this.drafts.delete(key)
+				this.detailReads.get(slug)?.abort()
+				this.detailReads.delete(slug)
+				this.details.set(slug, result.topic)
+				this.detailErrors.delete(slug)
+				this.publish()
+				if (generation === this.generation && this.shown) {
+					this.stop()
+					this.schedule(0)
+				}
+				return sent
+			},
+			(error: unknown) => {
+				if (this.retired || this.writes.get(slug) !== sending) return null
+				if (error instanceof RemoteAccessError && error.status === 401) {
+					this.retire()
+					return null
+				}
+				const failure = writeFailure(error, as)
+				this.writes.set(slug, failure)
+				this.publish()
+				return failure
+			},
+		)
+	}
+
+	/**
+	 * Forgets a write's outcome (explicit: Jakub edits again or checks it). After a not-confirmed one the topic is
+	 * read again so its history shows whether the entry landed.
+	 */
+	clearWrite(slug: string): void {
+		const status = this.writes.get(slug)?.status
+		if (status === undefined || status === 'sending') return
+		this.writes.delete(slug)
+		this.publish()
+		if (status === 'unknown') this.readDetail(slug)
+	}
+
 	private readDetail(slug: string): void {
 		const read = this.transport.topic
 		if (!read || this.retired) return
@@ -457,6 +553,7 @@ export class RemoteTopicsController {
 		this.detailErrors.clear()
 		this.answers.clear()
 		this.statusChanges.clear()
+		this.writes.clear()
 		this.state = { ...INITIAL, status: 'access-ended' }
 		this.emit()
 	}
@@ -529,6 +626,7 @@ export class RemoteTopicsController {
 			detailErrors: new Map(this.detailErrors),
 			answers: new Map(this.answers),
 			statusChanges: new Map(this.statusChanges),
+			writes: new Map(this.writes),
 		}
 		this.emit()
 	}

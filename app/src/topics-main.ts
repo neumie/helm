@@ -5,16 +5,9 @@
 // happen; the dispatcher wakes on its live event), closes/pauses/reopens a topic as his, and opens a topic's links in the
 // browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
 
+import { isTopicWriteKind, topicWriteRefusal } from '../../src/topics/write-rules'
 import { parseExternalHttpUrl } from './external-url'
-import {
-	TOPICS_IPC,
-	TOPIC_WRITE_LINES,
-	TOPIC_WRITE_MAX,
-	type TopicWriteAs,
-	type TopicWriteResult,
-	type TopicsBridgeState,
-	topicWriteLines,
-} from './shared'
+import { TOPICS_IPC, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
 import type {
 	HelmResult,
 	TopicDecision,
@@ -207,24 +200,24 @@ export class TopicsMain {
 		if (this.options.readOnly)
 			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
 		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
-		if (as !== 'note' && as !== 'decision') return { error: 'Not a note or a decision.', status: 400 }
-		if (typeof text !== 'string' || text.trim() === '') return { error: 'Nothing written.', status: 400 }
-		if (text.trim().length > TOPIC_WRITE_MAX) return { error: `At most ${TOPIC_WRITE_MAX} characters.`, status: 400 }
+		if (!isTopicWriteKind(as)) return { error: 'Not a note or a decision.', status: 400 }
+		if (typeof text !== 'string') return { error: 'Nothing written.', status: 400 }
+		const trimmed = text.trim()
 		// The daemon would cut longer text with "…" without saying so: refuse it here instead.
-		if (topicWriteLines(text) > TOPIC_WRITE_LINES[as])
-			return { error: `A ${as} keeps at most ${TOPIC_WRITE_LINES[as]} lines.`, status: 400 }
+		const refused = topicWriteRefusal(trimmed, as)
+		if (refused !== null) return { error: refused || 'Nothing written.', status: 400 }
 		const kind: TopicWriteAs = as
 		const result: HelmResult<TopicWriteResult> =
 			kind === 'note'
 				? mapResult(
-						await this.call<TopicEvent>('POST', `/topics/${slug}/log`, { text: text.trim(), kind: 'note' }),
+						await this.call<TopicEvent>('POST', `/topics/${slug}/log`, { text: trimmed, kind: 'note' }),
 						event => ({
 							as: 'note',
 							event,
 						}),
 					)
 				: mapResult(
-						await this.call<TopicDecision>('POST', `/topics/${slug}/decisions`, { text: text.trim() }),
+						await this.call<TopicDecision>('POST', `/topics/${slug}/decisions`, { text: trimmed }),
 						decision => ({
 							as: 'decision',
 							decision,

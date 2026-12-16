@@ -68,6 +68,7 @@ import {
 	type RemoteTopicAnswerRequest,
 	type RemoteTopicResponse,
 	type RemoteTopicStatusRequest,
+	type RemoteTopicWriteRequest,
 	type RemoteTopicsResponse,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_HEADER,
@@ -77,6 +78,7 @@ import {
 	remoteTopicAnswerRequestSchema,
 	remoteTopicResponseSchema,
 	remoteTopicStatusRequestSchema,
+	remoteTopicWriteRequestSchema,
 	remoteTopicsResponseSchema,
 } from '../../../../src/remote/topics-protocol.js'
 import {
@@ -135,6 +137,8 @@ export interface RemoteTransport {
 	): Promise<RemoteTopicResponse>
 	/** Closes, pauses or reopens a topic as Jakub (`from` = the status shown; 409 `stale` when it moved). */
 	setTopicStatus?(slug: string, request: RemoteTopicStatusRequest, signal: AbortSignal): Promise<RemoteTopicResponse>
+	/** Jakub's own note or decision on a topic (§9 ruling 143), recorded as his. Never retried. */
+	writeTopic?(slug: string, request: RemoteTopicWriteRequest, signal: AbortSignal): Promise<RemoteTopicResponse>
 	access(signal: AbortSignal): Promise<RemoteAccessDocument>
 	directory(signal: AbortSignal): Promise<RemoteDirectory>
 	catalog(cursor: string | null, query: string, signal: AbortSignal): Promise<RemoteCatalogPage>
@@ -391,6 +395,24 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 				throw new RemoteTopicsError(400, 'invalid')
 			}
 			const value = await topicsRequest(REMOTE_TOPICS_PATHS.status(slug), signal, TOPICS_DETAIL_BYTES, body)
+			const result = remoteTopicResponseSchema.safeParse(value)
+			// It reached the host and may have applied; a result we cannot read is not a refusal.
+			if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.topic.slug !== slug)
+				throw new RemoteTopicsError(0, 'unknown')
+			return result.data
+		},
+		writeTopic: async (slug, input, signal) => {
+			if (!TOPIC_SLUG.test(slug)) throw new RemoteTopicsError(400, 'invalid')
+			let body: RemoteTopicWriteRequest
+			try {
+				body = remoteTopicWriteRequestSchema.parse(input)
+			} catch {
+				// Refused before anything was sent.
+				throw new RemoteTopicsError(400, 'invalid')
+			}
+			if (new TextEncoder().encode(JSON.stringify(body)).length > TOPICS_REQUEST_BYTES)
+				throw new RemoteTopicsError(413, 'invalid')
+			const value = await topicsRequest(REMOTE_TOPICS_PATHS.write(slug), signal, TOPICS_DETAIL_BYTES, body)
 			const result = remoteTopicResponseSchema.safeParse(value)
 			// It reached the host and may have applied; a result we cannot read is not a refusal.
 			if (!result.success || result.data.hostEpoch !== body.hostEpoch || result.data.topic.slug !== slug)

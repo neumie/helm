@@ -47,21 +47,4 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = [
-	{
-		decision: 'D44',
-		name: 'Psaní do tématu',
-		intro:
-			'Na stránce tématu můžeš napsat, co se má stát, i když žádná otázka není: Send to zapíše jako tvou poznámku do historie (event topic.note), Save as decision jako rozhodnutí (topic.decision); dispečer se probudí na obojí. Kde má pole být? Zkus do něj psát a odeslat.',
-		questions: [
-			{
-				kind: 'stories',
-				title: 'Proposals/D44 Topic composer/Desktop',
-				decision: 'D44',
-				topic: 'Desktop: Aktualizace balíčků (žádná otázka pro tebe)',
-				question: 'Pole pod stavem, composer dole, nebo odkaz u Next?',
-				height: 860,
-			},
-		],
-	},
-]
+export const DECISIONS: readonly DecisionGroup[] = []

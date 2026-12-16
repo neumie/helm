@@ -118,6 +118,52 @@ test('a stale answer says so; an unknown one is never retried', async ({ page })
 	expect(await answers(page)).toHaveLength(1)
 })
 
+test('on a phone Jakub writes what should happen under Next: a note, a decision, a refusal (§9 ruling 143)', async ({
+	page,
+}) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('topic'))
+	const topic = page.getByRole('region', { name: UDRZBA })
+	const writer = topic.getByRole('region', { name: 'What should happen' })
+	await expect(topic.locator('.remote-topic-facts + .remote-topic-writer')).toHaveCount(1)
+	const field = writer.getByRole('textbox', { name: 'What should happen' })
+	await expect(writer.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await field.fill('Nejdřív P1.')
+	await writer.getByRole('button', { name: 'Send' }).click()
+	await expect(writer.getByRole('status')).toHaveText('Sent. It is in History as your note.')
+	await expect(field).toHaveValue('')
+	await field.fill(Array.from({ length: 13 }, (_, i) => `- ${i + 1}`).join('\n'))
+	await expect(writer.getByText('A decision keeps at most 12 lines.')).toBeVisible()
+	await expect(writer.getByRole('button', { name: 'Save as decision' })).toBeDisabled()
+	await field.fill('Semafor bez nové barvy.')
+	await writer.getByRole('button', { name: 'Save as decision' }).click()
+	await expect(writer.getByRole('status')).toHaveText('Saved under Decisions as yours.')
+	await expect(topic.getByRole('region', { name: 'Decisions' })).toContainText('Semafor bez nové barvy.')
+	const writes = await page.evaluate(() => window.__remoteTopicsFixture?.writes.map(write => ({ ...write })) ?? [])
+	expect(writes.map(({ text, as }) => ({ text, as }))).toEqual([
+		{ text: 'Nejdřív P1.', as: 'note' },
+		{ text: 'Semafor bez nové barvy.', as: 'decision' },
+	])
+	await noHorizontalScroll(page)
+	await page.goto(story('read-only'))
+	await expect(
+		page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'What should happen' }),
+	).toHaveCount(0)
+})
+
+test('a not-confirmed write is never sent again until Jakub checks', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('unknown'))
+	const writer = page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'What should happen' })
+	await writer.getByRole('textbox', { name: 'What should happen' }).fill('Jednou.')
+	await writer.getByRole('button', { name: 'Send' }).click()
+	await expect(writer.getByRole('status')).toHaveText('Not confirmed. Check the topic’s history before sending again.')
+	await expect(writer.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await writer.getByRole('button', { name: 'Checked' }).click()
+	await expect(writer.getByRole('status')).toHaveCount(0)
+	expect(await page.evaluate(() => window.__remoteTopicsFixture?.writes.length)).toBe(1)
+})
+
 test('read-only devices get no Answer; from 800px the tiles stay beside the topic', async ({ page }) => {
 	await page.setViewportSize(PHONE)
 	await page.goto(story('read-only'))

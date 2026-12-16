@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import { isLocalControlToken, readLocalControlToken } from '../auth/local-control.js'
 import { TOPIC_SLUG, type TopicStatus } from '../topics/contract.js'
+import type { TopicWriteKind } from '../topics/write-rules.js'
 import { ResponseBodyError, abortable, notSent, readCapped, remoteSignalsDaemonOrigin } from './signals.js'
 import {
 	DAEMON_TOPICS_PATHS,
@@ -21,10 +22,12 @@ import {
 	TOPICS_REQUEST_TIMEOUT_MS,
 	daemonTopicAnswerSchema,
 	daemonTopicStatusSchema,
+	daemonTopicWriteSchema,
 	remoteTopicAnswerResultSchema,
 	remoteTopicDetailSchema,
 	remoteTopicListSchema,
 	remoteTopicStatusResultSchema,
+	remoteTopicWriteResultSchema,
 } from './topics-protocol.js'
 
 /**
@@ -55,6 +58,7 @@ const listEnvelope = envelope(remoteTopicListSchema)
 const detailEnvelope = envelope(remoteTopicDetailSchema)
 const answerEnvelope = envelope(remoteTopicAnswerResultSchema)
 const statusEnvelope = envelope(remoteTopicStatusResultSchema)
+const writeEnvelope = envelope(remoteTopicWriteResultSchema)
 
 function fail<T>(error: RemoteTopicsError): RemoteTopicsResult<T> {
 	return { ok: false, error }
@@ -204,6 +208,29 @@ export class RemoteTopics {
 			statusEnvelope,
 		)
 		if (result.ok || result.error === 'unknown' || result.error === 'stale') {
+			this.generation += 1
+			this.cached = null
+			this.failedAt = null
+		}
+		return result.ok ? { ok: true, value: result.value.data.topic } : result
+	}
+
+	/** Jakub's own note or decision on a topic (§9 ruling 143); text the store would cut is refused before sending. */
+	async write(
+		slug: string,
+		input: { text: string; as: TopicWriteKind },
+	): Promise<RemoteTopicsResult<RemoteTopicDetail>> {
+		const body = daemonTopicWriteSchema.safeParse(input)
+		if (!validSlug(slug) || !body.success) return fail('invalid')
+		const result = await this.request(
+			'POST',
+			DAEMON_TOPICS_PATHS.write(slug),
+			body.data,
+			TOPICS_DETAIL_BYTES,
+			true,
+			writeEnvelope,
+		)
+		if (result.ok || result.error === 'unknown') {
 			this.generation += 1
 			this.cached = null
 			this.failedAt = null

@@ -34,7 +34,6 @@ import { TopicComposer } from './TopicComposer'
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
-import type { TopicComposerPlace } from './composer-place'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -77,8 +76,6 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
-	/** Where the page offers Jakub's own field for what should happen (D44, open; composer-place.ts). */
-	composerPlace?: TopicComposerPlace
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -582,14 +579,12 @@ function TopicPage({
 	service,
 	now,
 	mod,
-	composerPlace,
 	onClose,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
-	composerPlace: TopicComposerPlace
 	onClose(): void
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
@@ -662,9 +657,6 @@ function TopicPage({
 		await load()
 		return null
 	}
-	const composer = (
-		<TopicComposer slug={slug} place={composerPlace} mod={mod} primary={openAnswers === 0} onWrite={write} />
-	)
 	const open = useCallback(
 		(url: string) => {
 			void service.open(url)
@@ -802,7 +794,8 @@ function TopicPage({
 							) : null}
 						</dl>
 					) : null}
-					{composerPlace === 'head' || composerPlace === 'next' ? composer : null}
+					{/* Jakub's own field under the state and Next (§9 ruling 143). */}
+					<TopicComposer slug={slug} mod={mod} primary={openAnswers === 0} onWrite={write} />
 				</header>
 				{problem && !shown ? (
 					<p className="topics-page-problem" role="alert">
@@ -833,7 +826,6 @@ function TopicPage({
 					<p className="topics-page-problem topics-dim">Reading…</p>
 				)}
 			</div>
-			{composerPlace === 'bottom' ? composer : null}
 		</section>
 	)
 }
@@ -846,7 +838,6 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
-	composerPlace = 'head',
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const now = useNow(clock)
@@ -982,15 +973,7 @@ export function TopicsColumn({
 					: null}
 			</div>
 			{openSummary ? (
-				<TopicPage
-					key={openSummary.slug}
-					summary={openSummary}
-					service={service}
-					now={now}
-					mod={mod}
-					composerPlace={composerPlace}
-					onClose={close}
-				/>
+				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
 			) : null}
 		</section>
 	)

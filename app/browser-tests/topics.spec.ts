@@ -134,6 +134,51 @@ test('Jakub answers a question; it leaves For you and lands in history', async (
 	)
 })
 
+test('Jakub writes what should happen under the state and Next: a note, a decision, refusals, focus kept (§9 ruling 143)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--topic')
+	await expect(view.page).toBeVisible()
+	const composer = view.page.getByRole('region', { name: 'What should happen' })
+	// In the header, after the Next grid; its actions only while it holds focus or text.
+	await expect(view.page.locator('.topics-page-head > .topics-facts + .topics-composer')).toHaveCount(1)
+	const field = composer.getByRole('textbox', { name: 'What should happen' })
+	await expect(field).toBeVisible()
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeHidden()
+	await field.click()
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeDisabled()
+	await field.fill('Nejdřív P1, pak teprve časová osa.')
+	await page.keyboard.press('Meta+Enter')
+	await expect(composer.locator('output')).toHaveText('Sent. It is in History as your note.')
+	await expect(field).toHaveValue('')
+	await expect(field).toBeFocused()
+	// Thirteen lines: a note takes them, a decision says why not.
+	await field.fill(Array.from({ length: 13 }, (_, i) => `- ${i + 1}`).join('\n'))
+	await expect(composer.getByText('A decision keeps at most 12 lines.')).toBeVisible()
+	await expect(composer.getByRole('button', { name: 'Save as decision' })).toBeDisabled()
+	await expect(composer.getByRole('button', { name: 'Send' })).toBeEnabled()
+	await field.fill('Semafor bez nové barvy.')
+	await composer.getByRole('button', { name: 'Save as decision' }).click()
+	await expect(composer.locator('output')).toHaveText('Saved under Decisions as yours.')
+	await expect(view.page.getByRole('region', { name: 'Decisions' })).toContainText('Semafor bez nové barvy.')
+	const writes = await page.evaluate(() => window.__topicsFixture?.writes.map(write => ({ ...write })))
+	expect(writes).toEqual([
+		{ slug: 'udrzba', text: 'Nejdřív P1, pak teprve časová osa.', as: 'note' },
+		{ slug: 'udrzba', text: 'Semafor bez nové barvy.', as: 'decision' },
+	])
+	// A draft survives closing the page; Esc first leaves the field.
+	await field.fill('rozepsáno')
+	await page.keyboard.press('Escape')
+	await expect(view.page).toBeVisible()
+	await page.keyboard.press('Escape')
+	await expect(view.page).toBeHidden()
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('textbox', { name: 'What should happen' })).toHaveValue('rozepsáno')
+	// An open Answer holds the page's one primary action.
+	await view.page.locator('.topics-question[data-for="jakub"]').first().getByRole('button', { name: 'Answer' }).click()
+	await expect(view.page.locator('.topics-composer .btn-primary')).toHaveCount(0)
+})
+
 test('an empty or unreachable list says so', async ({ page }) => {
 	let view = await open(page, 'views-topics--empty')
 	await expect(view.topics.locator('.topics-problem')).toContainText('No topics')

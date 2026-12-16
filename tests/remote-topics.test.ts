@@ -106,6 +106,8 @@ function fakeDaemon(handler?: DaemonHandler) {
 			if (call.method === 'GET' && call.path === '/api/topics/remote/udrzba') return json({ data: topicDetail() })
 			if (call.method === 'POST' && call.path === '/api/topics/remote/udrzba/questions/4/answer')
 				return json({ data: { topic: topicDetail({ questions: [], turn: 'idle', turnText: 'Quiet' }) } })
+			if (call.method === 'POST' && call.path === '/api/topics/remote/udrzba/write')
+				return json({ data: { topic: topicDetail() } })
 			if (call.method === 'POST' && call.path === '/api/topics/remote/udrzba/status')
 				return json({ data: { topic: topicDetail({ status: 'done', turn: 'idle', turnText: 'Closed' }) } })
 			return json({ error: 'not found' }, 404)
@@ -399,6 +401,46 @@ test('a status change reaches the daemon as its narrow body; a read-only device 
 		400,
 	)
 	assert.equal(f.daemon.calls.length, before + 1)
+})
+
+test("Jakub's own note or decision reaches the daemon as its narrow body; refusals never reach it (§9 ruling 143)", async t => {
+	const f = fixture(t)
+	const WRITE = '/v1/topics/udrzba/write'
+	const device = f.device()
+	const response = await f.request(WRITE, device.credential, {
+		hostEpoch: f.host.epoch,
+		text: ' Nejdřív P1. ',
+		as: 'note',
+	})
+	assert.equal(response.status, 200)
+	assert.equal(remoteTopicResponseSchema.parse(await response.json()).topic.slug, 'udrzba')
+	assert.deepEqual(
+		f.daemon.calls.map(call => [call.method, call.path, call.body]),
+		[['POST', '/api/topics/remote/udrzba/write', { text: 'Nejdřív P1.', as: 'note' }]],
+	)
+	const calls = f.daemon.calls.length
+	const lines = (n: number) => Array.from({ length: n }, (_, i) => `- ${i}`).join('\n')
+	const refused = async (body: unknown, credential = device.credential) =>
+		(await f.request(WRITE, credential, body)).status
+	assert.equal(await refused({ hostEpoch: randomUUID(), text: 'x', as: 'note' }), 409)
+	assert.equal(await refused({ hostEpoch: f.host.epoch, text: 'x'.repeat(1001), as: 'note' }), 400)
+	assert.equal(await refused({ hostEpoch: f.host.epoch, text: lines(13), as: 'decision' }), 400)
+	assert.equal(await refused({ hostEpoch: f.host.epoch, text: 'x', as: 'answer' }), 400)
+	assert.equal(await refused({ hostEpoch: f.host.epoch, text: 'x', as: 'note', by: 'agent' }), 400)
+	assert.equal(await refused({ hostEpoch: f.host.epoch, text: 'x', as: 'note' }, f.device(false).credential), 403)
+	assert.equal(f.daemon.calls.length, calls, 'refusals never reach the daemon')
+	const decision = await f.request(WRITE, device.credential, {
+		hostEpoch: f.host.epoch,
+		text: lines(12),
+		as: 'decision',
+	})
+	assert.equal(decision.status, 200)
+	assert.deepEqual(f.daemon.calls.at(-1)?.body, { text: lines(12), as: 'decision' })
+	// An applied write whose answer is lost is unknown, never a refusal.
+	f.daemon.set(() => json({ data: { nope: true } }))
+	const unknown = await f.request(WRITE, device.credential, { hostEpoch: f.host.epoch, text: 'y', as: 'note' })
+	assert.equal(unknown.status, 504)
+	assert.deepEqual(await unknown.json(), { error: 'unknown' })
 })
 
 test('daemon outcomes map to stale, not_found, invalid, unavailable and unknown', async t => {

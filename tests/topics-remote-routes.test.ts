@@ -16,6 +16,7 @@ import {
 	remoteTopicDetailSchema,
 	remoteTopicListSchema,
 	remoteTopicStatusResultSchema,
+	remoteTopicWriteResultSchema,
 } from '../src/remote/topics-protocol.js'
 import { apiRoutes } from '../src/server/routes/api.js'
 import { EMPTY_TOPIC_LIVE, type TopicLive, type TopicQuestion } from '../src/topics/contract.js'
@@ -295,6 +296,48 @@ test('status from the phone: written as Jakub with a compare-and-set on the stat
 		assert.equal((await h.post(status('quiet'), { status: 'done' })).status, 400, 'from is required')
 		assert.equal((await h.post(status('quiet'), { status: 'done', from: 'active', by: 'x' })).status, 400, 'strict')
 		assert.equal((await h.post(status('quiet'), { status: 'done', from: 'active' }, 'none')).status, 401)
+	})
+})
+
+test("Jakub's own note and decision from the phone: written as his, live events, nothing cut (§9 ruling 143)", async () => {
+	await withRemoteApi(async h => {
+		await seed(h)
+		const write = route(DAEMON_TOPICS_PATHS.write('udrzba'))
+		const before = h.db.events.latestId()
+		const note = await h.post(write, { text: '  Nejdřív P1.  ', as: 'note' })
+		assert.equal(note.status, 200)
+		const noted = remoteTopicWriteResultSchema.parse(await data(note))
+		assert.equal(noted.topic.slug, 'udrzba')
+		assert.equal(noted.topic.events[0]?.text, 'Nejdřív P1.')
+		assert.equal(noted.topic.events[0]?.source, 'Jakub')
+		const decision = await h.post(write, { text: 'Semafor bez nové barvy.', as: 'decision' })
+		assert.equal(decision.status, 200)
+		const decided = remoteTopicWriteResultSchema.parse(await data(decision))
+		assert.equal(decided.topic.decisions[0]?.text, 'Semafor bez nové barvy.')
+		assert.equal(decided.topic.decisions[0]?.by, 'Jakub')
+		const events = h.db.events.after(before).filter(e => e.kind === 'topic.note' || e.kind === 'topic.decision')
+		assert.deepEqual(
+			events.map(e => [e.kind, e.author]),
+			[
+				['topic.note', 'Jakub'],
+				['topic.decision', 'Jakub'],
+			],
+		)
+		const lines = (n: number) => Array.from({ length: n }, (_, i) => `- ${i}`).join('\n')
+		const count = () => h.db.events.after(before).length
+		const written = count()
+		// Text the store would cut is refused, never cut.
+		assert.equal((await h.post(write, { text: 'x'.repeat(1001), as: 'note' })).status, 400)
+		assert.equal((await h.post(write, { text: lines(21), as: 'note' })).status, 400)
+		assert.equal((await h.post(write, { text: lines(13), as: 'decision' })).status, 400)
+		assert.equal((await h.post(write, { text: lines(13), as: 'note' })).status, 200)
+		assert.equal(count(), written + 1)
+		assert.equal((await h.post(write, { text: '   ', as: 'note' })).status, 400)
+		assert.equal((await h.post(write, { text: 'x', as: 'answer' })).status, 400)
+		assert.equal((await h.post(write, { text: 'x', as: 'note', by: 'agent' })).status, 400, 'strict')
+		assert.equal((await h.post(route(DAEMON_TOPICS_PATHS.write('nope')), { text: 'x', as: 'note' })).status, 404)
+		assert.equal((await h.post(write, { text: 'x', as: 'note' }, 'none')).status, 401)
+		assert.equal((await h.post(write, { text: 'x', as: 'note' }, 'control')).status, 401)
 	})
 })
 

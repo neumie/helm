@@ -11,7 +11,8 @@ import transportModule from '../app/src/renderer/remote/transport.js'
 import type { RemoteTransport } from '../app/src/renderer/remote/transport.js'
 import type { RemoteTopicResponse } from '../src/remote/topics-protocol.js'
 
-const { RemoteTopicsController, remoteTopicsByArea, remoteTopicHistory, topicAnswerKey } = controllerModule
+const { RemoteTopicsController, remoteTopicsByArea, remoteTopicHistory, topicAnswerKey, topicWriteKey } =
+	controllerModule
 const { enableTopicsFixture } = fixtureModule
 const { RemoteAccessError, RemoteTopicsError } = transportModule
 
@@ -163,6 +164,54 @@ test('an unknown status change is never retried; clearing it re-reads the page',
 	assert.equal(controller.setStatus('udrzba', 'paused'), false, 'blocked until acknowledged')
 	controller.clearStatus('udrzba')
 	assert.equal(controller.getSnapshot().statusChanges.size, 0)
+	assert.equal(calls, 1)
+})
+
+test("Jakub's own write is admitted once, refuses text the daemon would cut, and keeps an edit made meanwhile", async () => {
+	const { controller, fixture } = await ready()
+	controller.setOpen('udrzba')
+	await setImmediate()
+	const key = topicWriteKey('udrzba')
+	assert.equal(controller.write('udrzba', '   ', 'note'), false, 'nothing written')
+	assert.equal(controller.write('udrzba', 'x'.repeat(1001), 'note'), false, 'too long')
+	const thirteen = Array.from({ length: 13 }, (_, i) => `- ${i}`).join('\n')
+	assert.equal(controller.write('udrzba', thirteen, 'decision'), false, 'a decision keeps 12 lines')
+	controller.setDraft(key, 'Nejdřív P1.')
+	const sent = controller.write('udrzba', ' Nejdřív P1. ', 'note')
+	assert.notEqual(sent, false)
+	assert.equal(controller.write('udrzba', 'again', 'note'), false, 'one in flight')
+	// Jakub keeps typing while it goes: his newer text stays.
+	controller.setDraft(key, 'Nejdřív P1. A pak')
+	const outcome = await sent
+	assert.equal(outcome?.status, 'sent')
+	assert.deepEqual(
+		fixture.writes.map(value => [value.slug, value.text, value.as]),
+		[['udrzba', 'Nejdřív P1.', 'note']],
+	)
+	assert.equal(controller.draft(key), 'Nejdřív P1. A pak')
+	assert.equal(controller.detail('udrzba')?.events[0]?.text, 'Nejdřív P1.')
+	// A recorded write does not block the next one.
+	const decided = await controller.write('udrzba', thirteen.split('\n').slice(0, 12).join('\n'), 'decision')
+	assert.equal(decided?.status, 'sent')
+	assert.equal(fixture.writes.length, 2)
+})
+
+test('an unknown write is never retried; clearing it re-reads the page', async () => {
+	const { controller, transport } = await ready()
+	controller.setOpen('udrzba')
+	await setImmediate()
+	let calls = 0
+	transport.writeTopic = async () => {
+		calls++
+		throw new RemoteTopicsError(504, 'unknown')
+	}
+	controller.setDraft(topicWriteKey('udrzba'), 'Jednou.')
+	const failure = await controller.write('udrzba', 'Jednou.', 'note')
+	assert.ok(failure && failure.status === 'unknown')
+	assert.equal(controller.write('udrzba', 'Jednou.', 'note'), false, 'blocked until checked')
+	assert.equal(controller.draft(topicWriteKey('udrzba')), 'Jednou.', 'the text stays')
+	controller.clearWrite('udrzba')
+	assert.equal(controller.getSnapshot().writes.size, 0)
 	assert.equal(calls, 1)
 })
 
