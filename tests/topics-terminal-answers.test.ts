@@ -18,11 +18,16 @@ import {
 	createTerminalPromptReader,
 } from '../src/topics/terminal-prompt-reader.js'
 import {
+	type JakubPrompt,
 	type TerminalPrompt,
 	answeringPrompts,
+	answersCertainly,
+	asksBack,
 	coverageStart,
 	jakubPromptsOfLines,
 	promptNotByJakub,
+	questionLines,
+	scanTranscript,
 	terminalPromptOfLine,
 } from '../src/topics/terminal-prompts.js'
 
@@ -177,7 +182,15 @@ function fakeReader(byTerminal: Record<string, Partial<TerminalTranscript> | nul
 	}
 }
 
-const p = (minutes: number, text: string): TerminalPrompt => ({ uuid: `${minutes}`, at: at(minutes).getTime(), text })
+/** One of Jakub's prompts; by default after an agent message that asked one thing, no other prompt between. */
+const p = (minutes: number, text: string, extra: Partial<JakubPrompt> = {}): JakubPrompt => ({
+	uuid: `${minutes}`,
+	at: at(minutes).getTime(),
+	text,
+	agentQuestions: 1,
+	previousPromptAt: null,
+	...extra,
+})
 
 test(
 	'answerFromTerminal: answered as Jakub, nothing delivered back, one topic.answer, Signals ask closed',
@@ -246,19 +259,28 @@ test(
 )
 
 test(
-	'several questions on one terminal: every one asked before the prompt closes, a later one stays open',
+	'several questions on one terminal: none closes, each asked before the prompt is marked once, later ones not',
 	withDb(async db => {
 		const q1 = askBound(db, 'Otázka 1?', at(0))
 		const q2 = askBound(db, 'Otázka 2?', at(1))
 		const q3 = askBound(db, 'Otázka 3?', at(9))
 		const elsewhere = askBound(db, 'Jiný agent?', at(0), OTHER, 'jvs')
-		const service = new TopicTerminalAnswers(db, fakeReader({ [TERM]: { prompts: [p(5, '1. ne 2. ano')] } }), {
-			now: () => at(10),
-		})
-		const answered = await service.tick()
-		assert.deepEqual(answered.map(q => q.id).sort(), [q1.id, q2.id].sort())
-		assert.equal(db.topics.question(q3.id)?.state, 'open')
-		assert.equal(db.topics.question(elsewhere.id)?.state, 'open')
+		const since = db.events.after(0).at(-1)?.id ?? 0
+		const service = new TopicTerminalAnswers(
+			db,
+			fakeReader({ [TERM]: { prompts: [p(5, '1. ne 2. ano', { agentQuestions: 2 })] } }),
+			{ now: () => at(10) },
+		)
+		assert.deepEqual(await service.tick(), [])
+		assert.deepEqual(await service.tick(), [])
+		for (const q of [q1, q2, q3, elsewhere]) assert.equal(db.topics.question(q.id)?.state, 'open')
+		const notes = db.events.after(since).filter(e => e.kind === 'topic.note')
+		assert.deepEqual(notes.map(e => e.detail.question).sort(), [q1.id, q2.id].sort(), 'one note per question, once')
+		assert.ok(notes.every(e => e.author === 'helm' && e.detail.via === 'terminal'))
+		const history = db.topics.events(db.topics.require('udrzba').id).filter(e => e.kind === 'note')
+		assert.equal(history.length, 2)
+		assert.match(history[0]?.text ?? '', /^Jakub replied in the agent’s terminal; the question stays open/)
+		assert.notEqual(db.signals.getAskByKey(topicQuestionAskKey('udrzba', q1.id))?.state, 'done')
 	}),
 )
 
@@ -283,15 +305,17 @@ test(
 				text: 'Session?',
 				for: 'jakub',
 				by: 'agent',
-				terminal: TERM,
+				terminal: OTHER,
 				session: 'aaaaaaaa-0000-4000-8000-000000000000',
 			},
 			at(1),
 		)
 		fileQuestionAsk(db, topic, bound, at(1))
-		const other = new TopicTerminalAnswers(db, fakeReader({ [TERM]: { prompts: [p(5, 'ano')] } }), {
-			now: () => at(10),
-		})
+		const other = new TopicTerminalAnswers(
+			db,
+			fakeReader({ [TERM]: { prompts: [p(5, 'ano')] }, [OTHER]: { prompts: [p(5, 'ano')] } }),
+			{ now: () => at(10) },
+		)
 		const answered = await other.tick()
 		assert.deepEqual(
 			answered.map(q => q.id),
@@ -411,5 +435,95 @@ test(
 		const other = askBound(db, 'Jiné?', at(0), TERM, 'hotove')
 		db.topics.update('hotove', { status: 'done' }, at(1))
 		assert.ok(!db.topics.openTerminalQuestions().some(q => q.id === other.id))
+	}),
+)
+
+test('answersCertainly: only one question, asked in the latest exchange, one thing asked, no asking back', () => {
+	const asked = at(0).getTime()
+	assert.equal(answersCertainly(p(5, 'B'), asked, 1), true)
+	assert.equal(answersCertainly(p(5, 'B'), asked, 2), false, 'two open questions')
+	assert.equal(answersCertainly(p(5, 'B', { agentQuestions: 2 }), asked, 1), false, 'the agent asked two things')
+	assert.equal(answersCertainly(p(5, 'B', { agentQuestions: 0 }), asked, 1), false, 'the agent asked nothing')
+	assert.equal(answersCertainly(p(5, 'B', { agentQuestions: null }), asked, 1), false, 'not read')
+	assert.equal(answersCertainly(p(5, 'B', { previousPromptAt: at(2).getTime() }), asked, 1), false, 'a later exchange')
+	assert.equal(answersCertainly(p(5, 'B', { previousPromptAt: at(-2).getTime() }), asked, 1), true)
+	assert.equal(answersCertainly(p(5, '3 nechápu. jak pro víc jeřábů na stavbě?'), asked, 1), false, 'asks back')
+	assert.equal(asksBack('Nerozumím tomu'), true)
+	assert.equal(asksBack('ano, varianta B'), false)
+})
+
+test('questionLines: lines that ask, Markdown and quotes around the mark, never inside code', () => {
+	const message = [
+		'Bod 1 je hotový.',
+		'- **2:** Zrušit v kroku 1 volbu „Změnit konfiguraci jeřábu“?',
+		'- **3:** Má jít jeden dodatek pro víc jeřábů?**',
+		'```',
+		'if (x?) y?',
+		'```',
+		'Jestli tam cena měla zůstat, vrátím ji.',
+	].join('\n')
+	assert.equal(questionLines(message), 2)
+	assert.equal(questionLines('Hotovo.'), 0)
+})
+
+test('scanTranscript: each prompt knows the agent\u2019s last message and the previous prompt, across reads', () => {
+	const first = scanTranscript([
+		userLine('Přečti si a proveď brief: /x', at(-10)),
+		assistantLine('Hotovo. A nebo B?', at(-5)),
+	])
+	assert.deepEqual(first.prompts, [])
+	const next = scanTranscript([userLine('B', at(5))], first.carry)
+	assert.equal(next.prompts.length, 1)
+	assert.equal(next.prompts[0]?.agentQuestions, 1)
+	assert.equal(next.prompts[0]?.previousPromptAt, at(-10).getTime())
+	// A relay between the question and Jakub's prompt starts another exchange.
+	const relayed = scanTranscript([
+		assistantLine('A nebo B?', at(1)),
+		userLine('Jakub rozhodl: A', at(2)),
+		assistantLine('Dobře. Mám pokračovat?', at(3)),
+		userLine('jo', at(4)),
+	])
+	assert.equal(relayed.prompts[0]?.previousPromptAt, at(2).getTime())
+	assert.equal(answersCertainly(relayed.prompts[0] as JakubPrompt, at(0).getTime(), 1), false)
+})
+
+test(
+	'the two live cases of 2026-12-16 stay open and are marked, a plain one-question answer still closes',
+	withDb(async db => {
+		// #163/#164: two questions filed after a message asking 2 and 3; Jakub asks back about 3.
+		const a = askBound(db, 'Zrušit zaškrtávátko „Změnit konfiguraci“?', at(1))
+		const b = askBound(db, 'Jeden dodatek pro víc jeřábů?', at(1))
+		const reply = scanTranscript([
+			assistantLine('Bod 1 je hotový.\n- **2:** Zrušit volbu?\n- **3:** Jeden dodatek pro víc jeřábů?', at(0)),
+			userLine('3 nechápu. jak pro víc jeřábů na stavbě? vždycky to je na jeden projekt.', at(5)),
+		]).prompts
+		// #156: one question, filed after a message asking a design pick AND it; Jakub answers the design pick.
+		const m7 = askBound(db, 'M7: předělat stejně jako tab Historie?', at(1), OTHER, 'jvs')
+		const pick = scanTranscript([
+			assistantLine('1. Který vzhled chceš, A, B, C, nebo D?\n2. M7: mám ho předělat stejně jako tab Historie?', at(0)),
+			userLine('to upravit a uložit tam nechceme. ani v jedný variantě.', at(5)),
+		]).prompts
+		const service = new TopicTerminalAnswers(
+			db,
+			fakeReader({ [TERM]: { prompts: reply }, [OTHER]: { prompts: pick } }),
+			{
+				now: () => at(10),
+			},
+		)
+		assert.deepEqual(await service.tick(), [])
+		for (const q of [a, b, m7]) assert.equal(db.topics.question(q.id)?.state, 'open')
+
+		// The plain case: the agent asked one thing, it is the only question, Jakub answers.
+		const plain = askBound(db, 'Merge?', at(1), OTHER, 'plain')
+		const answer = scanTranscript([
+			assistantLine('Hotovo. Mám to mergnout?', at(0)),
+			userLine('jo, merge', at(5)),
+		]).prompts
+		db.topics.drop(m7.id, undefined, 'dispatcher', at(6))
+		const closing = new TopicTerminalAnswers(db, fakeReader({ [OTHER]: { prompts: answer } }), { now: () => at(10) })
+		assert.deepEqual(
+			(await closing.tick()).map(q => q.id),
+			[plain.id],
+		)
 	}),
 )

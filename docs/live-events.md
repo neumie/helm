@@ -119,6 +119,17 @@ read back to before the question counts (from its first record, or for a window 
 the latest of its first conversation records) (a new agent or `/clear` in the pane never answers an older
 question), and a question asked with `--deliver` only by its own session.
 
+It closes the question only when that is certain (`answersCertainly`): the question is the terminal's only
+open one asked before the prompt, it was asked in the agent's latest exchange (no other prompt reached the
+agent between the question and Jakub's), the agent's last message before his prompt asked exactly one thing
+(one line ending in "?", outside code), and Jakub does not ask back ("?", "nechápu", "jak to myslíš"). He
+often answers one of several numbered points or asks back, so anything else leaves the question open and adds
+one history note by `helm` ("Jakub replied in the agent's terminal; the question stays open: check whether that
+answered it (question #N: …)") with a `topic.note` live event (`detail.question`, `detail.via: "terminal"`),
+once per question (dedupe key `terminal-reply:q<id>`). Two false closes on 2026-12-16 led to this: "3 nechápu…"
+after a message with points 2 and 3 closed both questions, and a reply about a design pick closed the second
+question of the same message.
+
 Opt-in on purpose: an agent that waits with `helm events wait` would otherwise get the answer twice.
 Signals asks keep their own binding (`helm signal add --terminal`, delivered by Helm desktop).
 

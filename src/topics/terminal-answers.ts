@@ -11,6 +11,12 @@
 // that proves the session already existed when it was asked (a new agent in the same pane never answers an
 // earlier agent's question) and that the prompt taken really is the first one after it.
 //
+// Only a certain answer closes it (answersCertainly: asked in the agent's latest exchange, the terminal's only
+// open question, the agent's last message asked exactly one thing, Jakub does not ask back). Jakub often
+// answers one of several points or asks back ("3 nechápu…" closed two questions on 2026-12-16; a reply about a
+// design pick closed a second question asked in the same message): then the question stays open and gets one
+// history note plus a `topic.note` (TopicStore.markTerminalReply) so the dispatcher checks it.
+//
 // Never throws; a failed read leaves the questions open for the next check. Ticks never overlap.
 
 import type { DB } from '../db/client.js'
@@ -20,7 +26,7 @@ import type { TopicQuestion } from './contract.js'
 import { closeQuestionAsk } from './signals-bridge.js'
 import type { TerminalQuestion } from './store.js'
 import type { TerminalPromptReader, TerminalTranscript } from './terminal-prompt-reader.js'
-import { answeringPrompts } from './terminal-prompts.js'
+import { answeringPrompts, answersCertainly } from './terminal-prompts.js'
 
 export const CHECK_MS = 15_000
 
@@ -103,24 +109,43 @@ export class TopicTerminalAnswers {
 					coversQuestion(transcript, question.askedAt) &&
 					(question.session === null || question.session.toLowerCase() === transcript.sessionId.toLowerCase()),
 			)
-			for (const { question, prompt } of answeringPrompts(eligible, transcript.prompts)) {
+			const matches = answeringPrompts(eligible, transcript.prompts)
+			const closed = new Set<number>()
+			for (const { question, prompt } of matches.sort((a, b) => a.prompt.at - b.prompt.at)) {
 				if (this.stopped) break
 				const now = this.options.now?.() ?? new Date()
+				const asked = Date.parse(question.askedAt)
+				// Every question on this terminal still open and asked before the prompt (read or not).
+				const openBefore = questions.filter(q => !closed.has(q.id) && Date.parse(q.askedAt) < prompt.at).length
+				if (!answersCertainly(prompt, asked, openBefore)) {
+					if (this.db.topics.markTerminalReply(question.id, terminal, new Date(prompt.at), now)) {
+						const slug = this.db.topics.get(question.topicId)?.slug
+						log.info(
+							'topics',
+							`Question #${question.id}${slug ? ` (${slug})` : ''}: Jakub replied in its terminal, left open`,
+						)
+						if (slug) this.changed(slug)
+					}
+					continue
+				}
 				const done = this.db.topics.answerFromTerminal(question.id, terminal, prompt.text, new Date(prompt.at), now)
 				if (!done) continue
+				closed.add(done.id)
 				closeQuestionAsk(this.db, done, now, 'jakub', SIGNAL_ASK_ANSWERED_REASON)
 				answered.push(done)
 				const slug = this.db.topics.get(done.topicId)?.slug
 				log.info('topics', `Question #${done.id}${slug ? ` (${slug})` : ''} answered in its agent's terminal`)
-				if (slug) {
-					try {
-						this.options.onAnswered?.(slug)
-					} catch {
-						// The answer is committed; the mirror never fails it.
-					}
-				}
+				if (slug) this.changed(slug)
 			}
 		}
 		return answered
+	}
+
+	private changed(slug: string): void {
+		try {
+			this.options.onAnswered?.(slug)
+		} catch {
+			// The change is committed; the mirror never fails it.
+		}
 	}
 }
