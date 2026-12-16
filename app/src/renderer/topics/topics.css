@@ -594,6 +594,68 @@
 	margin-left: auto;
 }
 
+/* "Brief me" (D45, open; TopicBrief.tsx). On a tile: an icon button in the tile's slot over its last line's
+   end (the age), shown on hover, on keyboard focus and while its receipt shows; the age steps aside. */
+.topics-tile-slot {
+	position: relative;
+}
+
+.topics-tile-brief {
+	position: absolute;
+	right: 4px;
+	bottom: 2px;
+	opacity: 0;
+	transition: opacity var(--motion-state) var(--ease-out);
+}
+
+.topics-tile-slot:hover .topics-tile-brief,
+.topics-tile-slot:focus-within .topics-tile-brief,
+.topics-tile-brief[data-shown="true"] {
+	opacity: 1;
+}
+
+.topics-tile-slot:hover .topics-tile-age,
+.topics-tile-slot:focus-within .topics-tile-age,
+.topics-tile-slot:has(.topics-tile-brief[data-shown="true"]) .topics-tile-age {
+	visibility: hidden;
+}
+
+/* The receipt under the meta: one dim line (a refusal in the warning tone), clear of the icon. */
+.topics-tile-brief-receipt,
+.topics-brief-receipt {
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topics-tile-brief-receipt {
+	padding-right: 24px;
+}
+
+.topics-tile-brief-receipt[data-problem="true"],
+.topics-brief-receipt[data-problem="true"] {
+	color: var(--warn);
+}
+
+/* In the page bar: a quiet small button before Close/Pause, its receipt to its left. Off, it is dim and a
+   click says why there. */
+.topics-brief-page {
+	display: inline-flex;
+	flex: 0 1 auto;
+	min-width: 0;
+	align-items: center;
+	gap: 8px;
+}
+
+.topics-brief-receipt {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.btn.topics-brief-off {
+	color: var(--text-2);
+}
+
 /* Whose move on a tile (§9 ruling 133): always the right end of the title row, one short word. While an
    agent works the shared ActivityIndicator stands in for the glyph and the word is --text-0; Okena
    unreadable says Unknown, dim. The full turn text is the tooltip. */

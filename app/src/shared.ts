@@ -506,7 +506,27 @@ export const TOPICS_IPC = {
 	 * `topic.note`), `decision` = a decision (`topic.decision`). The dispatcher wakes on both.
 	 */
 	write: 'topics:write',
+	/**
+	 * invoke(slug) → asks the dispatcher agent for a brief on the topic: one request typed into its terminal
+	 * through the agent dock (topic-brief.ts). A second click within 30 s answers with the first request.
+	 */
+	brief: 'topics:brief',
 } as const
+
+/** Whether the Topics column offers "Brief me" (topic-brief.ts `dispatcherView`). */
+export interface TopicsDispatcherView {
+	/** A dispatcher terminal is set and the agent dock lists a Claude session there. */
+	ready: boolean
+	/** The dispatcher's name as the dock shows it, or the label it was registered with. */
+	name: string | null
+	/** Why the action is off; when ready, a note (it is working: the request waits). Null: nothing to say. */
+	why: string | null
+}
+
+/** What happened to a brief request. */
+export type TopicBriefResult =
+	| { ok: true; delivery: 'typed' | 'queued'; agent: string }
+	| { ok: false; error: string; uncertain?: boolean }
 
 /** How Jakub's entry from the topic page is recorded (limits and checks: src/topics/write-rules.ts). */
 export type TopicWriteAs = import('../../src/topics/write-rules').TopicWriteKind
@@ -522,6 +542,8 @@ export interface TopicsBridgeState {
 	error: string | null
 	/** ms since epoch of the last successful read. */
 	at: number | null
+	/** The brief action's dispatcher (absent from an older main: the action is not offered). */
+	dispatcher?: TopicsDispatcherView
 }
 
 export interface TopicsApi {
@@ -550,6 +572,8 @@ export interface TopicsApi {
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
 	/** Jakub writes what should happen: a history note, or a decision. */
 	write(slug: string, text: string, as: TopicWriteAs): Promise<import('./shared-helm').HelmResult<TopicWriteResult>>
+	/** Asks the dispatcher for a brief on the topic (typed into its terminal). */
+	brief(slug: string): Promise<TopicBriefResult>
 }
 
 export interface SignalsBridgeState {

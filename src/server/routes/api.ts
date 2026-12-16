@@ -76,6 +76,7 @@ import { log } from '../../util/logger.js'
 import { sameFilesystemPath } from '../../util/path-identity.js'
 import { defaultDaemonControl, scheduleDaemonRestart } from '../restart.js'
 import type { DaemonControl } from '../restart.js'
+import { dispatcherRoutes } from './dispatcher.js'
 import { type EventRouteDependencies, eventRoutes } from './events.js'
 import { type SignalRouteDependencies, signalRoutes } from './signals.js'
 import { type TopicRouteDependencies, topicRoutes } from './topics.js'
@@ -2314,6 +2315,9 @@ export function apiRoutes({
 
 	// Topics: long-running work (state, questions, decisions, links, history). Global like Signals.
 	api.route('/topics', topicRoutes(db, { ...profileContext?.topics, controlAuthorized: localControlAuthorized }))
+
+	// Where the dispatcher agent runs (Topics brief requests): daemon-global, src/dispatcher/target.ts.
+	api.route('/dispatcher', dispatcherRoutes(db))
 
 	// Live events: Topics and Signals changes as Server-Sent Events (docs/live-events.md).
 	api.route('/events', eventRoutes(db, profileContext?.events))

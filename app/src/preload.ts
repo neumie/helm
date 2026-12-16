@@ -34,6 +34,7 @@ import type {
 	TerminalTransferMoveResult,
 	TerminalTransferPreflight,
 	ThemeListEntry,
+	TopicBriefResult,
 	TopicWriteAs,
 	TopicWriteResult,
 	TopicsApi,
@@ -145,6 +146,7 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	setStatus: 'topics:set-status',
 	snooze: 'topics:snooze',
 	write: 'topics:write',
+	brief: 'topics:brief',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -455,6 +457,8 @@ const api: HelmApi = {
 			invokeHelm<TopicDetail>(TOPICS_CHANNELS.snooze, slug, until, from),
 		write: (slug: string, text: string, as: TopicWriteAs) =>
 			invokeHelm<TopicWriteResult>(TOPICS_CHANNELS.write, slug, text, as),
+		brief: (slug: string) =>
+			ipcRenderer.invoke(TOPICS_CHANNELS.brief, slug, sessionProfileToken) as Promise<TopicBriefResult>,
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),

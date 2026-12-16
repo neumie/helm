@@ -3,7 +3,7 @@ import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 // (Jakub's vault notes, Okena, ClientCare, Wispr Flow), times relative to load so ages never drift,
 // and an in-memory TopicsService that records what the column asked for. Never imported by
 // production renderer code.
-import type { TopicWriteAs, TopicWriteResult, TopicsBridgeState } from '../../shared'
+import type { TopicBriefResult, TopicWriteAs, TopicWriteResult, TopicsBridgeState } from '../../shared'
 import type {
 	HelmResult,
 	TopicDecision,
@@ -725,6 +725,8 @@ export interface TopicsFixture {
 	releaseWrites(): void
 	/** Browser tests only: the next write is recorded but no answer comes back (main's "not confirmed"). */
 	unconfirmNextWrite: boolean
+	/** Topics "Brief me" asked the dispatcher about, in order. */
+	briefs: string[]
 }
 
 export interface TopicsFixtureOptions {
@@ -740,6 +742,43 @@ export interface TopicsFixtureOptions {
 	agentWaits?: 'message' | 'long' | 'unread' | 'no-terminal'
 	/** Show in Okena fails with this (e.g. the terminal closed meanwhile). */
 	revealFails?: string
+	/**
+	 * "Brief me"'s dispatcher: `idle` (default) types the request in, `working` queues it, `dialog` refuses
+	 * (an open dialog), `unset` = no dispatcher terminal set, `absent` = set but no Claude session there.
+	 */
+	dispatcher?: 'idle' | 'working' | 'dialog' | 'unset' | 'absent'
+	/** Asking for a brief takes this long (the sending state shows meanwhile). */
+	briefDelay?: number
+}
+
+const DISPATCHER_NAME = 'dispatcher'
+
+/** The column's dispatcher view for a fixture state (main's dispatcherView words). */
+export function fixtureDispatcherView(
+	state: NonNullable<TopicsFixtureOptions['dispatcher']>,
+): NonNullable<TopicsBridgeState['dispatcher']> {
+	switch (state) {
+		case 'unset':
+			return {
+				ready: false,
+				name: null,
+				why: 'No dispatcher terminal is set: run helm dispatcher here in the dispatcher’s terminal.',
+			}
+		case 'absent':
+			return {
+				ready: false,
+				name: null,
+				why: 'No Claude session is running in the dispatcher’s terminal (Helm terminal 904e2aed (work)).',
+			}
+		case 'working':
+			return {
+				ready: true,
+				name: DISPATCHER_NAME,
+				why: 'The dispatcher is working: the request waits until its turn ends.',
+			}
+		default:
+			return { ready: true, name: DISPATCHER_NAME, why: null }
+	}
 }
 
 const STATUS_HISTORY: Record<TopicStatus, string> = {
@@ -758,6 +797,8 @@ export function createTopicsFixture({
 	answerDelay = 0,
 	agentWaits,
 	revealFails,
+	dispatcher = 'idle',
+	briefDelay = 0,
 }: TopicsFixtureOptions = {}): TopicsFixture {
 	const now = Date.now()
 	const details = scenario === 'topics' ? topicDetailFixtures(now) : []
@@ -780,9 +821,9 @@ export function createTopicsFixture({
 			? { snapshot: null, error: 'Helm daemon is not reachable', at: null }
 			: scenario === 'reading'
 				? { snapshot: null, error: null, at: null }
-				: { snapshot: snapshot(), error: null, at: now }
+				: { snapshot: snapshot(), error: null, at: now, dispatcher: fixtureDispatcherView(dispatcher) }
 	const publish = () => {
-		state = { snapshot: snapshot(), error: null, at: Date.now() }
+		state = { snapshot: snapshot(), error: null, at: Date.now(), dispatcher: fixtureDispatcherView(dispatcher) }
 		for (const listener of listeners) listener()
 	}
 	const held: (() => void)[] = []
@@ -806,6 +847,7 @@ export function createTopicsFixture({
 			for (const release of held.splice(0)) release()
 		},
 		unconfirmNextWrite: false,
+		briefs: [],
 		service: {
 			getState: () => state,
 			subscribe(listener) {
@@ -876,6 +918,15 @@ export function createTopicsFixture({
 			open: async url => {
 				fixture.opened.push(url)
 				return { data: true }
+			},
+			brief: async (slug): Promise<TopicBriefResult> => {
+				if (briefDelay > 0) await new Promise(done => window.setTimeout(done, briefDelay))
+				const view = fixtureDispatcherView(dispatcher)
+				if (!view.ready) return { ok: false, error: view.why ?? 'Off.' }
+				if (dispatcher === 'dialog')
+					return { ok: false, error: `${DISPATCHER_NAME} has a dialog or a reply open: answer it first.` }
+				fixture.briefs.push(slug)
+				return { ok: true, delivery: dispatcher === 'working' ? 'queued' : 'typed', agent: DISPATCHER_NAME }
 			},
 			reveal: async terminal => {
 				fixture.reveals.push(terminal)

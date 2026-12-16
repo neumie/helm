@@ -471,7 +471,8 @@ const signalsMain = new SignalsMain({
 	readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR,
 })
 // Topics column (topics-main.ts): reads only while the column is on screen; Jakub's answers carry the
-// control token so they are recorded as his. Read-only in a side-by-side run, like Signals.
+// control token so they are recorded as his. Read-only in a side-by-side run, like Signals. "Brief me"
+// asks the dispatcher agent through the agent dock.
 const topicsMain = new TopicsMain({
 	request: createSignalsDaemonRequest(
 		daemonUrl,
@@ -482,6 +483,8 @@ const topicsMain = new TopicsMain({
 	openExternal: url => shell.openExternal(url),
 	readOnly: signalsReadOnly,
 	readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR,
+	// "Brief me" types into the dispatcher's terminal through the agent dock (topic-brief.ts).
+	dock: launchPolicy.agentDock ? agentDock : null,
 })
 // Transfer preflight is narrower than ordinary terminal IPC: it also requires
 // the current main renderer. A future move must add the controller's complete

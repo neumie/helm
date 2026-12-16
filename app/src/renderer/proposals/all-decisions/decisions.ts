@@ -47,4 +47,29 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = []
+export const DECISIONS: readonly DecisionGroup[] = [
+	{
+		decision: 'D45',
+		name: 'Brief k tématu',
+		intro:
+			'Klik u tématu pošle dispečerovi do terminálu prompt, ať ti vysvětlí, co v tématu teď řešíme, co je hotové, co běží, co čeká na tebe a co dál; odpoví ti v chatu. Když dispečer zrovna pracuje, prompt počká na konec jeho tahu. Kde má akce být? Najeď myší na dlaždici a zkus kliknout.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D45 Topic brief/Desktop',
+				decision: 'D45',
+				topic: 'Desktop: Údržba otevřená, dispečer volný',
+				question: 'Ikona na dlaždici, tlačítko na stránce tématu, nebo obojí?',
+				height: 860,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D45 Topic brief/Off',
+				decision: 'D45',
+				topic: 'Vypnutý stav: dispečer není nastavený',
+				question: 'Stačí takhle říct, proč brief nejde (ztlumené tlačítko, důvod v nápovědě a po kliku)?',
+				height: 860,
+			},
+		],
+	},
+]

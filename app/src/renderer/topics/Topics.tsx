@@ -30,10 +30,12 @@ import { ColumnSwitch, type ColumnView } from '../column-switch'
 import { IconBtn } from '../icon-button'
 import { GLYPH } from '../sidebar/ui'
 import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from './TopicAgent'
+import { BriefPageAction, type BriefReceipt, BriefTileAction, briefReceiptText, useTopicBriefs } from './TopicBrief'
 import { TopicComposer } from './TopicComposer'
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
+import { DEFAULT_BRIEF_PLACE, type TopicBriefPlace, briefOnPage, briefOnTile } from './brief-place'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -76,6 +78,8 @@ export interface TopicsColumnProps {
 	now?: () => number
 	/** Review fixtures only: the topic page open on first render. */
 	initialOpen?: string
+	/** Where "Brief me" sits (D45, open; brief-place.ts). */
+	briefPlace?: TopicBriefPlace
 }
 
 /** The class of every Markdown field on the topic page (topics.css). */
@@ -103,11 +107,14 @@ function Tile({
 	now,
 	selected,
 	onOpen,
+	brief,
 }: {
 	topic: TopicSummary
 	now: number
 	selected: boolean
 	onOpen(): void
+	/** "Brief me"'s last receipt for this topic (D45 tile action), shown as one line under the meta. */
+	brief?: BriefReceipt
 }) {
 	const counts = tileCounts(topic)
 	const working = topic.live.worktrees.filter(worktree => worktree.working).length
@@ -156,6 +163,15 @@ function Tile({
 				) : null}
 				<span className="topics-tile-age">{age(topic.updatedAt, now)}</span>
 			</span>
+			{brief ? (
+				<span
+					className="topics-tile-brief-receipt"
+					data-problem={brief.phase === 'problem' ? 'true' : undefined}
+					aria-live="polite"
+				>
+					{briefReceiptText(brief)}
+				</span>
+			) : null}
 		</button>
 	)
 }
@@ -580,12 +596,15 @@ function TopicPage({
 	now,
 	mod,
 	onClose,
+	brief,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
+	/** "Brief me" in the page bar (D45 page action), before the status actions. */
+	brief?: ReactNode
 }) {
 	const [detail, setDetail] = useState<TopicDetail | null>(null)
 	const [problem, setProblem] = useState<string | null>(null)
@@ -747,6 +766,7 @@ function TopicPage({
 						Back
 					</Btn>
 					<span className="topics-title-fill" />
+					{brief}
 					<TopicStatusControls
 						status={view.status}
 						pending={pending}
@@ -845,8 +865,12 @@ export function TopicsColumn({
 	mod = 'cmd',
 	now: clock = Date.now,
 	initialOpen,
+	briefPlace = DEFAULT_BRIEF_PLACE,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
+	const briefs = useTopicBriefs(service)
+	const dispatcher = state.dispatcher
+	const tileBrief = briefOnTile(briefPlace)
 	const now = useNow(clock)
 	const [open, setOpen] = useState<string | null>(initialOpen ?? null)
 	const listRef = useRef<HTMLDivElement>(null)
@@ -857,15 +881,31 @@ export function TopicsColumn({
 	// Paused and snoozed ones too, in their own "N paused" fold above it (§9 ruling 137).
 	const [closedShown, setClosedShown] = useState(false)
 	const [pausedShown, setPausedShown] = useState(false)
-	const tile = (topic: TopicSummary) => (
-		<Tile
-			key={topic.slug}
-			topic={topic}
-			now={now}
-			selected={open === topic.slug}
-			onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
-		/>
-	)
+	const tile = (topic: TopicSummary) => {
+		const card = (
+			<Tile
+				key={topic.slug}
+				topic={topic}
+				now={now}
+				selected={open === topic.slug}
+				onOpen={() => setOpen(current => (current === topic.slug ? null : topic.slug))}
+				{...(tileBrief ? { brief: briefs.receipts.get(topic.slug) } : {})}
+			/>
+		)
+		if (!tileBrief) return card
+		// The tile is one button; its hover action sits beside it in the same slot, over the age.
+		return (
+			<div key={topic.slug} className="topics-tile-slot">
+				{card}
+				<BriefTileAction
+					title={topic.title}
+					dispatcher={dispatcher}
+					receipt={briefs.receipts.get(topic.slug)}
+					onAsk={() => void briefs.ask(topic.slug)}
+				/>
+			</div>
+		)
+	}
 	// What waits on Jakub inside a fold shows on its toggle: "? 2" (questions and asks for him).
 	const waiting = (group: readonly TopicSummary[]) => group.reduce((sum, topic) => sum + tileCounts(topic).questions, 0)
 	const fold = (input: {
@@ -980,7 +1020,24 @@ export function TopicsColumn({
 					: null}
 			</div>
 			{openSummary ? (
-				<TopicPage key={openSummary.slug} summary={openSummary} service={service} now={now} mod={mod} onClose={close} />
+				<TopicPage
+					key={openSummary.slug}
+					summary={openSummary}
+					service={service}
+					now={now}
+					mod={mod}
+					onClose={close}
+					brief={
+						briefOnPage(briefPlace) ? (
+							<BriefPageAction
+								dispatcher={dispatcher}
+								receipt={briefs.receipts.get(openSummary.slug)}
+								onAsk={() => void briefs.ask(openSummary.slug)}
+								onExplain={why => briefs.explain(openSummary.slug, why)}
+							/>
+						) : undefined
+					}
+				/>
 			) : null}
 		</section>
 	)

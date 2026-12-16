@@ -12,7 +12,13 @@ import {
 	topicWriteRefusal,
 } from '../../src/topics/write-rules'
 import { parseExternalHttpUrl } from './external-url'
-import { TOPICS_IPC, type TopicWriteAs, type TopicWriteResult, type TopicsBridgeState } from './shared'
+import {
+	TOPICS_IPC,
+	type TopicBriefResult,
+	type TopicWriteAs,
+	type TopicWriteResult,
+	type TopicsBridgeState,
+} from './shared'
 import type {
 	HelmResult,
 	TopicDecision,
@@ -22,6 +28,7 @@ import type {
 	TopicStatus,
 	TopicsSnapshot,
 } from './shared-helm'
+import { type TopicBriefDock, TopicBriefs } from './topic-brief'
 
 export const TOPICS_POLL_MS = 5_000
 export const TOPICS_UNREACHABLE = 'Helm daemon is not reachable'
@@ -53,6 +60,11 @@ export interface TopicsMainOptions {
 	openExternal(url: string): Promise<void>
 	readOnly: boolean
 	readOnlyError?: string
+	/**
+	 * The agent dock, for "Brief me" (topic-brief.ts): the dispatcher's terminal is typed into through it.
+	 * Null or absent: the dock is off in this run and the action says so.
+	 */
+	dock?: TopicBriefDock | null
 	now?: () => number
 	timers?: TopicsTimers
 }
@@ -93,9 +105,16 @@ export class TopicsMain {
 	private reading: Promise<void> | null = null
 	private again = false
 	private stopped = false
+	private readonly briefs: TopicBriefs
 
 	constructor(options: TopicsMainOptions) {
 		this.options = options
+		this.briefs = new TopicBriefs({
+			request: (method, path) => this.call(method, path),
+			dock: options.dock ?? null,
+			readOnly: options.readOnly,
+			now: options.now,
+		})
 		this.timers = options.timers ?? {
 			setTimeout: (callback, ms) => {
 				const handle = setTimeout(callback, ms)
@@ -238,6 +257,16 @@ export class TopicsMain {
 		return result
 	}
 
+	/**
+	 * "Brief me": asks the dispatcher agent to explain the topic (topic-brief.ts). The column's dispatcher
+	 * view is refreshed after it, so a target that turned out missing shows at once.
+	 */
+	async brief(slug: unknown): Promise<TopicBriefResult> {
+		const result = await this.briefs.brief(slug)
+		this.publishDispatcher()
+		return result
+	}
+
 	async open(url: unknown): Promise<HelmResult<true>> {
 		const safe = topicOpenableUrl(url)
 		if (!safe) return { error: 'Only web and mail links open from Topics.', status: 400 }
@@ -278,6 +307,11 @@ export class TopicsMain {
 		ipc.handle(TOPICS_IPC.write, (event, slug, text, as, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.write(slug, text, as) : refused,
 		)
+		ipc.handle(TOPICS_IPC.brief, (event, slug, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken)
+				? this.brief(slug)
+				: ({ ok: false, error: refused.error } satisfies TopicBriefResult),
+		)
 	}
 
 	stop(): void {
@@ -305,22 +339,30 @@ export class TopicsMain {
 			this.again = false
 			const previous = this.state
 			// Closed topics too: the column folds them under "N closed" at the end of the list.
-			const result = await this.call<TopicsSnapshot>('GET', '/topics?all=1')
+			const [result] = await Promise.all([this.call<TopicsSnapshot>('GET', '/topics?all=1'), this.briefs.readTarget()])
 			if (this.stopped) return
+			const dispatcher = this.briefs.view()
 			if (result.data !== undefined && isSnapshot(result.data))
-				this.setState({ snapshot: result.data, error: null, at: this.now() })
+				this.setState({ snapshot: result.data, error: null, at: this.now(), dispatcher })
 			else
 				this.setState({
 					snapshot: previous.snapshot,
 					error: result.data !== undefined ? 'Helm daemon sent unreadable topics.' : result.error,
 					at: previous.at,
+					dispatcher,
 				})
 		} while (this.again && !this.stopped)
 	}
 
+	/** The dispatcher view changed outside a poll (after a brief request): publish it now. */
+	private publishDispatcher(): void {
+		if (this.stopped) return
+		this.setState({ ...this.state, dispatcher: this.briefs.view() })
+	}
+
 	private setState(state: TopicsBridgeState): void {
 		this.state = state
-		const comparable = JSON.stringify({ error: state.error, snapshot: state.snapshot })
+		const comparable = JSON.stringify({ error: state.error, snapshot: state.snapshot, dispatcher: state.dispatcher })
 		if (comparable === this.lastComparable) return
 		this.lastComparable = comparable
 		this.options.publish(state)

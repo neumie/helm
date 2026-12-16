@@ -1,7 +1,14 @@
 import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 // What the Topics column reads and does, as an injected service: production wraps the preload bridge
 // (window.helm.topics); stories and browser tests pass the in-memory fixture (topics-fixtures.ts).
-import type { AgentDockApi, TopicWriteAs, TopicWriteResult, TopicsApi, TopicsBridgeState } from '../../shared'
+import type {
+	AgentDockApi,
+	TopicBriefResult,
+	TopicWriteAs,
+	TopicWriteResult,
+	TopicsApi,
+	TopicsBridgeState,
+} from '../../shared'
 import type { HelmResult, TopicDetail, TopicQuestion, TopicStatus, TopicWorktreeTerminal } from '../../shared-helm'
 
 /** "Show in Okena": done, or why not (one quiet line under the worktree). */
@@ -23,7 +30,12 @@ export interface TopicsService {
 	write(slug: string, text: string, as: TopicWriteAs): Promise<HelmResult<TopicWriteResult>>
 	/** Focus a worktree agent's Okena terminal and raise Okena (the agent dock's reveal: focus only, never input). */
 	reveal(terminal: TopicWorktreeTerminal): Promise<TopicRevealResult>
+	/** "Brief me": ask the dispatcher agent for a brief on the topic (typed into its terminal by main). */
+	brief(slug: string): Promise<TopicBriefResult>
 }
+
+/** A rejected brief invoke says nothing about whether main typed it. */
+export const BRIEF_NOT_CONFIRMED = 'Not confirmed: check the dispatcher’s terminal before asking again.'
 
 /** Without the agent dock (a run with it off) nothing can focus Okena. */
 export const REVEAL_UNAVAILABLE = 'Okena terminals cannot be shown in this run.'
@@ -63,6 +75,7 @@ export function createTopicsService(
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
 		// A rejected invoke says nothing about whether main sent it: never a plain "not sent".
 		write: (slug, text, as) => api.write(slug, text, as).catch(() => ({ error: TOPIC_WRITE_UNCONFIRMED })),
+		brief: slug => api.brief(slug).catch(() => ({ ok: false, error: BRIEF_NOT_CONFIRMED, uncertain: true })),
 		reveal: async terminal => {
 			if (!dock) return { ok: false, detail: REVEAL_UNAVAILABLE }
 			try {

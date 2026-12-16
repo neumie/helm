@@ -4,6 +4,7 @@ import { execSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { postToDaemon, resolveBaseUrl } from './daemon-http.js'
+import { runDispatcherProcess } from './dispatcher.js'
 import { runDockProcess } from './dock.js'
 import { runEditCli } from './edit.js'
 import { runEventsProcess } from './events.js'
@@ -34,6 +35,7 @@ Commands:
   dock     Agent dock: Claude sessions (Okena, Helm terminals) that need you (watch/ls/show)
   signal   Signals: GitHub, Mail and agent asks that want you (ls/show/add/done/set/note/watch/poll)
   topic    Topics: long-running work, its state, questions, decisions, links (ls/show/add/set/ask/decide/link/log)
+  dispatcher  Where the dispatcher agent runs, for topic briefs from Helm (here/set/show/clear)
   events   Live events: block until a Topic answer, decision or Signals reply arrives (wait/tail)
   slack    Slack: connect, read, send and react (connect/status/user/read/send/react)
   help     Show this help message`
@@ -345,6 +347,17 @@ switch (command) {
 	case 'dock':
 	case 'signal':
 		;(command === 'dock' ? runDockProcess : runSignalProcess)(process.argv.slice(3)).then(
+			code => {
+				process.exitCode = code
+			},
+			error => {
+				console.error(`Error: ${error instanceof Error ? error.message.slice(0, 400) : error}`)
+				process.exitCode = 1
+			},
+		)
+		break
+	case 'dispatcher':
+		runDispatcherProcess(process.argv.slice(3)).then(
 			code => {
 				process.exitCode = code
 			},
