@@ -136,6 +136,8 @@ export class TopicBriefs {
 
 	/** Re-reads the target (TopicsMain's poll); a failed read keeps the last one. */
 	async readTarget(): Promise<DispatcherTarget | null | undefined> {
+		// Without the dock (or read-only) the action is off whatever the target: do not ask the daemon.
+		if (this.options.readOnly || this.options.dock === null) return this.target
 		const result = await this.get<{ target: DispatcherTarget | null }>('/dispatcher')
 		if (result.data !== undefined) this.target = result.data.target ?? null
 		return this.target

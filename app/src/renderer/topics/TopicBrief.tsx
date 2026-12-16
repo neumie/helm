@@ -126,7 +126,8 @@ export function BriefTileAction({
 		<span className="topics-tile-brief" data-shown={receipt ? 'true' : undefined}>
 			<IconBtn
 				label={`Brief me on ${title}. ${briefTooltip(dispatcher)}`}
-				disabled={off !== null || receipt?.phase === 'sending'}
+				// Not disabled while sending (focus would fall to the body); a second click is a no-op meanwhile.
+				disabled={off !== null}
 				onClick={onAsk}
 			>
 				{iconElement(ICONS.chatBubbleLeftEllipsis)}
@@ -155,6 +156,7 @@ export function BriefPageAction({
 					className="topics-brief-receipt"
 					data-problem={receipt.phase === 'problem' ? 'true' : undefined}
 					aria-live="polite"
+					title={briefReceiptText(receipt)}
 				>
 					{briefReceiptText(receipt)}
 				</span>
@@ -165,7 +167,6 @@ export function BriefPageAction({
 				sm
 				className={off ? 'topics-brief-button topics-brief-off' : 'topics-brief-button'}
 				title={briefTooltip(dispatcher)}
-				busy={receipt?.phase === 'sending'}
 				onClick={() => (off ? onExplain(off) : onAsk())}
 			>
 				Brief me

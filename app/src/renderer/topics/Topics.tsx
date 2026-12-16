@@ -168,6 +168,7 @@ function Tile({
 					className="topics-tile-brief-receipt"
 					data-problem={brief.phase === 'problem' ? 'true' : undefined}
 					aria-live="polite"
+					title={briefReceiptText(brief)}
 				>
 					{briefReceiptText(brief)}
 				</span>
@@ -953,7 +954,9 @@ export function TopicsColumn({
 		const tiles = [...(listRef.current?.querySelectorAll<HTMLElement>('.topics-tile') ?? [])]
 		if (tiles.length === 0) return
 		event.preventDefault()
-		const index = tiles.indexOf(document.activeElement as HTMLElement)
+		// The brief icon beside a tile counts as that tile.
+		const active = document.activeElement
+		const index = tiles.findIndex(tile => tile === active || tile.closest('.topics-tile-slot')?.contains(active))
 		const next = event.key === 'ArrowDown' ? Math.min(tiles.length - 1, index + 1) : Math.max(0, index - 1)
 		tiles[index === -1 ? 0 : next]?.focus()
 	}
