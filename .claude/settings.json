@@ -1,0 +1,19 @@
+{
+	"enabledPlugins": {
+		"typescript-lsp@claude-plugins-official": false
+	},
+	"hooks": {
+		"Stop": [
+			{
+				"hooks": [
+					{
+						"type": "command",
+						"command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-typecheck.mjs\"; [ -f \"$f\" ] || exit 0; exec node \"$f\"",
+						"statusMessage": "Type-checking changed TypeScript…",
+						"timeout": 600
+					}
+				]
+			}
+		]
+	}
+}

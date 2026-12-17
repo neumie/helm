@@ -9,7 +9,10 @@ helm.config.json
 # legacy name (pre-rename installs may still have one)
 vigil.config.json
 .env
-.claude/
+# Agent settings are local, except the shared settings and hooks (LSP off, Stop-hook type check).
+**/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
 .superpowers/
 .pi-subagents/
 docs/superpowers/
