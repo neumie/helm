@@ -340,12 +340,29 @@ test('closed topics fold under "N closed"; Close and Reopen on the topic page', 
 
 	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
 	await expect(view.page.getByRole('button', { name: 'Pause' })).toBeVisible()
-	await view.page.getByRole('button', { name: 'Close topic' }).click()
+	// Údržba has open questions: Close asks first, Cancel changes nothing (§9 ruling 146).
+	const close = view.page.getByRole('button', { name: 'Close topic' })
+	await close.focus()
+	await page.keyboard.press('Enter')
+	const confirm = view.page.getByRole('button', { name: /^Close and drop \d+ open questions?$/ })
+	await expect(confirm).toBeVisible()
+	// Keyboard users keep their place: the confirmation takes focus, Cancel gives it back to Close.
+	await expect(confirm).toBeFocused()
+	await expect(close).toHaveAttribute('aria-expanded', 'true')
+	await view.page.getByRole('button', { name: 'Cancel' }).click()
+	await expect(confirm).toHaveCount(0)
+	await expect(close).toBeFocused()
+	await expect(close).toHaveAttribute('aria-expanded', 'false')
+	await close.click()
+	await confirm.click()
 	await expect(view.page.getByRole('button', { name: 'Reopen' })).toBeVisible()
 	await expect(toggle).toHaveText(/3 closed/)
-	expect(await page.evaluate(() => window.__topicsFixture?.statusChanges.map(change => ({ ...change })))).toEqual([
-		{ slug: 'udrzba', status: 'done', from: 'active' },
-	])
+	const changes = await page.evaluate(() => window.__topicsFixture?.statusChanges.map(change => ({ ...change })))
+	expect(changes).toHaveLength(1)
+	expect(changes?.[0]).toMatchObject({ slug: 'udrzba', status: 'done', from: 'active' })
+	expect(changes?.[0]?.dropOpen?.length).toBeGreaterThan(0)
+	// Every open question went with the close; none is left open on the closed page.
+	await expect(view.page.getByRole('button', { name: 'Answer' })).toHaveCount(0)
 	await view.page.getByRole('button', { name: 'Reopen' }).click()
 	await expect(view.page.getByRole('button', { name: 'Close topic' })).toBeVisible()
 	await expect(toggle).toHaveText(/2 closed/)

@@ -10,10 +10,18 @@
 // Outcomes: 2xx → `delivered` / `queued` (Okena's own word). 409 (no Claude session detected, a
 // dialog open) → retried on a backoff, then `failed`. 404 in every profile → `failed` (the terminal
 // is gone). Okena not running → retried, then `failed`. Any other transport error → `unconfirmed`.
+//
+// An agent that moved: agents get restarted in a new Okena terminal with `claude --resume <session>`, which
+// keeps the Claude session id. A question asked with `--deliver` remembers that session, so before typing
+// Helm looks it up (Okena's `GET /v1/claude/sessions/{id}`, as `okena claude find`, then Claude Code's own
+// session registry, which also sees panes Okena's hooks never reached) and types into the terminal that runs
+// it now; the outcome names that terminal and the store moves the question's binding there. A session found
+// nowhere is retried (the agent may be resuming right now), then `failed` with the reason. Never typed into
+// a terminal the registry shows running another session.
 
 import { oneLine } from '../agent-dock/text.js'
 import { OKENA_NOT_CONFIGURED } from '../extensions/okena/client.js'
-import type { TopicDeliveryJob, TopicDeliveryOutcome } from '../topics/store.js'
+import { RESTARTED_WHILE_SENDING, type TopicDeliveryJob, type TopicDeliveryOutcome } from '../topics/store.js'
 import { log } from '../util/logger.js'
 import { LIVE_EVENT_JAKUB, authorKey } from './contract.js'
 import type { LiveEventStore } from './store.js'
@@ -23,6 +31,19 @@ export interface OkenaPromptClient {
 	postClaudePrompt(terminalId: string, text: string, opts?: { timeoutMs?: number }): Promise<unknown>
 	/** `GET /v1/claude/terminals/{id}` (404: not in this profile); checks which Claude session runs there. */
 	getClaudeSession(terminalId: string, opts?: { timeoutMs?: number }): Promise<unknown>
+	/** `GET /v1/claude/sessions/{id}` (404: no pane in this profile runs it, as Okena's hooks see it). */
+	findClaudeSession?(sessionId: string, opts?: { timeoutMs?: number }): Promise<unknown>
+}
+
+/**
+ * Claude Code's own session registry (`createClaudeTerminalReader`): which Okena terminal runs a Claude session,
+ * read from the processes themselves. Okena knows only sessions whose hooks reach it.
+ */
+export interface ClaudeSessionLocator {
+	/** The Okena terminal running this Claude session now; null when none Helm can see. */
+	terminalOf(sessionId: string): Promise<string | null>
+	/** The Claude session running in this Okena terminal now; null when none or unknown. */
+	sessionOf(terminalId: string): Promise<string | null>
 }
 
 /** The part of TopicStore this needs. */
@@ -31,7 +52,7 @@ export interface DeliveryStore {
 	nextDeliveryAt(): Date | null
 	claimDelivery(questionId: number): boolean
 	finishDelivery(questionId: number, outcome: TopicDeliveryOutcome, now: Date): void
-	recoverDeliveries(now: Date): number
+	recoverDeliveries(now: Date): Pick<TopicDeliveryJob, 'questionId' | 'terminal'>[]
 }
 
 export interface TopicAnswerDeliveryOptions {
@@ -39,6 +60,10 @@ export interface TopicAnswerDeliveryOptions {
 	events: Pick<LiveEventStore, 'subscribe'>
 	/** One client per Okena profile, the active one first (a terminal lives in one of them). */
 	clients(): OkenaPromptClient[]
+	/** Finds an asking agent that moved to another terminal (Claude Code's session registry). */
+	sessions?: ClaudeSessionLocator
+	/** After a final outcome other than typed/queued (`failed`, `unconfirmed`): the job and why. Must not throw. */
+	onUndelivered?(job: Pick<TopicDeliveryJob, 'questionId' | 'terminal'>, outcome: TopicDeliveryOutcome): void
 	now?: () => Date
 	/** Waits before each retry; after the last one the delivery fails. */
 	retryDelaysMs?: readonly number[]
@@ -46,6 +71,17 @@ export interface TopicAnswerDeliveryOptions {
 
 /** About 33 minutes in all: long enough for an agent to finish a turn or Okena to start. */
 export const DELIVERY_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000, 600_000, 900_000] as const
+/**
+ * An agent busy in a pane Okena has no hooks for (restarted with `claude --resume`, never by `okena claude start`):
+ * Okena cannot queue a prompt there (409 "Claude is busy and Okena's hooks are not attached"), but types it once
+ * the agent is idle. So Helm asks again every minute, without using up a try, for up to 12 hours after the answer.
+ * Typing into the busy pane itself (okena send + Enter) is never done: with no hooks nobody knows whether a
+ * permission dialog is open, and Enter would answer it.
+ */
+export const DELIVERY_BUSY_RETRY_MS = 60_000
+export const DELIVERY_BUSY_WAIT_MS = 12 * 60 * 60_000
+/** Okena's 409 for a busy pane without hooks (okena-remote-server routes/claude.rs, `ClaudeRemoteError::Busy`). */
+const OKENA_BUSY = /\bbusy\b.*hooks are not attached/i
 
 const PROMPT_MAX = 6000
 const POST_TIMEOUT_MS = 10_000
@@ -105,6 +141,43 @@ export function deliveryPrompt(job: TopicDeliveryJob): string {
 		: `${text.slice(0, PROMPT_MAX - 40)}\n… (cut; helm topic show ${job.topicSlug})`
 }
 
+const TERMINAL = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/
+
+/** `af689e19`: a terminal id short enough to read in a sentence. */
+function shortTerminal(id: string): string {
+	return id.slice(0, 8)
+}
+
+/**
+ * The Okena terminal running this Claude session now: Okena's own lookup in each profile first, then Claude
+ * Code's session registry. Null when neither sees it. Never throws.
+ */
+export async function findSessionTerminal(
+	sessionId: string,
+	clients: OkenaPromptClient[],
+	sessions?: ClaudeSessionLocator,
+): Promise<string | null> {
+	for (const client of clients) {
+		if (!client.findClaudeSession) continue
+		try {
+			const found = await client.findClaudeSession(sessionId, { timeoutMs: POST_TIMEOUT_MS })
+			const terminal = (found as { terminal_id?: unknown; session_id?: unknown } | null)?.terminal_id
+			const session = (found as { session_id?: unknown } | null)?.session_id
+			if (typeof terminal === 'string' && TERMINAL.test(terminal) && (session === undefined || session === sessionId)) {
+				// Okena trusts its hooks' last word, which outlives a killed claude: when the process-attested
+				// registry shows another session in that terminal now, the registry wins.
+				const there = await sessions?.sessionOf(terminal.toLowerCase()).catch(() => null)
+				if (typeof there === 'string' && there !== sessionId) break
+				return terminal.toLowerCase()
+			}
+		} catch {
+			// 404 (not in this profile), Okena down: the next profile, then the registry.
+		}
+	}
+	const found = await sessions?.terminalOf(sessionId).catch(() => null)
+	return typeof found === 'string' && TERMINAL.test(found) ? found.toLowerCase() : null
+}
+
 /** Okena's answer word for a 2xx prompt. */
 function deliveryWord(answer: unknown): 'delivered' | 'queued' {
 	const delivery = (answer as { delivery?: unknown } | null)?.delivery
@@ -117,9 +190,42 @@ export async function deliverOnce(
 	clients: OkenaPromptClient[],
 	now: Date,
 	retryDelaysMs: readonly number[] = DELIVERY_RETRY_DELAYS_MS,
+	sessions?: ClaudeSessionLocator,
 ): Promise<TopicDeliveryOutcome> {
 	const text = deliveryPrompt(job)
+	// A retry that has run out of tries fails where the agent was last looked for (set once it is found).
+	let where: string | null = null
+	const retry = (detail: string): TopicDeliveryOutcome => {
+		const wait = retryDelaysMs[job.attempts]
+		if (wait !== undefined) return { state: 'retry', detail, at: new Date(now.getTime() + wait) }
+		return where ? { state: 'failed', detail, terminal: where } : { state: 'failed', detail }
+	}
+	// Where the asking agent runs now: its session may have moved to another terminal (`claude --resume`).
+	let terminal = job.terminal
+	let found: string | null = null
+	if (job.session) {
+		found = await findSessionTerminal(job.session, clients, sessions)
+		if (found !== null) terminal = found
+		else {
+			// Found nowhere: never type into the old terminal when the registry shows another session there.
+			const there = await sessions?.sessionOf(job.terminal).catch(() => null)
+			if (typeof there === 'string' && there !== job.session)
+				return retry(
+					`The asking agent's Claude session ${job.session} runs in no Okena terminal now (terminal ${shortTerminal(job.terminal)} runs another session)`,
+				)
+		}
+	}
+	const moved = terminal !== job.terminal
+	if (moved) where = terminal
+	const landed = (state: 'delivered' | 'queued' | 'unconfirmed', detail: string | null): TopicDeliveryOutcome => {
+		if (!moved) return { state, detail }
+		const where = `the asking agent moved to terminal ${shortTerminal(terminal)} (was ${shortTerminal(job.terminal)})`
+		return { state, detail: detail ? `${detail}; ${where}` : `${where[0]?.toUpperCase()}${where.slice(1)}`, terminal }
+	}
+	const failed = (detail: string): TopicDeliveryOutcome =>
+		moved ? { state: 'failed', detail, terminal } : { state: 'failed', detail }
 	let busy: string | null = null
+	let waitIdle = false
 	let notRunning: string | null = null
 	let refused: string | null = null
 	let missing = 0
@@ -128,7 +234,7 @@ export async function deliverOnce(
 		if (job.session) {
 			let current: unknown
 			try {
-				current = await client.getClaudeSession(job.terminal, { timeoutMs: POST_TIMEOUT_MS })
+				current = await client.getClaudeSession(terminal, { timeoutMs: POST_TIMEOUT_MS })
 			} catch (error) {
 				const status = (error as { status?: unknown } | null)?.status
 				if (status === 404) {
@@ -144,14 +250,15 @@ export async function deliverOnce(
 			}
 			const session = (current as { session_id?: unknown } | null)?.session_id
 			if (typeof session === 'string' && session !== job.session)
-				return {
-					state: 'failed',
-					detail: 'Another Claude session runs in that terminal now (the asking agent is gone or was cleared)',
-				}
+				return failed(
+					moved
+						? `Another Claude session runs in terminal ${shortTerminal(terminal)} now, where the asking agent was found`
+						: 'Another Claude session runs in that terminal now (the asking agent is gone or was cleared)',
+				)
 		}
 		try {
-			const answer = await client.postClaudePrompt(job.terminal, text, { timeoutMs: POST_TIMEOUT_MS })
-			return { state: deliveryWord(answer), detail: null }
+			const answer = await client.postClaudePrompt(terminal, text, { timeoutMs: POST_TIMEOUT_MS })
+			return landed(deliveryWord(answer), null)
 		} catch (error) {
 			const status = (error as { status?: unknown } | null)?.status
 			if (status === 404) {
@@ -160,6 +267,7 @@ export async function deliverOnce(
 			}
 			if (status === 409) {
 				busy = errorReason(error)
+				if (OKENA_BUSY.test(busy)) waitIdle = true
 				continue
 			}
 			// Any other refusal typed nothing: try the other profiles, then retry (a stale token, Okena starting).
@@ -173,19 +281,37 @@ export async function deliverOnce(
 				continue
 			}
 			// It may have reached Okena: never send it again.
-			return { state: 'unconfirmed', detail: `No answer from Okena: ${errorReason(error)}` }
+			return landed('unconfirmed', `No answer from Okena: ${errorReason(error)}`)
 		}
 	}
-	const retry = (detail: string): TopicDeliveryOutcome => {
-		const wait = retryDelaysMs[job.attempts]
-		return wait === undefined
-			? { state: 'failed', detail }
-			: { state: 'retry', detail, at: new Date(now.getTime() + wait) }
+	if (busy !== null && waitIdle) {
+		// Busy with no hooks: wait for it to finish (see DELIVERY_BUSY_WAIT_MS).
+		const answered = Date.parse(job.resolvedAt)
+		const waited = Number.isFinite(answered) ? now.getTime() - answered : 0
+		if (waited < DELIVERY_BUSY_WAIT_MS)
+			return {
+				state: 'retry',
+				detail: `Waiting for the agent to finish its work: ${busy}`,
+				at: new Date(now.getTime() + DELIVERY_BUSY_RETRY_MS),
+				waiting: true,
+			}
+		return failed(
+			`The agent stayed busy for ${Math.round(DELIVERY_BUSY_WAIT_MS / 3_600_000)} hours and Okena cannot queue it (no hooks)`,
+		)
 	}
 	if (busy !== null) return retry(`The agent could not take it yet: ${busy}`)
 	if (refused !== null) return retry(refused)
 	if (notRunning !== null) return retry(notRunning)
-	if (missing > 0) return { state: 'failed', detail: `Okena has no open terminal ${job.terminal} (closed?)` }
+	if (missing > 0) {
+		// Without a session there is nothing to look for elsewhere: the terminal was the only address.
+		if (!job.session) return { state: 'failed', detail: `Okena has no open terminal ${job.terminal} (closed?)` }
+		// The agent may be resuming in another terminal right now: look again on the next try.
+		return retry(
+			found === null
+				? `Okena has no open terminal ${job.terminal} and the asking agent's Claude session ${job.session} runs in no other terminal`
+				: `Okena has no open terminal ${terminal} (where the asking agent's session ${job.session} was found)`,
+		)
+	}
 	return retry('Okena is not running')
 }
 
@@ -204,10 +330,19 @@ export class TopicAnswerDelivery {
 		this.stopped = false
 		const now = this.now()
 		const recovered = this.options.store.recoverDeliveries(now)
-		if (recovered > 0)
-			log.warn('topics', `${recovered} answer deliveries were in flight at restart (marked unconfirmed)`)
+		if (recovered.length > 0)
+			log.warn('topics', `${recovered.length} answer deliveries were in flight at restart (marked unconfirmed)`)
+		for (const job of recovered) this.undelivered(job, { state: 'unconfirmed', detail: RESTARTED_WHILE_SENDING })
 		this.unsubscribe = this.options.events.subscribe(() => this.kick())
 		this.kick()
+	}
+
+	private undelivered(job: Pick<TopicDeliveryJob, 'questionId' | 'terminal'>, outcome: TopicDeliveryOutcome): void {
+		try {
+			this.options.onUndelivered?.(job, outcome)
+		} catch (error) {
+			log.warn('topics', `Could not mark question #${job.questionId} undelivered: ${errorReason(error)}`)
+		}
 	}
 
 	async stop(): Promise<void> {
@@ -250,11 +385,18 @@ export class TopicAnswerDelivery {
 				if (!this.options.store.claimDelivery(job.questionId)) continue
 				let outcome: TopicDeliveryOutcome
 				try {
-					outcome = await deliverOnce(job, this.options.clients(), this.now(), this.options.retryDelaysMs)
+					outcome = await deliverOnce(
+						job,
+						this.options.clients(),
+						this.now(),
+						this.options.retryDelaysMs,
+						this.options.sessions,
+					)
 				} catch (error) {
 					outcome = { state: 'unconfirmed', detail: errorReason(error) }
 				}
 				this.options.store.finishDelivery(job.questionId, outcome, this.now())
+				if (outcome.state === 'failed' || outcome.state === 'unconfirmed') this.undelivered(job, outcome)
 				log.info(
 					'topics',
 					`Answer to question #${job.questionId} (${job.topicSlug}) → ${outcome.state}${outcome.detail ? `: ${outcome.detail}` : ''}`,

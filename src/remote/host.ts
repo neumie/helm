@@ -960,6 +960,7 @@ export class RemoteHost {
 				status: input.data.status,
 				from: input.data.from,
 				...(input.data.until === undefined ? {} : { until: input.data.until }),
+				...(input.data.dropOpen === undefined ? {} : { dropOpen: input.data.dropOpen }),
 			})
 			const after = current(c.req.raw, admitted, epoch)
 			if (!after) return c.json({ error: 'unauthorized' }, 401)

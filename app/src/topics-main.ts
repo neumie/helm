@@ -39,6 +39,13 @@ const FIND_QUERY_MAX = 200
 const SLUG = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/
 const STATUSES: readonly TopicStatus[] = ['active', 'paused', 'done']
 const isStatus = (value: unknown): value is TopicStatus => STATUSES.includes(value as TopicStatus)
+/** Open questions one close may drop: every one a topic can have (TOPIC_LIMITS.openQuestions). */
+const DROP_OPEN_MAX = 100
+const isQuestionIds = (value: unknown): value is number[] =>
+	Array.isArray(value) &&
+	value.length > 0 &&
+	value.length <= DROP_OPEN_MAX &&
+	value.every(id => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
 /** `mailto:` with one plain address and nothing else (no query: no prefilled subject, body or copies). */
 const MAILTO = /^mailto:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
 
@@ -187,14 +194,27 @@ export class TopicsMain {
 
 	/**
 	 * Closes, pauses or reopens a topic as Jakub (the control token makes the daemon write it as his).
-	 * `from` is the status the page showed: the daemon refuses (409) when the topic moved meanwhile.
+	 * `from` is the status the page showed: the daemon refuses (409) when the topic moved meanwhile. `dropOpen`
+	 * (closing only): the open questions the page showed, dropped with the close; the daemon refuses a close
+	 * that would leave any other open question behind.
 	 */
-	async setStatus(slug: unknown, status: unknown, from: unknown): Promise<HelmResult<TopicDetail>> {
+	async setStatus(
+		slug: unknown,
+		status: unknown,
+		from: unknown,
+		dropOpen: unknown = null,
+	): Promise<HelmResult<TopicDetail>> {
 		if (this.options.readOnly)
 			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
 		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
 		if (!isStatus(status) || !isStatus(from) || status === from) return { error: 'Not a status change.', status: 400 }
-		const result = await this.call<TopicDetail>('POST', `/topics/${slug}`, { status, expectStatus: from })
+		if (dropOpen !== null && dropOpen !== undefined && (status !== 'done' || !isQuestionIds(dropOpen)))
+			return { error: 'Not questions to drop.', status: 400 }
+		const result = await this.call<TopicDetail>('POST', `/topics/${slug}`, {
+			status,
+			expectStatus: from,
+			...(dropOpen ? { dropOpen } : {}),
+		})
 		void this.refresh()
 		return result
 	}
@@ -309,8 +329,8 @@ export class TopicsMain {
 		ipc.handle(TOPICS_IPC.open, (event, url, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.open(url) : refused,
 		)
-		ipc.handle(TOPICS_IPC.setStatus, (event, slug, status, from, profileToken) =>
-			this.options.acceptsIpc(event.sender, profileToken) ? this.setStatus(slug, status, from) : refused,
+		ipc.handle(TOPICS_IPC.setStatus, (event, slug, status, from, dropOpen, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.setStatus(slug, status, from, dropOpen) : refused,
 		)
 		ipc.handle(TOPICS_IPC.snooze, (event, slug, until, from, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.snooze(slug, until, from) : refused,
