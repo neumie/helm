@@ -23,6 +23,7 @@ import {
 	snoozeDay,
 } from '../topics/contract.js'
 import { parseQuestionIdLabel, questionIdLabel, topicIdLabel } from '../topics/topic-id.js'
+import { parseTopicLink, topicLink } from '../topics/topic-links.js'
 import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
@@ -40,7 +41,11 @@ Commands:
                            of the title, slug, area, state, next step or an
                            open question (accents optional). Best first.
   show SLUG                One topic: state, next step, open questions,
-                           decisions, links, live worktrees/PRs/tasks, history
+                           decisions, links, live worktrees/PRs/tasks, history.
+                           Prints the topic's link (helm://topic/SLUG) and each
+                           open question's (helm://topic/SLUG/q/187): a click
+                           opens it in Helm. In a Helm terminal Q187 and
+                           HELM·7 written as text open it too (⌘-click)
   add SLUG --title T       New topic (SLUG: lowercase letters, digits, dashes)
   set SLUG                 Change fields: --title --area --status --state
                            (--state-file F|-) --next --waiting-on --turn
@@ -318,7 +323,8 @@ function lsLines(snapshot: TopicsSnapshot): string[] {
 	return lines
 }
 
-function questionLines(q: TopicQuestion): string[] {
+/** `slug`: the topic's, for an open question's clickable link (helm://topic/<slug>/q/<n>). */
+function questionLines(q: TopicQuestion, slug?: string): string[] {
 	const tail = q.state === 'open' ? '' : q.state === 'answered' ? ` → ${safe(q.answer, 160)}` : ' (dropped)'
 	const delivery = q.delivery
 		? ` · to terminal: ${q.delivery.state}${q.delivery.detail ? ` (${safe(q.delivery.detail, 120)})` : ''}`
@@ -330,7 +336,8 @@ function questionLines(q: TopicQuestion): string[] {
 	const links = (q.links ?? []).map(
 		link => `      ↗ ${safe(link.url, 300)}${link.label ? ` (${safe(link.label, 80)})` : ''}`,
 	)
-	return [line, ...links]
+	const open = slug && q.state === 'open' ? [`      link: ${topicLink(slug, q.id)}`] : []
+	return [line, ...open, ...links]
 }
 
 /** `  2026-12-10  what holds (source) · Jakub via dispecer`, the question under it. Older daemons send no question. */
@@ -350,13 +357,14 @@ function showLines(topic: TopicDetail): string[] {
 		`${topicIdLabel(topic) ? `${topicIdLabel(topic)}  ` : ''}${safe(topic.title, 120)}  (${topic.slug})`,
 		`status: ${topic.status}${topic.area ? ` · area: ${safe(topic.area, 60)}` : ''} · updated ${day(topic.updatedAt)}`,
 		`whose move: ${TURN_WORD[topic.turn.turn]} · ${safe(topic.turn.text, 120)}${topic.turn.manual ? ' (set by hand)' : ''}`,
+		`link: ${topicLink(topic)}`,
 	]
 	if (topic.waitingOn) lines.push(`waiting on: ${safe(topic.waitingOn, 60)}`)
 	if (topic.next) lines.push(`next: ${safe(topic.next, 300)}`)
 	if (topic.state) lines.push('', 'STATE', ...block(topic.state, '  '))
 	const open = topic.questions.filter(q => q.state === 'open')
 	const resolved = topic.questions.filter(q => q.state !== 'open')
-	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(questionLines))
+	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(q => questionLines(q, topic.slug)))
 	if (topic.decisions.length) lines.push('', 'DECISIONS', ...topic.decisions.slice(0, 20).flatMap(decisionLines))
 	if (topic.links.length)
 		lines.push(
@@ -382,7 +390,7 @@ function showLines(topic: TopicDetail): string[] {
 			lines.push(`  task ${safe(task.id, 20)} ${safe(task.status, 30)} ${safe(task.title, 100)}`)
 		if (live.unavailable.length) lines.push(`  unavailable: ${live.unavailable.map(s => safe(s, 40)).join(', ')}`)
 	}
-	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).flatMap(questionLines))
+	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).flatMap(q => questionLines(q)))
 	if (topic.events.length)
 		lines.push(
 			'',
@@ -430,10 +438,12 @@ function findLines(result: TopicFindResult, topics: ReadonlyMap<string, TopicSum
 		const id = topic ? topicIdLabel(topic) : ''
 		lines.push(
 			`${id.padEnd(8)} ${topic ? safe(topic.title, 70) : hit.slug}${topic && topic.status !== 'active' ? ` [${topic.status}]` : ''}  (${hit.slug})`,
+			`         ${topicLink(hit.slug)}`,
 		)
 		if (hit.question)
 			lines.push(
 				`      ${questionIdLabel(hit.question)} ${hit.question.state}${hit.question.state === 'open' ? ` (for ${hit.question.for})` : ''}: ${safe(hit.question.text.split('\n', 1)[0], 120)}`,
+				`         ${topicLink(hit.slug, hit.question.id)}`,
 			)
 	}
 	return lines
@@ -646,8 +656,11 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 				)
 				// The topic as live events name it (its slug), also when it was asked by id (HELM·7).
 				const topicSlug = await questionTopic(questionIdLabel(question)).catch(() => slug)
+				// Left out when the lookup failed and the topic was given as `#12`: no link Helm can open.
+				const link = topicLink(topicSlug, question.id)
 				await print(question, [
 					`Question ${questionIdLabel(question)} open in ${topicSlug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
+					...(parseTopicLink(link) ? [`Link: ${link}`] : []),
 					question.terminal
 						? `The answer will be typed into Okena terminal ${question.terminal}.`
 						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${topicSlug} --question ${question.id}`,

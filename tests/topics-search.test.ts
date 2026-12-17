@@ -235,6 +235,9 @@ test('daemon + CLI: ids given at creation and kept, find, HELM·2 as a slug, Q18
 		assert.match(r.out, /^HELM·2 +Helm – čitelná ID {2}\(helm-topic-ids\)/)
 		r = await cli(['find', 'podepisuje'])
 		assert.match(r.out, new RegExp(`Q${other.id} open \\(for others\\): Kdo podepisuje protokol\\?`))
+		// Each hit and its question carry a link a click opens in Helm.
+		assert.match(r.out, /^ +helm:\/\/topic\/udrzba$/m)
+		assert.match(r.out, new RegExp(`^ +helm://topic/udrzba/q/${other.id}$`, 'm'))
 		r = await cli(['find', 'nic', 'takoveho'])
 		assert.equal(r.code, 0)
 		assert.equal(r.out, 'Nothing matches "nic takoveho".')

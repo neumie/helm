@@ -55,6 +55,12 @@ import {
 	shouldMarkTerminalCompletion,
 } from './terminal-progress'
 import { TerminalSnapshotModesAddon } from './terminal-snapshot-modes'
+import {
+	type TerminalTopicLinks,
+	dropForeignOscLink,
+	terminalLinkKind,
+	topicLinkProvider,
+} from './terminal-topic-links'
 import { alternateViewportIsBlank } from './terminal-viewport'
 import { showToast } from './toast'
 
@@ -83,6 +89,8 @@ export interface TerminalWorkspaceMountOptions {
 	helm: TerminalWorkspaceHelm
 	/** Explicit runtime dependency; production passes the shared appearance owner. */
 	appearance?: typeof productionAppearance
+	/** Topic links in terminal text and OSC 8 (`Q205`, `JVS·16`, helm://topic/…); absent = none recognized. */
+	topicLinks?: TerminalTopicLinks
 }
 
 export interface MountedTerminalWorkspace {
@@ -3435,10 +3443,14 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 				: helm.pty.spawn(120, 40).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
 		// Every terminal link (plain-text URL or OSC 8 hyperlink) goes to the restricted
 		// main-process browser handoff, gated behind the explicit macOS Command-click.
+		// helm://topic/… OSC 8 links open the topic inside Helm; nothing else but http(s) opens at all.
 		const openTerminalLink = (event: MouseEvent, uri: string) => {
 			if (!shouldOpenTerminalLink(event)) return
+			const kind = terminalLinkKind(uri)
+			if (!kind) return
 			event.preventDefault()
-			void helm.external.open(uri)
+			if ('topic' in kind) options.topicLinks?.open(kind.topic)
+			else void helm.external.open(kind.web)
 		}
 		const term = new Terminal({
 			cursorBlink: true,
@@ -3453,8 +3465,9 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			theme: appearance.getTermTheme(),
 			// OSC 8 hyperlinks (Claude Code prints its links this way). Without a handler xterm asks
 			// confirm("…could potentially be dangerous") and then calls window.open(), which Helm
-			// denies: a warning and no browser. Only http(s) reach it (allowNonHttpProtocols off).
-			linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: false },
+			// denies: a warning and no browser. Every scheme reaches it so helm://topic/… can open
+			// inside Helm; openTerminalLink opens only those and http(s), nothing else.
+			linkHandler: { activate: openTerminalLink, allowNonHttpProtocols: options.topicLinks !== undefined },
 		})
 		const fit = new FitAddon()
 		term.loadAddon(fit)
@@ -3465,6 +3478,19 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		// Plain-text URLs. The addon's default handler opens about:blank before assigning
 		// the URL, a window Helm denies; both kinds go through openTerminalLink instead.
 		term.loadAddon(new WebLinksAddon(openTerminalLink))
+		// `Q205`, `JVS·16` and helm://topic/… as text (Claude Code prints Markdown helm:// links as text).
+		const topicLinks = options.topicLinks
+		if (topicLinks) {
+			// OSC 8 links Helm would not open never become links (`allowNonHttpProtocols` admits every scheme).
+			term.parser.registerOscHandler(8, dropForeignOscLink)
+			term.registerLinkProvider(
+				topicLinkProvider(term, topicLinks, (event, target) => {
+					if (!shouldOpenTerminalLink(event)) return
+					event.preventDefault()
+					topicLinks.open(target)
+				}),
+			)
+		}
 
 		const holder = document.createElement('div')
 		holder.className = 'term-holder'

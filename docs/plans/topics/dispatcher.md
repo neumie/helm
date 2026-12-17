@@ -10,6 +10,14 @@ Každé téma má čitelné ID: kód oblasti a pořadí v ní, `HELM·7`, `JVS·
 - `helm topic find <co>` najde téma podle ID, slugu, čísla otázky (`Q187`, `#187`, `187`) nebo slov (bez diakritiky stačí); `--json` pro skript.
 - Slug nesmí vypadat jako ID (`helm7`, `jvs-12`, `q187`), `find` a `remote` jsou rezervované; `helm topic add` takový odmítne.
 
+### Odkazy, na které Jakub klikne
+
+Odkaz na téma je `helm://topic/<slug>`, na otázku `helm://topic/<slug>/q/<číslo>` (místo slugu jde i ID: `helm://topic/JVS-16`). `helm topic show`, `find` a `ask` je vypisují. Klik otevře téma v Helmu (sloupec Topics) a otázku označí a doroluje na ni; neznámé téma nebo otázka skončí věcnou hláškou nahoře v seznamu.
+
+- V chatu v Helm terminálu stačí holé `Q205` nebo `JVS·16`: Helm je pozná a ⌘-klik je otevře (`JVS-16` s pomlčkou jen pro existující kód oblasti; `Q` + aspoň dvě číslice, `Q1`–`Q4` jsou kvartály).
+- Chceš-li odkaz i mimo Helm terminál, piš Markdown: `[Q205](helm://topic/jvs-dodatky-flow/q/205)`. Claude Code ho vykreslí jako `Q205 (helm://topic/jvs-dodatky-flow/q/205)` (ne-http odkazy nedává jako OSC 8 hyperlink); v Helm terminálu jde kliknout obojí.
+- Klikací je jen v Helm terminálu a z macOS (`open helm://…` jde do běžícího Helmu). V Okena terminálu, v textu tématu, v Signals a na telefonu `helm://` klikací není (tam se otevírají jen http(s) odkazy), takže do `helm topic ask --link` ho nedávej; v textu tématu stačí `Q205`, Jakub ho najde přes ⌘K.
+
 ## Kdy
 
 - **Nové téma**, když práce potrvá déle než pár dní nebo má víc větví, callů či otázek: `helm topic add <slug> --title "…" --area <klient>`. Slug je krátký a stálý (`udrzba`, `casova-osa`). Malé jednorázové úkoly téma nepotřebují.

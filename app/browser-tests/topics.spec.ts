@@ -649,3 +649,101 @@ test('readable ids and search: ⌘K from the terminal, ids typed any way, a ques
 	await page.keyboard.press('/')
 	await expect(search).toBeFocused()
 })
+
+/** Writes `line` on the first row of the active terminal's cleared screen; its first cell's point. */
+async function writeFirstRow(page: Page, line: string, shown = line): Promise<{ x: number; y: number }> {
+	await page.evaluate(data => {
+		const fixture = (window as Window & { __helmWorkspaceFixture?: { emitData(id: string, data: string): void } })
+			.__helmWorkspaceFixture
+		if (!fixture) throw new Error('Missing terminal fixture')
+		fixture.emitData('shell', data)
+	}, `\x1b[2J\x1b[H${line}`)
+	const row = page.locator('.term-holder.active .xterm-rows > div').first()
+	await expect(row).toContainText(shown)
+	const box = await row.boundingBox()
+	if (!box) throw new Error('Missing first terminal row')
+	return { x: box.x + 6, y: box.y + box.height / 2 }
+}
+
+/** ⌘-click on a terminal link, after a plain click that must do nothing. */
+async function commandClick(page: Page, point: { x: number; y: number }) {
+	// From another row: xterm asks the link providers again only when the pointer enters another cell.
+	await page.mouse.move(point.x, point.y + 60)
+	await page.mouse.move(point.x, point.y)
+	await expect(page.locator('.term-holder.active .xterm-screen')).toHaveClass(/xterm-cursor-pointer/)
+	await page.keyboard.down('Meta')
+	await page.mouse.click(point.x, point.y)
+	await page.keyboard.up('Meta')
+}
+
+test('topic links: Q102, HELM·2, HELM-5 and helm://topic/… in a terminal (text or OSC 8) and from outside open the topic at its question', async ({
+	page,
+}) => {
+	const dialogs: string[] = []
+	page.on('dialog', dialog => {
+		dialogs.push(dialog.message())
+		void dialog.dismiss()
+	})
+	const view = await open(page, 'views-topics--signals-with-switch')
+	await expect(view.signals).toBeVisible()
+	const found = view.page.locator('.topics-question[data-found="true"]')
+	const closePage = async () => {
+		await view.page.focus()
+		await page.keyboard.press('Escape')
+		await expect(view.page).toHaveCount(0)
+	}
+
+	// A bare question number: a plain click does nothing; ⌘-click shows Topics with the topic open at the question.
+	let point = await writeFirstRow(page, 'Q102 is waiting for you')
+	await page.mouse.click(point.x, point.y)
+	await page.waitForTimeout(150)
+	await expect(view.signals).toBeVisible()
+	await commandClick(page, point)
+	await expect(view.topics).toBeVisible()
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+	await expect(found).toHaveCount(1)
+	await expect(found).toContainText('Q102')
+	await expect(found).toBeInViewport()
+	await page.screenshot({ path: test.info().outputPath('topic-link-question.png') })
+	await closePage()
+
+	// A readable id with Helm's separator, and with a hyphen for a code Helm knows.
+	point = await writeFirstRow(page, 'HELM·2 je tady')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Jak vznikají témata (Topics)')
+	await closePage()
+	point = await writeFirstRow(page, 'HELM-5 taky')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Okena pozná nativní Claude Code')
+	await closePage()
+
+	// The URL text Claude Code prints for a Markdown helm:// link, and an OSC 8 hyperlink to one.
+	point = await writeFirstRow(page, 'helm://topic/udrzba/q/102 (from the chat)')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+	await expect(found).toContainText('Q102')
+	await closePage()
+	point = await writeFirstRow(page, '\x1b]8;;helm://topic/topics-vznik\x1b\\vznik tematu\x1b]8;;\x1b\\', 'vznik tematu')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Jak vznikají témata (Topics)')
+
+	await closePage()
+
+	// An OSC 8 link of a scheme Helm does not open (eza, rg print file://) is no link: Q102 under it still is.
+	point = await writeFirstRow(page, '\x1b]8;;file:///tmp/report.md\x1b\\Q102 report\x1b]8;;\x1b\\', 'Q102 report')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+
+	// From outside Helm (main's open-url): an unknown topic or question says so at the top of the list.
+	await page.evaluate(() => window.__openTopicLink?.('helm://topic/nope'))
+	await expect(view.page).toHaveCount(0)
+	await expect(view.topics.getByRole('alert')).toHaveText('Topic “nope” not found.')
+	await page.evaluate(() => window.__openTopicLink?.('helm://topic/udrzba/q/999'))
+	await expect(view.topics.getByRole('alert')).toHaveText('Question Q999 not found.')
+	await page.screenshot({ path: test.info().outputPath('topic-link-unknown.png') })
+	await page.evaluate(() => window.__openTopicLink?.('helm://topic/JVS%C2%B71/q/102'))
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+	await expect(found).toContainText('Q102')
+	await expect(view.topics.getByRole('alert')).toHaveCount(0)
+	expect(dialogs).toEqual([])
+})
