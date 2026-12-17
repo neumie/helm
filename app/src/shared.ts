@@ -57,6 +57,28 @@ export interface PtySpawnResult {
 /** Who has a terminal's foreground (main reads the process table): its shell itself, or another process group. */
 export type PtyForeground = { shell: boolean; pgid: number } | null
 
+/** Who starts new dtach masters (app/src/terminal-host-main.ts): Electron itself (`dtach -A`) or the terminal host. */
+export type TerminalHostRouting = 'legacy' | 'host'
+/** `legacy` = in-process routing; `unknown` = host routing, not asked yet; the rest = the last hello's answer. */
+export type TerminalHostHealth = 'legacy' | 'unknown' | 'ok' | 'down' | 'no-fda' | 'incompatible'
+
+/** Read-only terminal host status (no paths, no environment). The outage notice UI is decision D47. */
+export interface TerminalHostStatus {
+	routing: TerminalHostRouting
+	health: TerminalHostHealth
+	/** Why routing is legacy: this launch never uses the live host, or the host is not (validly) installed. */
+	legacyReason: 'disabled' | 'not-installed' | 'invalid-marker' | null
+	detail: string | null
+	fda: 'granted' | 'denied' | 'unknown' | null
+	build: string | null
+	checkedAt: string | null
+}
+
+export interface TerminalHostApi {
+	status(): Promise<TerminalHostStatus | null>
+	onChange(listener: (status: TerminalHostStatus) => void): () => void
+}
+
 /** Read-only eligibility for a controller-backed cross-profile terminal transfer. */
 export type TerminalTransferPreflight =
 	| { status: 'available'; targetProfileIds: string[] }
@@ -190,7 +212,14 @@ export interface PtyApi {
 	/** Kills the pty AND its dtach session for real (explicit tab close). */
 	kill(id: number): void
 	onData(listener: (id: number, data: string) => void): () => void
-	onExit(listener: (id: number, exitCode: number) => void): () => void
+	/** `detail.attachFailed`: a `dtach -a` client that never attached exited; its session is kept. */
+	onExit(listener: (id: number, exitCode: number, detail?: PtyExitDetail) => void): () => void
+}
+
+/** Extra facts about a pty exit (absent for an ordinary exit). */
+export interface PtyExitDetail {
+	/** The `dtach -a` client never attached (no master answered): the session's row and snapshot are kept. */
+	attachFailed?: true
 }
 
 /** Result of a soft close: the session lives for graceMs more, undoable. */
@@ -735,6 +764,8 @@ export interface HelmApi {
 	sessions: SessionsApi
 	/** Cross-profile terminal-transfer discovery and controller-backed move. */
 	terminalTransfer: TerminalTransferApi
+	/** Read-only terminal host routing/health (optional: story fixtures omit it). */
+	terminalHost?: TerminalHostApi
 	/** Buffer snapshot IO (restore-before-attach; main owns the files). */
 	buffers: BuffersApi
 	config: ConfigApi

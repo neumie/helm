@@ -173,6 +173,8 @@ export interface StartupPolicyInput {
 	 * a private copy, so a side-by-side instance may run its own review host there (restart verification, S13).
 	 */
 	isolatedHome?: boolean
+	/** `HELM_SOCKET_DIR` set: terminals live in a private socket namespace, never the live host's roots. */
+	socketDirOverride?: boolean
 }
 
 /** Which singleton/owner effects this launch may perform. */
@@ -203,6 +205,12 @@ export interface StartupPolicy {
 	 * (signals-remote-replies.ts): only the operator's own Helm, with the dock, on its own profile.
 	 */
 	signalsRemoteReplies: boolean
+	/**
+	 * New dtach masters may be started by the live terminal host (terminal-host-main.ts; it still needs the
+	 * installed marker). Only the operator's own Helm on its own userData and the live socket namespace: every
+	 * harness, side-by-side and isolated run keeps in-process `dtach -A` and never contacts the live host.
+	 */
+	terminalHost: boolean
 	windowTitle: string
 }
 
@@ -236,6 +244,7 @@ export function startupPolicy(input: StartupPolicyInput): StartupPolicy {
 			!harness &&
 			(input.isolatedHome === true || (!input.sideBySide && !input.customUserData && !input.tmpUserData)),
 		signalsRemoteReplies: owner && agentDock && !input.customUserData && !input.tmpUserData,
+		terminalHost: owner && !input.customUserData && !input.tmpUserData && input.socketDirOverride !== true,
 		windowTitle: input.sideBySide ? SIDE_BY_SIDE_TITLE : 'Helm',
 	}
 }

@@ -28,7 +28,11 @@ export interface TerminalWarmPoolOptions {
 	enabled(): boolean
 	cwd(): string
 	profileToken(): string
-	spawn(cwd: string, profileToken: string): WarmSpawn
+	/**
+	 * Start one unclaimed shell. Asynchronous when the terminal host creates its master (terminal-host-main.ts):
+	 * the pool then holds an in-flight start that discard() cancels; a start finishing after that is killed.
+	 */
+	spawn(cwd: string, profileToken: string): WarmSpawn | Promise<WarmSpawn>
 	killSession(sessionId: string): void
 	/** Fired after startup output has been quiet. The shell is claimable only then. */
 	scheduleReady(callback: () => void): Cancellable
@@ -53,8 +57,14 @@ interface WarmEntry {
  * Keeps at most one unclaimed login shell. It is not a user terminal: discard
  * kills it, and only a claim makes it eligible for the session registry.
  */
+interface WarmPending {
+	cancelled: boolean
+}
+
 export class TerminalWarmPool {
 	#current: WarmEntry | null = null
+	/** An asynchronous spawn still running: never a second one beside it. */
+	#pending: WarmPending | null = null
 	#retry: Cancellable | null = null
 	/** Spawned by this pool and not yet claimed. Startup restore must not adopt these. */
 	readonly #unclaimed = new Set<string>()
@@ -65,18 +75,45 @@ export class TerminalWarmPool {
 	}
 
 	ensure(): void {
-		if (this.#current || this.#retry || !this.#options.enabled()) return
-		let spawned: WarmSpawn
+		if (this.#current || this.#pending || this.#retry || !this.#options.enabled()) return
+		const cwd = this.#options.cwd()
+		const profileToken = this.#options.profileToken()
+		let spawned: WarmSpawn | Promise<WarmSpawn>
 		try {
-			spawned = this.#options.spawn(this.#options.cwd(), this.#options.profileToken())
+			spawned = this.#options.spawn(cwd, profileToken)
 		} catch {
 			return
 		}
+		if (!isPromise(spawned)) {
+			this.#adopt(spawned, cwd, profileToken)
+			return
+		}
+		const pending: WarmPending = { cancelled: false }
+		this.#pending = pending
+		spawned.then(
+			result => {
+				if (this.#pending === pending) this.#pending = null
+				if (pending.cancelled) {
+					// discard() ran meanwhile: this shell was never handed out and never will be.
+					this.#kill(result.proc, result.sessionId)
+					this.#unclaimed.delete(result.sessionId)
+					return
+				}
+				this.#adopt(result, cwd, profileToken)
+			},
+			() => {
+				// Nothing to adopt. The id the spawn reserved stays hidden from restore: a master may still appear.
+				if (this.#pending === pending) this.#pending = null
+			},
+		)
+	}
+
+	#adopt(spawned: WarmSpawn, cwd: string, profileToken: string): void {
 		const entry: WarmEntry = {
 			sessionId: spawned.sessionId,
 			proc: spawned.proc,
-			profileToken: this.#options.profileToken(),
-			cwd: this.#options.cwd(),
+			profileToken,
+			cwd,
 			buffer: '',
 			ready: false,
 			discarded: false,
@@ -107,6 +144,12 @@ export class TerminalWarmPool {
 	}
 
 	/** Live warm shells are not user terminals until New terminal claims one. */
+	/** A reserved id whose start definitely created nothing (the terminal host refused it): restore may see it again. */
+	releaseUnclaimed(sessionId: string): void {
+		if (this.#current?.sessionId === sessionId) return
+		this.#unclaimed.delete(sessionId)
+	}
+
 	unclaimedSessionIds(): readonly string[] {
 		return [...this.#unclaimed]
 	}
@@ -130,22 +173,30 @@ export class TerminalWarmPool {
 		return { sessionId: entry.sessionId, proc: entry.proc, prelude: entry.buffer }
 	}
 
-	/** Kill the unclaimed shell. A claimed process is the caller's. */
+	/** Kill the unclaimed shell (and cancel one still starting). A claimed process is the caller's. */
 	discard(): void {
 		this.#retry?.cancel()
 		this.#retry = null
+		if (this.#pending) {
+			this.#pending.cancelled = true
+			this.#pending = null
+		}
 		const entry = this.#current
 		this.#current = null
 		if (!entry) return
 		entry.discarded = true
 		this.#stop(entry)
+		this.#kill(entry.proc, entry.sessionId)
+	}
+
+	#kill(proc: WarmProcess, sessionId: string): void {
 		try {
-			entry.proc.kill()
+			proc.kill()
 		} catch {
 			// already exited
 		}
 		try {
-			this.#options.killSession(entry.sessionId)
+			this.#options.killSession(sessionId)
 		} catch {
 			// best-effort; the client kill still detached or exited
 		}
@@ -164,6 +215,10 @@ export class TerminalWarmPool {
 		entry.stopData()
 		entry.stopExit()
 	}
+}
+
+function isPromise<T>(value: T | Promise<T>): value is Promise<T> {
+	return typeof (value as { then?: unknown } | null)?.then === 'function'
 }
 
 function appendBounded(buffer: string, data: string): string {

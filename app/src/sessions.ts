@@ -164,6 +164,16 @@ export function buildSessionArgs(sessionId: string, shell: string, shellArgs: re
 }
 
 /**
+ * argv for an attach-only pty child (terminal host routing, docs/plans/terminal-host/proposal.md): the master was
+ * started by the terminal host (`dtach -n`), so Electron's client can only ever attach. Lowercase `-a` never
+ * creates or rebinds a master; a missing master makes it print an error and exit 1. Built from a socket path the
+ * caller captured before any await, never from the mutable active profile.
+ */
+export function buildAttachArgs(sockPath: string): string[] {
+	return ['-a', sockPath, '-E', '-r', 'winch']
+}
+
+/**
  * Liveness = something serves the socket. Okena asks "does any process hold
  * this socket open" via a process-table scan (cleanup_stale_dtach_sockets,
  * session_backend.rs:456-490; macOS impl via libproc in pty_manager.rs
@@ -414,7 +424,14 @@ export function renameSocketEntry(sourceSocket: string, destinationSocket: strin
  * before dtach's atexit runs would leave the file behind (:440).
  */
 export async function killSession(sessionId: string): Promise<void> {
-	const sock = socketPath(sessionId)
+	await killSessionAt(socketPath(sessionId))
+}
+
+/**
+ * killSession by an explicit socket path. Callers that awaited anything since they chose the session (the terminal
+ * host's create) pass the path they captured before that await: the active profile may have changed meanwhile.
+ */
+export async function killSessionAt(sock: string): Promise<void> {
 	if (fs.existsSync(sock)) {
 		const holders = await pidsHoldingSocket(sock)
 		for (const pid of holders) {
