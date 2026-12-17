@@ -111,11 +111,11 @@ export interface EmbedRequestDetails {
 	 */
 	pageUrl?: string
 	/**
-	 * The URL of the frame the request comes from, when Electron reports it. A frame inside the page (another
-	 * allowlisted host) is judged on its own origin as well as the page's, so a remote frame in a local page never
-	 * borrows the local page's access.
+	 * Origins the request may come from besides the page: the requesting frame and every frame above it, or, when
+	 * Electron names no frame (a worker), every frame in the page. Each is judged like the page, so a remote frame
+	 * in a local page (or an about:blank/srcdoc/blob frame or worker it made) never borrows the page's access.
 	 */
-	framePageUrl?: string
+	frameOrigins?: readonly string[]
 }
 
 export interface EmbedRequestDecision {
@@ -164,12 +164,12 @@ export function embedRequestDecision(details: EmbedRequestDetails, context: Embe
 		if (!allowed) return { cancel: true, reason: 'frame-host' }
 	}
 	if (network !== null && url.protocol !== 'blob:') {
-		const frame = httpPage(details.framePageUrl)
-		if (
-			entersLocalNetwork(network, details.pageUrl, details.resourceType) ||
-			(frame !== null && entersLocalNetwork(network, frame.href, details.resourceType))
-		)
+		if (entersLocalNetwork(network, details.pageUrl, details.resourceType))
 			return { cancel: true, reason: 'local-network' }
+		for (const origin of details.frameOrigins ?? []) {
+			if (httpPage(origin) !== null && entersLocalNetwork(network, origin, details.resourceType))
+				return { cancel: true, reason: 'local-network' }
+		}
 	}
 	return { cancel: false }
 }
@@ -319,7 +319,7 @@ export function configureTopicEmbedSession(session: Session, context: EmbedReque
 		let decision: EmbedRequestDecision
 		try {
 			decision = embedRequestDecision(
-				{ ...details, pageUrl: requestPageUrl(details), framePageUrl: requestFrameUrl(details) },
+				{ ...details, pageUrl: requestPageUrl(details), frameOrigins: requestFrameOrigins(details) },
 				context,
 			)
 		} catch {
@@ -350,14 +350,38 @@ function requestPageUrl(details: { webContents?: WebContents }): string {
 	}
 }
 
-/** The URL of the frame a request comes from ('' when Electron does not say or the frame is gone). */
-function requestFrameUrl(details: { frame?: WebFrameMain | null }): string {
-	try {
-		const frame = details.frame
-		return frame && !frame.isDestroyed() ? frame.url : ''
-	} catch {
-		return ''
+/** Bound on frames read per request (a page with more frames is judged on the first ones read, all http origins). */
+const MAX_FRAME_ORIGINS = 64
+
+/**
+ * Where a request may come from besides the guest's top page: the requesting frame's origin and every ancestor's
+ * (an about:blank, srcdoc, data: or blob: frame carries its creator's origin, and its creator sits above it), or,
+ * when Electron names no frame (dedicated/shared workers), the origin of every frame in the page. Unreadable frames
+ * add nothing; the top page is always judged on its own.
+ */
+export function requestFrameOrigins(details: { frame?: WebFrameMain | null; webContents?: WebContents }): string[] {
+	const origins: string[] = []
+	const add = (frame: WebFrameMain | null | undefined) => {
+		try {
+			if (!frame || frame.isDestroyed()) return
+			for (const value of [frame.origin, frame.url]) if (typeof value === 'string' && value !== '') origins.push(value)
+		} catch {}
 	}
+	try {
+		if (details.frame) {
+			for (
+				let frame: WebFrameMain | null = details.frame;
+				frame && origins.length < MAX_FRAME_ORIGINS;
+				frame = frame.parent
+			)
+				add(frame)
+		} else {
+			const contents = details.webContents
+			if (contents && !contents.isDestroyed())
+				for (const frame of contents.mainFrame.framesInSubtree.slice(0, MAX_FRAME_ORIGINS)) add(frame)
+		}
+	} catch {}
+	return origins
 }
 
 /** The URL of a navigation event (Electron 25+ puts it on the event; the second argument is deprecated). */

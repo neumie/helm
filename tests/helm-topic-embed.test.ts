@@ -10,6 +10,7 @@ const {
 	shouldAttachWebview,
 	sanitizeWebviewPreferences,
 	embedRequestDecision,
+	requestFrameOrigins,
 	embedNavigationAllowed,
 	mainWindowNavigationAllowed,
 	isEmbedEscape,
@@ -166,8 +167,11 @@ test('the embed session lets through web schemes only, never the daemon port, ne
 })
 
 test('a frame inside a page is judged on its own origin too: a remote frame in a local page gets no local access', () => {
-	const decide = (url: string, framePageUrl: string, resourceType = 'xhr') =>
-		embedRequestDecision({ url, resourceType, pageUrl: 'http://localhost:6006/', framePageUrl }, context)
+	const decide = (url: string, frameOrigin: string, resourceType = 'xhr') =>
+		embedRequestDecision(
+			{ url, resourceType, pageUrl: 'http://localhost:6006/', frameOrigins: ['about:blank', frameOrigin] },
+			context,
+		)
 	assert.equal(decide('http://127.0.0.1:3456/v1/messages', 'https://storybook.example.com/').reason, 'local-network')
 	assert.equal(decide('http://10.0.0.1/', 'https://storybook.example.com/').reason, 'local-network')
 	assert.equal(decide('https://cdn.example.com/x.js', 'https://storybook.example.com/').cancel, false)
@@ -181,7 +185,7 @@ test('a frame inside a page is judged on its own origin too: a remote frame in a
 				url: 'http://127.0.0.1:5173/x',
 				resourceType: 'xhr',
 				pageUrl: 'https://storybook.example.com/',
-				framePageUrl: 'http://localhost:6006/',
+				frameOrigins: ['http://localhost:6006'],
 			},
 			context,
 		).reason,
@@ -559,4 +563,35 @@ test('the main window never navigates away from its index.html', () => {
 	const before = session.cleared
 	contents.emit('did-start-loading')
 	assert.equal(session.cleared, before + 1, 'a reload clears the embed storage')
+})
+
+test('request origins: the requesting frame and every frame above it; with no frame, every frame in the page', () => {
+	const frame = (origin: string, url: string, parent: unknown = null) => ({
+		origin,
+		url,
+		parent,
+		isDestroyed: () => false,
+	})
+	const top = frame('http://localhost:6006', 'http://localhost:6006/')
+	const remote = frame('https://storybook.example.com', 'https://storybook.example.com/', top)
+	const blank = frame('https://storybook.example.com', 'about:blank', remote)
+	const origins = requestFrameOrigins({ frame: blank as never })
+	assert.ok(origins.includes('https://storybook.example.com'))
+	assert.ok(origins.includes('http://localhost:6006'))
+	// A worker (no frame): every frame of the page counts, so a remote frame's worker gets no local access.
+	const contents = { isDestroyed: () => false, mainFrame: { framesInSubtree: [top, remote] } }
+	const fromWorker = requestFrameOrigins({ frame: null, webContents: contents as never })
+	assert.ok(fromWorker.includes('https://storybook.example.com'))
+	assert.equal(
+		embedRequestDecision(
+			{
+				url: 'http://127.0.0.1:3456/',
+				resourceType: 'xhr',
+				pageUrl: 'http://localhost:6006/',
+				frameOrigins: fromWorker,
+			},
+			context,
+		).reason,
+		'local-network',
+	)
 })
