@@ -1075,6 +1075,43 @@ export interface TopicEvent {
 	source: string
 }
 
+/** A visual on a topic (docs/plans/topics/visuals.md): an image Helm keeps, or a live page it embeds. */
+export type TopicVisualKind = 'image' | 'page'
+export type TopicImageType = 'png' | 'jpeg' | 'webp'
+
+export interface TopicVisualImage {
+	/** Sniffed from the bytes, never the caller's name or declared type. */
+	type: TopicImageType
+	width: number
+	height: number
+	bytes: number
+	/** Content address of the stored file (lowercase hex). */
+	sha256: string
+}
+
+export interface TopicVisual {
+	id: number
+	topicId: number
+	/** The question it belongs to (shown with it); null = the whole topic. */
+	questionId: number | null
+	kind: TopicVisualKind
+	/** One line; '' = none (the UI then shows the page's host or "Image"). */
+	label: string
+	/** Page only: the credential-free http(s) URL. */
+	url: string | null
+	/** Image only. */
+	image: TopicVisualImage | null
+	/** '' = none. A later visual with the same key replaces this one. */
+	key: string
+	/** When it was hidden (by hand or replaced); null = shown. */
+	hiddenAt: string | null
+	replacedBy: number | null
+	/** Page only: whether the URL is on the embed allowlist now (config can change after attaching). */
+	embeddable: boolean
+	by: string
+	createdAt: string
+}
+
 /** An Okena worktree whose branch matches one of the topic's `branch` links. */
 export interface TopicWorktree {
 	name: string
@@ -1164,6 +1201,8 @@ export interface TopicDetail extends TopicSummary {
 	decisions: TopicDecision[]
 	links: TopicLink[]
 	events: TopicEvent[]
+	/** Newest first: every shown visual and the newest 30 hidden ones. */
+	visuals: TopicVisual[]
 }
 
 /** One topic `GET /api/topics/find` found, best first. */

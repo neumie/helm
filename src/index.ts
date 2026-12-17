@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { loadOrCreateLocalControlToken } from './auth/local-control.js'
 import { loadOrCreateRemoteSignalsCapability, remoteSignalsAuthorized } from './auth/remote-signals-capability.js'
 import { ResidentLeaseManager } from './auth/scoped-capability.js'
@@ -34,11 +34,13 @@ import { createCanUnmuteSlackUser, createIncludeSlackUser, createMuteSlackUser }
 import { SignalsWatcher } from './signals/watcher.js'
 import { createSolver } from './solver/registry.js'
 import { createSpawner } from './spawner/registry.js'
+import { parseEmbedHosts } from './topics/embed-policy.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { TopicSnoozeWaker } from './topics/snooze-waker.js'
 import { TopicTerminalAnswers } from './topics/terminal-answers.js'
 import { createTerminalPromptReader } from './topics/terminal-prompt-reader.js'
+import { TopicVisualFiles } from './topics/visual-files.js'
 import { scrubAgentSessionEnv } from './util/agent-session-env.js'
 import { log } from './util/logger.js'
 
@@ -133,6 +135,14 @@ async function main() {
 	// Topics: live worktrees/PRs/tasks around each topic, read-only, in memory.
 	const topicsObserver = new TopicsObserver(db, { task: providerTaskReader(provider) })
 	const topicsMirror = new TopicsMirror(db, () => config.topics.mirrorDir)
+	// Image bytes of topic visuals: the daemon's own copy next to the global helm.db (topics are global).
+	const topicVisualFiles = new TopicVisualFiles(join(dirname(profileRuntime.dbPath), 'topic-visuals'))
+	try {
+		const swept = topicVisualFiles.sweep(db.topics.allVisualShas())
+		if (swept > 0) log.info('topics', `Removed ${swept} topic image file(s) no visual uses`)
+	} catch (err) {
+		log.warn('topics', `Topic image sweep failed: ${err instanceof Error ? err.message : err}`)
+	}
 	const topicSnoozeWaker = new TopicSnoozeWaker(() => db.topics, { onWoken: () => topicsMirror.changed() })
 	// A question bound to an agent's terminal closes when Jakub answers that agent there (terminal-answers.ts).
 	const topicTerminalAnswers = new TopicTerminalAnswers(db, createTerminalPromptReader(), {
@@ -222,6 +232,8 @@ async function main() {
 					: undefined,
 				onChanged: () => topicsMirror.changed(),
 				okenaWebUrl: () => config.topics.okenaWebUrl,
+				visualFiles: topicVisualFiles,
+				embedHosts: () => parseEmbedHosts(config.topics.embedHosts),
 				live: {
 					live: topic => topicsObserver.liveFor(topic),
 					observedAt: () => topicsObserver.observedAt(),

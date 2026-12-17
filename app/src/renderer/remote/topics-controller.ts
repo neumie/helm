@@ -4,11 +4,13 @@
 // app/src/renderer/topics/model.ts on the narrower Remote type), then `RemoteTopicsController` and
 // its React hook.
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import type {
-	RemoteTopicDetail,
-	RemoteTopicEvent,
-	RemoteTopicSummary,
-	RemoteTopicsResponse,
+import {
+	type RemoteTopicDetail,
+	type RemoteTopicEvent,
+	type RemoteTopicSummary,
+	type RemoteTopicVisual,
+	type RemoteTopicsResponse,
+	TOPICS_IMAGE_CONCURRENCY,
 } from '../../../../src/remote/topics-protocol.js'
 import { TOPIC_LIMITS, type TopicStatus } from '../../../../src/topics/contract.js'
 import {
@@ -125,6 +127,15 @@ export interface RemoteTopicsState {
 	statusChanges: ReadonlyMap<string, TopicStatusChange>
 	/** Jakub's own note or decision (§9 ruling 143) in flight, refused or recorded, by topic slug. */
 	writes: ReadonlyMap<string, TopicWrite>
+	/** The open topic's image visuals, by `topicVisualKey` (docs/plans/topics/visuals.md §7). */
+	images: ReadonlyMap<string, TopicImage>
+}
+
+/** An image visual's bytes on this phone: a `blob:` URL while the topic is open, revoked when it leaves. */
+export interface TopicImage {
+	status: 'loading' | 'ready' | 'failed'
+	/** The `blob:` URL, only when ready. */
+	url: string | null
 }
 
 export interface TopicWrite {
@@ -153,6 +164,7 @@ const INITIAL: RemoteTopicsState = {
 	answers: new Map(),
 	statusChanges: new Map(),
 	writes: new Map(),
+	images: new Map(),
 }
 
 export const TOPICS_SHOWN_POLL_MS = 5_000
@@ -170,7 +182,21 @@ const browserClock: TopicsClock = {
 	hidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
 }
 
+/** Blob URLs for image visuals; injectable so Node tests can count them. */
+export interface TopicImageUrls {
+	create(blob: Blob): string
+	revoke(url: string): void
+}
+
+const browserUrls: TopicImageUrls = {
+	create: blob => URL.createObjectURL(blob),
+	revoke: url => URL.revokeObjectURL(url),
+}
+
 export const topicAnswerKey = (slug: string, questionId: number): string => `${slug}:${questionId}`
+/** One image visual's bytes on this phone: a new hash is a new image (a replaced screenshot never shows stale). */
+export const topicVisualKey = (slug: string, visual: Pick<RemoteTopicVisual, 'id' | 'sha256'>): string =>
+	`${slug}:${visual.id}:${visual.sha256 ?? ''}`
 /** The draft key of Jakub's own field on a topic (never a question key: those carry `:<id>`). */
 export const topicWriteKey = (slug: string): string => `${slug}:write`
 
@@ -262,10 +288,30 @@ export class RemoteTopicsController {
 	private statusChanges = new Map<string, TopicStatusChange>()
 	private writes = new Map<string, TopicWrite>()
 	private drafts = new Map<string, string>()
+	/**
+	 * The open topic's images: memory only (never Cache Storage or the worker), at most
+	 * `TOPICS_IMAGE_CONCURRENCY` reads at once, every `blob:` URL revoked when its image leaves the page, the topic
+	 * closes, access ends or the controller disconnects.
+	 */
+	private images = new Map<
+		string,
+		{
+			slug: string
+			visual: RemoteTopicVisual
+			image: TopicImage
+			read: AbortController | null
+			queued: boolean
+			/** Gives the read's slot back (once): when it settles, or at once when the image leaves. */
+			release: (() => void) | null
+		}
+	>()
+	private imageQueue: string[] = []
+	private imagesActive = 0
 
 	constructor(
 		private transport: RemoteTransport,
 		private clock: TopicsClock = browserClock,
+		private urls: TopicImageUrls = browserUrls,
 	) {
 		this.state = transport.topics ? INITIAL : { ...INITIAL, status: 'unsupported' }
 	}
@@ -280,9 +326,14 @@ export class RemoteTopicsController {
 	connect(): () => void {
 		this.connected = true
 		this.schedule(0)
+		if (this.syncImages()) this.publish()
 		return () => {
 			this.connected = false
 			this.stop()
+			if (this.images.size > 0) {
+				this.dropImages()
+				this.publish()
+			}
 		}
 	}
 
@@ -318,7 +369,19 @@ export class RemoteTopicsController {
 	/** Opens a topic's page (reads it now); `null` closes it. */
 	setOpen(slug: string | null): void {
 		this.open = slug
+		if (this.syncImages()) this.publish()
 		if (slug !== null) this.readDetail(slug)
+	}
+
+	/** Reads a failed image again (an explicit tap; failures are never retried on their own). */
+	retryImage(key: string): void {
+		const entry = this.images.get(key)
+		if (!entry || entry.image.status !== 'failed' || this.retired) return
+		entry.image = { status: 'loading', url: null }
+		entry.queued = true
+		this.imageQueue.push(key)
+		this.publish()
+		this.pumpImages()
 	}
 
 	/** Re-reads an open page whose first read failed. */
@@ -549,8 +612,103 @@ export class RemoteTopicsController {
 		)
 	}
 
+	/** Brings the image entries in line with the open topic's page; true when anything changed. */
+	private syncImages(): boolean {
+		const wanted = new Map<string, { slug: string; visual: RemoteTopicVisual }>()
+		const slug = this.open
+		const detail = slug !== null && this.connected && !this.retired ? this.details.get(slug) : undefined
+		if (slug !== null && detail && this.transport.topicVisualImage)
+			for (const visual of detail.visuals ?? [])
+				if (visual.kind === 'image') wanted.set(topicVisualKey(slug, visual), { slug, visual })
+		let changed = false
+		for (const [key, entry] of this.images) {
+			if (wanted.has(key)) continue
+			this.dropImage(key, entry)
+			changed = true
+		}
+		for (const [key, { slug: owner, visual }] of wanted) {
+			if (this.images.has(key)) continue
+			this.images.set(key, {
+				slug: owner,
+				visual,
+				image: { status: 'loading', url: null },
+				read: null,
+				queued: true,
+				release: null,
+			})
+			this.imageQueue.push(key)
+			changed = true
+		}
+		if (changed) this.pumpImages()
+		return changed
+	}
+
+	private pumpImages(): void {
+		const load = this.transport.topicVisualImage
+		while (load && this.imagesActive < TOPICS_IMAGE_CONCURRENCY && this.imageQueue.length > 0) {
+			const key = this.imageQueue.shift() as string
+			const entry = this.images.get(key)
+			if (!entry?.queued) continue
+			entry.queued = false
+			const read = new AbortController()
+			entry.read = read
+			this.imagesActive++
+			let held = true
+			const release = () => {
+				if (!held) return
+				held = false
+				this.imagesActive--
+			}
+			entry.release = release
+			const expect = { bytes: entry.visual.bytes, sha256: entry.visual.sha256 }
+			load(entry.slug, entry.visual.id, read.signal, expect)
+				.then(
+					blob => {
+						if (this.images.get(key) !== entry || entry.read !== read) return
+						entry.read = null
+						entry.image = { status: 'ready', url: this.urls.create(blob) }
+						this.publish()
+					},
+					(error: unknown) => {
+						if (this.images.get(key) !== entry || entry.read !== read) return
+						entry.read = null
+						if (error instanceof RemoteAccessError && error.status === 401) {
+							this.retire()
+							return
+						}
+						entry.image = { status: 'failed', url: null }
+						this.publish()
+					},
+				)
+				.finally(() => {
+					if (entry.release === release) entry.release = null
+					release()
+					this.pumpImages()
+				})
+		}
+	}
+
+	private dropImage(
+		key: string,
+		entry: { image: TopicImage; read: AbortController | null; release: (() => void) | null },
+	): void {
+		entry.read?.abort()
+		entry.read = null
+		// A transport that ignores the abort must not hold a slot the next page needs.
+		entry.release?.()
+		entry.release = null
+		if (entry.image.url) this.urls.revoke(entry.image.url)
+		this.images.delete(key)
+	}
+
+	private dropImages(): void {
+		for (const [key, entry] of this.images) this.dropImage(key, entry)
+		this.imageQueue = []
+	}
+
 	private retire(): void {
 		this.retired = true
+		this.dropImages()
 		this.stop()
 		for (const read of this.detailReads.values()) read.abort()
 		this.detailReads.clear()
@@ -625,6 +783,7 @@ export class RemoteTopicsController {
 	}
 
 	private publish(): void {
+		this.syncImages()
 		this.state = {
 			...this.state,
 			details: new Map(this.details),
@@ -632,6 +791,7 @@ export class RemoteTopicsController {
 			answers: new Map(this.answers),
 			statusChanges: new Map(this.statusChanges),
 			writes: new Map(this.writes),
+			images: new Map([...this.images].map(([key, entry]) => [key, entry.image])),
 		}
 		this.emit()
 	}

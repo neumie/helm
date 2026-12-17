@@ -69,6 +69,11 @@ const topicsSchema = z
 		 * page links an agent that waits for Jakub there. Empty = no link (the page says to open the terminal).
 		 */
 		okenaWebUrl: z.string().default(''),
+		/**
+		 * Hosts whose pages a topic may embed besides the built-in ones (localhost, 127.0.0.1, [::1], *.ts.net):
+		 * one per line, `host` or `*.domain` (src/topics/embed-policy.ts). Anything else is linked, not embedded.
+		 */
+		embedHosts: z.string().default(''),
 	})
 	.default({})
 

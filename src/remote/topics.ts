@@ -11,13 +11,25 @@ import { z } from 'zod'
 import { isLocalControlToken, readLocalControlToken } from '../auth/local-control.js'
 import { TOPIC_SLUG, type TopicStatus } from '../topics/contract.js'
 import type { TopicWriteKind } from '../topics/write-rules.js'
-import { ResponseBodyError, abortable, notSent, readCapped, remoteSignalsDaemonOrigin } from './signals.js'
+import {
+	ResponseBodyError,
+	abortable,
+	notSent,
+	readCapped,
+	readCappedBytes,
+	remoteSignalsDaemonOrigin,
+} from './signals.js'
 import {
 	DAEMON_TOPICS_PATHS,
+	REMOTE_TOPIC_IMAGE_MIME,
 	type RemoteTopicDetail,
+	type RemoteTopicImageType,
 	type RemoteTopicList,
 	TOPICS_CACHE_MS,
 	TOPICS_DETAIL_BYTES,
+	TOPICS_IMAGE_BYTES,
+	TOPICS_IMAGE_CONCURRENCY,
+	TOPICS_IMAGE_TIMEOUT_MS,
 	TOPICS_LIST_BYTES,
 	TOPICS_REQUEST_TIMEOUT_MS,
 	daemonTopicAnswerSchema,
@@ -28,7 +40,17 @@ import {
 	remoteTopicListSchema,
 	remoteTopicStatusResultSchema,
 	remoteTopicWriteResultSchema,
+	sniffRemoteTopicImage,
 } from './topics-protocol.js'
+
+/** An image visual's bytes as the host serves them: checked from the bytes, never the daemon's word alone. */
+export interface RemoteTopicImage {
+	type: RemoteTopicImageType
+	bytes: Uint8Array
+}
+
+/** Image reads waiting for a slot beyond `TOPICS_IMAGE_CONCURRENCY`; more are refused (`unavailable`). */
+const IMAGE_WAITERS_MAX = 24
 
 /**
  * A list read that fails keeps serving the last good list for at most this long after that list
@@ -93,6 +115,10 @@ export class RemoteTopics {
 	/** Moves on every write that may have applied, so an older read can neither be joined nor cached. */
 	private generation = 0
 	private inFlight: { generation: number; promise: Promise<RemoteTopicsResult<RemoteTopicList>> } | null = null
+	private readonly imageTimeoutMs: number
+	/** Image bodies being read now (each up to `TOPICS_IMAGE_BYTES` in memory) and the reads waiting for a slot. */
+	private imagesActive = 0
+	private readonly imageWaiters: (() => void)[] = []
 
 	constructor(
 		options: {
@@ -103,6 +129,7 @@ export class RemoteTopics {
 			cacheMs?: number
 			staleMs?: number
 			timeoutMs?: number
+			imageTimeoutMs?: number
 		} = {},
 	) {
 		this.origin = remoteSignalsDaemonOrigin(
@@ -116,12 +143,63 @@ export class RemoteTopics {
 		this.cacheMs = options.cacheMs ?? TOPICS_CACHE_MS
 		this.staleMs = Math.max(options.staleMs ?? TOPICS_STALE_MS, this.cacheMs)
 		this.timeoutMs = options.timeoutMs ?? TOPICS_REQUEST_TIMEOUT_MS
+		this.imageTimeoutMs = options.imageTimeoutMs ?? TOPICS_IMAGE_TIMEOUT_MS
 	}
 
 	dispose(): void {
 		this.lifetime.abort()
 		this.cached = null
 		this.inFlight = null
+		for (const wake of this.imageWaiters.splice(0)) wake()
+	}
+
+	/**
+	 * A shown image visual's bytes (docs/plans/topics/visuals.md §7), at most `TOPICS_IMAGE_BYTES`, PNG, JPEG or WebP
+	 * as the bytes themselves say (magic and header, within the phone's pixel cap) and as the daemon declared. At
+	 * most `TOPICS_IMAGE_CONCURRENCY` bodies are read at once; the rest wait their turn. A read: never `unknown`.
+	 */
+	async visualImage(slug: string, id: number): Promise<RemoteTopicsResult<RemoteTopicImage>> {
+		if (!validSlug(slug) || !validId(id)) return fail('invalid')
+		const release = await this.imageSlot()
+		if (!release) return fail('unavailable')
+		try {
+			const result = await this.exchange(
+				'GET',
+				DAEMON_TOPICS_PATHS.visualImage(slug, id),
+				undefined,
+				false,
+				'image/png, image/jpeg, image/webp',
+				this.imageTimeoutMs,
+				async (response, signal): Promise<RemoteTopicImage> => {
+					const declared = (response.headers.get('Content-Type') ?? '').split(';', 1)[0]?.trim().toLowerCase()
+					const bytes = await readCappedBytes(response, TOPICS_IMAGE_BYTES, signal)
+					const sniffed = sniffRemoteTopicImage(bytes)
+					if (!sniffed || REMOTE_TOPIC_IMAGE_MIME[sniffed.type] !== declared) throw new ResponseBodyError('image')
+					return { type: sniffed.type, bytes }
+				},
+			)
+			return result
+		} finally {
+			release()
+		}
+	}
+
+	/** One image slot, waiting for a free one (bounded); null when too many wait or the client is disposed. */
+	private async imageSlot(): Promise<(() => void) | null> {
+		if (this.lifetime.signal.aborted) return null
+		if (this.imagesActive >= TOPICS_IMAGE_CONCURRENCY) {
+			if (this.imageWaiters.length >= IMAGE_WAITERS_MAX) return null
+			await new Promise<void>(resolve => this.imageWaiters.push(resolve))
+			if (this.lifetime.signal.aborted) return null
+		}
+		this.imagesActive += 1
+		let released = false
+		return () => {
+			if (released) return
+			released = true
+			this.imagesActive -= 1
+			this.imageWaiters.shift()?.()
+		}
 	}
 
 	async list(): Promise<RemoteTopicsResult<RemoteTopicList>> {
@@ -248,7 +326,7 @@ export class RemoteTopics {
 	 * One operation under one absolute deadline: capability read, request and body. The capability
 	 * never appears in a result or an error; failures collapse to outcome words.
 	 */
-	private async request<T extends z.ZodTypeAny>(
+	private request<T extends z.ZodTypeAny>(
 		method: 'GET' | 'POST',
 		path: string,
 		body: unknown,
@@ -256,11 +334,28 @@ export class RemoteTopics {
 		write: boolean,
 		schema: T,
 	): Promise<RemoteTopicsResult<z.infer<T>>> {
+		return this.exchange(method, path, body, write, 'application/json', this.timeoutMs, async (response, signal) => {
+			const result = schema.safeParse(await readCapped(response, maxBytes, signal))
+			if (!result.success) throw new ResponseBodyError('schema')
+			return result.data as z.infer<T>
+		})
+	}
+
+	/** The request loop: `read` turns a 2xx response into its value, or throws (unreadable: never applied-or-not). */
+	private async exchange<T>(
+		method: 'GET' | 'POST',
+		path: string,
+		body: unknown,
+		write: boolean,
+		accept: string,
+		timeoutMs: number,
+		read: (response: Response, signal: AbortSignal) => Promise<T>,
+	): Promise<RemoteTopicsResult<T>> {
 		if (this.lifetime.signal.aborted) return fail('unavailable')
 		const controller = new AbortController()
 		const abort = () => controller.abort()
 		this.lifetime.signal.addEventListener('abort', abort, { once: true })
-		const timer = setTimeout(abort, this.timeoutMs)
+		const timer = setTimeout(abort, timeoutMs)
 		let previous: string | undefined
 		try {
 			for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -281,7 +376,7 @@ export class RemoteTopics {
 							method,
 							headers: {
 								Authorization: `Bearer ${capability}`,
-								Accept: 'application/json',
+								Accept: accept,
 								...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
 							},
 							...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
@@ -303,12 +398,9 @@ export class RemoteTopics {
 					await response.body?.cancel().catch(() => {})
 					return fail(statusError(response.status))
 				}
-				let parsed: z.infer<T>
+				let parsed: T
 				try {
-					const value = await readCapped(response, maxBytes, controller.signal)
-					const result = schema.safeParse(value)
-					if (!result.success) throw new ResponseBodyError('schema')
-					parsed = result.data
+					parsed = await read(response, controller.signal)
 				} catch {
 					// A 2xx write applied even when its answer is unreadable: say so, never "not applied".
 					return fail(write ? 'unknown' : 'unavailable')

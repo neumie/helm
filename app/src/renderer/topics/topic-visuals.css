@@ -1,0 +1,746 @@
+/* A topic's visuals on its page (docs/plans/topics/visuals.md §6, D47 open: TopicVisuals.tsx). Images are
+ * thumbnails that open the lightbox; live pages sit in a quiet frame with a one-line toolbar. Expanding a live
+ * page and the lightbox cover the whole topic page: the page holds still (`data-overlay`, page-overlay.ts) and
+ * the overlay sits at its scroll offset. The expanded frame only changes position, never its place in the DOM. */
+
+.topics-page[data-overlay="true"] {
+	overflow: hidden;
+}
+
+.topic-visuals > .topics-heading {
+	margin-bottom: 12px;
+}
+
+/* ---------- an image box: placeholder by the image's own aspect, then the image ---------- */
+.topic-visual-img-box {
+	display: block;
+	width: 100%;
+	overflow: hidden;
+	background: var(--fill-subtle);
+}
+
+.topic-visual-img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.topic-visual-img-box[data-fit="contain"] {
+	background: var(--well);
+}
+
+.topic-visual-img-box[data-fit="contain"] .topic-visual-img {
+	object-fit: contain;
+}
+
+.topic-visual-img-problem {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 100%;
+	padding: 4px;
+	font-size: calc(12px * var(--ui-scale));
+	line-height: calc(18px * var(--ui-scale));
+	color: var(--dock-dim, var(--text-2));
+	text-align: center;
+}
+
+.topic-visual-retry {
+	font: inherit;
+}
+
+.topic-visual-problem {
+	display: block;
+	color: var(--danger);
+}
+
+/* ---------- a thumbnail button ---------- */
+.topic-visual-thumb {
+	display: block;
+	width: 100%;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	background: none;
+	cursor: zoom-in;
+	transition: filter var(--motion-state) var(--ease-out);
+}
+
+.topic-visual-tile .topic-visual-thumb .topic-visual-img-box,
+.topic-visual-thumb-row .topic-visual-img-box {
+	aspect-ratio: 4 / 3 !important;
+}
+
+.topic-visual-thumb:hover {
+	filter: brightness(1.08);
+}
+
+.topic-visual-thumb:focus-visible,
+.topic-film-item:focus-visible,
+.topic-stage-image:focus-visible,
+.topic-visual-page-tile:focus-visible,
+.topic-live-preview-hit:focus-visible,
+.topic-visual-chip:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* ---------- D47 A · section: grid of thumbnails, page rows, the inline live frame ---------- */
+.topic-visual-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+	gap: 16px 12px;
+	margin: 16px 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.topic-visual-tile {
+	min-width: 0;
+}
+
+.topic-visual-tile-caption {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	min-height: 28px;
+	margin-top: 2px;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-visual-tile-label {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.topic-visual-tile .topic-visual-hide {
+	opacity: 0;
+}
+
+.topic-visual-tile:hover .topic-visual-hide,
+.topic-visual-tile .topic-visual-hide:focus-visible {
+	opacity: 1;
+}
+
+.topic-visual-rows,
+.topic-visual-list,
+.topic-visual-hidden-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.topic-visual-rows {
+	margin-top: 8px;
+}
+
+.topic-visual-row,
+.topic-visual-hidden-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 32px;
+}
+
+.topic-visual-row-glyph {
+	display: inline-flex;
+	flex: none;
+	width: 16px;
+	justify-content: center;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-visual-row-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-0);
+}
+
+.topic-visual-row-detail {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--dock-dim, var(--text-2));
+}
+
+/* ---------- a live page ---------- */
+.topic-live {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	outline: none;
+}
+
+.topic-live-bar {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 32px;
+}
+
+.topic-live-glyph {
+	display: inline-flex;
+	flex: none;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-live-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-0);
+}
+
+.topic-live-host {
+	flex: none;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-live-fill {
+	flex: 1 1 auto;
+}
+
+.topic-live-viewport {
+	position: relative;
+	aspect-ratio: 16 / 10;
+	max-height: 70vh;
+	margin-top: 4px;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	background: var(--well);
+}
+
+.topic-live-frame {
+	display: flex;
+	width: 100%;
+	height: 100%;
+	border: none;
+	background: var(--paper);
+}
+
+.topic-live[data-state="unreachable"] .topic-live-frame,
+.topic-live[data-state="loading"] .topic-live-frame {
+	visibility: hidden;
+}
+
+.topic-live-cover {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 16px;
+	background: var(--well);
+	text-align: center;
+}
+
+.topic-live-note {
+	margin: 0;
+	color: var(--text-1);
+}
+
+.topic-live-unreachable {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 12px;
+	max-width: 420px;
+}
+
+.topic-live-actions {
+	display: flex;
+	gap: 8px;
+	margin: 0;
+}
+
+/* Expanded: the same frame over the whole topic page (page-overlay.ts holds the page still). */
+.topic-live[data-expanded="true"] {
+	position: absolute;
+	top: var(--topic-overlay-top, 0);
+	left: 0;
+	z-index: var(--z-local-4);
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	padding: 0 16px 16px;
+	background: var(--pane);
+}
+
+.topic-live[data-expanded="true"] .topic-live-bar {
+	height: 48px;
+}
+
+.topic-live[data-expanded="true"] .topic-live-viewport {
+	flex: 1 1 auto;
+	aspect-ratio: auto;
+	max-height: none;
+	margin: 0;
+}
+
+/* A page opened expanded from a chip or a tile: only while it is open. */
+.topic-live-overlay {
+	display: none;
+}
+
+.topic-live-overlay[data-expanded="true"] {
+	display: flex;
+}
+
+/* ---------- the hidden fold ---------- */
+.topic-visual-hidden {
+	margin-top: 16px;
+}
+
+.topic-visual-hidden-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 0;
+	border: none;
+	background: none;
+	font: inherit;
+	color: var(--dock-dim, var(--text-2));
+	cursor: pointer;
+}
+
+.topic-visual-hidden-toggle:hover {
+	color: var(--text-1);
+}
+
+.topic-visual-hidden-row {
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-visual-hidden-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+
+.topic-visual-hidden-row > .topics-dim {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---------- under a question ---------- */
+.topic-question-visuals {
+	grid-column: 2 / 4;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 0;
+}
+
+.topic-question-thumb {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.topic-visual-thumb-small {
+	width: auto;
+	height: 64px;
+}
+
+.topic-visual-thumb-small .topic-visual-img-box {
+	width: 85px;
+	height: 64px;
+}
+
+.topic-visual-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	max-width: 100%;
+	height: 28px;
+	padding: 0 10px 0 8px;
+	border: none;
+	border-radius: 999px;
+	background: var(--fill-subtle);
+	font: inherit;
+	color: var(--text-1);
+	cursor: pointer;
+	transition: background-color var(--motion-state) var(--ease-out);
+}
+
+.topic-visual-chip:hover {
+	background: var(--fill-raised);
+	color: var(--text-0);
+}
+
+.topic-visual-chip-glyph {
+	display: inline-flex;
+	flex: none;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-visual-chip-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ---------- D47 B · stage and filmstrip ---------- */
+.topic-stage {
+	min-width: 0;
+}
+
+.topic-stage-image {
+	display: block;
+	width: 100%;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	background: var(--well);
+	cursor: zoom-in;
+}
+
+.topic-stage-image .topic-visual-img-box {
+	aspect-ratio: 16 / 10 !important;
+	max-height: 70vh;
+}
+
+.topic-stage-caption {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 32px;
+}
+
+.topic-stage-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-0);
+}
+
+.topic-filmstrip {
+	display: flex;
+	gap: 8px;
+	margin: 12px 0 0;
+	padding: 0 0 8px;
+	overflow-x: auto;
+	list-style: none;
+}
+
+.topic-film-item {
+	display: block;
+	width: 96px;
+	height: 64px;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-md);
+	overflow: hidden;
+	background: var(--fill-subtle);
+	font: inherit;
+	cursor: pointer;
+	opacity: 0.72;
+	transition: opacity var(--motion-state) var(--ease-out);
+}
+
+.topic-film-item:hover,
+.topic-film-item[aria-pressed="true"] {
+	opacity: 1;
+}
+
+.topic-film-item[aria-pressed="true"] {
+	box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.topic-film-item .topic-visual-img-box {
+	height: 100%;
+	aspect-ratio: auto !important;
+}
+
+.topic-film-page {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	height: 100%;
+	padding: 0 6px;
+	color: var(--text-1);
+}
+
+.topic-film-host {
+	display: -webkit-box;
+	max-width: 100%;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	text-align: center;
+	overflow-wrap: anywhere;
+	font-size: calc(11px * var(--ui-scale));
+	line-height: calc(16px * var(--ui-scale));
+	color: var(--dock-dim, var(--text-2));
+}
+
+/* ---------- D47 C · beside the question, and the compact list ---------- */
+/* A narrow page: the question's visuals sit under it in a wrapping row, each as wide as the wide-page column. */
+.topic-question-visuals[data-layout="beside"] {
+	align-items: flex-start;
+	gap: 12px;
+}
+
+.topic-question-visuals[data-layout="beside"] > * {
+	flex: 0 1 280px;
+	min-width: 0;
+}
+
+.topic-beside-image {
+	display: block;
+	min-width: 0;
+}
+
+/* Beside a question an image keeps its own shape (a phone screen stays tall), at most 320px high. */
+.topic-beside-image .topic-visual-img-box {
+	max-height: 320px;
+}
+
+.topic-live[data-preview="true"] .topic-live-bar {
+	display: none;
+}
+
+.topic-live[data-preview="true"] .topic-live-viewport {
+	margin: 0;
+}
+
+/* A preview draws the page at twice its tile size and scales it down, inert under one button. */
+.topic-live[data-preview="true"]:not([data-expanded="true"]) .topic-live-frame {
+	width: 200%;
+	height: 200%;
+	transform: scale(0.5);
+	transform-origin: 0 0;
+	pointer-events: none;
+}
+
+.topic-live-preview-hit {
+	position: absolute;
+	inset: 0;
+	padding: 0;
+	border: none;
+	background: none;
+	cursor: zoom-in;
+}
+
+.topic-live-preview-hit:hover {
+	background: var(--fill-subtle);
+}
+
+.topic-live-caption {
+	min-width: 0;
+	min-height: 28px;
+	margin-top: 2px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	line-height: 28px;
+}
+
+.topic-visual-list-row {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-width: 0;
+	padding: 6px 0;
+}
+
+.topic-visual-thumb-row,
+.topic-visual-page-tile {
+	flex: none;
+	width: 56px;
+	height: 42px;
+}
+
+.topic-visual-thumb-row .topic-visual-img-box {
+	height: 42px;
+}
+
+.topic-visual-page-tile {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-md);
+	background: var(--fill-subtle);
+	color: var(--text-1);
+	cursor: pointer;
+}
+
+.topic-visual-page-tile:hover {
+	background: var(--fill-raised);
+}
+
+.topic-visual-list-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+}
+
+/* A wide page: the question's text on the left, its visuals on the right (narrow pages stack them). */
+@container (min-width: 900px) {
+	.topics-question[data-visuals="beside"] {
+		grid-template-columns: 16px minmax(0, 1fr) 280px;
+		grid-template-rows: auto auto auto 1fr;
+		column-gap: 16px;
+	}
+
+	.topics-question[data-visuals="beside"] > :is(.topics-question-links, .topics-question-meta) {
+		grid-column: 2 / 3;
+	}
+
+	.topics-question[data-visuals="beside"] > .topic-question-visuals {
+		grid-column: 3 / 4;
+		grid-row: 1 / 5;
+		align-self: start;
+		flex-direction: column;
+		flex-wrap: nowrap;
+		align-items: stretch;
+		padding: 0;
+	}
+
+	.topics-question[data-visuals="beside"] > .topic-question-visuals > * {
+		flex: none;
+	}
+}
+
+/* ---------- the image lightbox ---------- */
+.topic-lightbox {
+	position: absolute;
+	top: var(--topic-overlay-top, 0);
+	left: 0;
+	z-index: var(--z-local-4);
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	height: 100%;
+	box-sizing: border-box;
+	padding: 0 16px 16px;
+	background: var(--well);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.topic-lightbox {
+		animation: topic-lightbox-in var(--motion-enter) var(--ease-out);
+	}
+}
+
+@keyframes topic-lightbox-in {
+	from {
+		opacity: 0;
+	}
+}
+
+.topic-lightbox-bar {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	min-width: 0;
+	height: 48px;
+}
+
+.topic-lightbox-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: calc(13px * var(--ui-scale));
+	color: var(--text-0);
+}
+
+.topic-lightbox-meta {
+	flex: none;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-lightbox-stage {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: center;
+	justify-content: center;
+	gap: 12px;
+	min-height: 0;
+}
+
+.topic-lightbox-img {
+	min-width: 0;
+	max-width: calc(100% - 80px);
+	max-height: 100%;
+	object-fit: contain;
+	border-radius: var(--radius-sm);
+	box-shadow: var(--shadow-2);
+}
+
+.topic-lightbox-placeholder {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: min(100% - 80px, 960px);
+	max-height: 100%;
+	border-radius: var(--radius-sm);
+	background: var(--fill-subtle);
+}
+
+.icon-btn.topic-lightbox-step {
+	width: 32px;
+	height: 32px;
+	border-radius: 999px;
+	background: var(--fill-raised);
+	color: var(--text-0);
+}
+
+/* ---------- a page Helm does not embed: name, why, Open in browser ---------- */
+.topic-page-link {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 32px;
+}
+
+.topic-page-link-glyph {
+	display: inline-flex;
+	flex: none;
+	width: 16px;
+	justify-content: center;
+	color: var(--dock-dim, var(--text-2));
+}
+
+.topic-page-link-text {
+	display: flex;
+	flex: 1 1 auto;
+	flex-wrap: wrap;
+	column-gap: 8px;
+	min-width: 0;
+}
+
+.topic-page-link-label {
+	color: var(--text-0);
+}

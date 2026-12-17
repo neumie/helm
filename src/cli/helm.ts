@@ -34,7 +34,7 @@ Commands:
   review   Legacy advanced document-connection commands
   dock     Agent dock: Claude sessions (Okena, Helm terminals) that need you (watch/ls/show)
   signal   Signals: GitHub, Mail and agent asks that want you (ls/show/add/done/set/note/watch/poll)
-  topic    Topics: long-running work, its state, questions, decisions, links (ls/show/add/set/ask/decide/link/log)
+  topic    Topics: long-running work, its state, questions, decisions, links, screenshots and live pages (ls/show/add/set/ask/decide/link/attach/log)
   dispatcher  Where the dispatcher agent runs, for topic briefs from Helm (here/set/show/clear)
   events   Live events: block until a Topic answer, decision or Signals reply arrives (wait/tail)
   slack    Slack: connect, read, send and react (connect/status/user/read/send/react)

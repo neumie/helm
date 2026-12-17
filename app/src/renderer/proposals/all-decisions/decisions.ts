@@ -47,4 +47,29 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = []
+export const DECISIONS: readonly DecisionGroup[] = [
+	{
+		decision: 'D47',
+		name: 'Obrázky a živé stránky v tématu',
+		intro:
+			'Agenti teď můžou k tématu (nebo k jeho otázce) přidat obrázek, třeba screenshot UI, nebo živou stránku, třeba Storybook nebo dev server, kterou si proklikáš přímo v Helmu. Živá stránka jde rozbalit přes celé téma, obrázek otevřít velký a šipkami listovat. Kde v tématu mají být? Zvlášť pro desktop a pro telefon.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D47 Topic visuals/Desktop',
+				decision: 'D47',
+				topic: 'Desktop: Údržba otevřená, s vizuály',
+				question: 'Sekce Vizuály pod „For you“, velká scéna nahoře, nebo vizuály vedle otázky?',
+				height: 900,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D47 Topic visuals/Phone',
+				decision: 'D47',
+				topic: 'Telefon: Údržba v Remote, s vizuály',
+				question: 'Mřížka náhledů, nebo vodorovný pás?',
+				height: 860,
+			},
+		],
+	},
+]

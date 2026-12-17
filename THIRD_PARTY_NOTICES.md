@@ -85,6 +85,14 @@ Helm draws every UI icon from one set, Heroicons v2.2.0 24px outline (docs/desig
 - Helm Remote tab bar (Proposals D32) — **Inbox** (`remoteSignals`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/inbox.svg>
 - Helm Remote tab bar (Proposals D32) — **Rectangle Stack** (`remoteTopics`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/rectangle-stack.svg>
 - Helm Remote tab bar (Proposals D32) — **Chart Bar** (`remoteUsage`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/chart-bar.svg>
+- Topic visuals — **Photo** (`photo`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/photo.svg>
+- Topic visuals — **Arrows Pointing Out** (`expand`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/arrows-pointing-out.svg>
+- Topic visuals — **Arrows Pointing In** (`collapse`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/arrows-pointing-in.svg>
+- Topic visuals — **Globe Alt** (`globe`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/globe-alt.svg>
+- Topic visuals — **Eye Slash** (`hide`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/eye-slash.svg>
+- Topic visuals — **Eye** (`show`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/eye.svg>
+- Topic visuals — **Chevron Left** (`previous`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/chevron-left.svg>
+- Topic visuals — **Chevron Right** (`next`): <https://github.com/tailwindlabs/heroicons/blob/v2.2.0/src/24/outline/chevron-right.svg>
 
 Copies outside the module, same set and stroke:
 

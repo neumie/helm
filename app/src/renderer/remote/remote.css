@@ -3032,3 +3032,236 @@ a.remote-topic-question-links-label::after {
 	color: var(--text-2);
 	font-size: calc(12px * var(--ui-scale, 1));
 }
+
+/* Topic visuals (docs/plans/topics/visuals.md §7; D47 phone variants in topic-visuals-layout.ts): the topic's own
+   images after For you as a two-column grid (`grid`) or one scroll-snap strip (`strip`), a question's as small
+   thumbnails under its text, live pages as 44px link rows like References. A thumbnail is the picture on the well,
+   no frame or card; its label sits under it. A tap opens the full-screen viewer (a native modal dialog). */
+.remote-topic-visual-grid,
+.remote-topic-visual-strip,
+.remote-topic-visual-row {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.remote-topic-visual-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px;
+	padding: 4px 0 8px;
+}
+.remote-topic-visual-strip {
+	display: flex;
+	gap: 12px;
+	margin: 0 -16px;
+	padding: 4px 16px 8px;
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	scroll-snap-type: x mandatory;
+	scroll-padding: 0 16px;
+	scrollbar-width: none;
+}
+.remote-topic-visual-strip::-webkit-scrollbar {
+	display: none;
+}
+.remote-topic-visual-strip > li {
+	flex: 0 0 auto;
+	width: min(72%, 280px);
+	scroll-snap-align: start;
+}
+.remote-topic-visual-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 4px 0 4px 20px;
+}
+.remote-topic-thumb {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
+	min-width: 0;
+	min-height: 44px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: none;
+	color: var(--text-1);
+	text-align: left;
+	cursor: pointer;
+}
+.remote-topic-thumb-frame {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	aspect-ratio: 4 / 3;
+	overflow: hidden;
+	border-radius: var(--radius-md);
+	background: var(--well);
+}
+.remote-topic-thumb-strip .remote-topic-thumb-frame {
+	aspect-ratio: 16 / 10;
+}
+.remote-topic-thumb-small {
+	width: 88px;
+}
+.remote-topic-thumb-small .remote-topic-thumb-frame {
+	height: 66px;
+	aspect-ratio: auto;
+}
+.remote-topic-thumb-frame img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	object-position: top center;
+}
+.remote-topic-thumb-state {
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
+.remote-topic-thumb[data-image="failed"] .remote-topic-thumb-state {
+	color: var(--accent);
+}
+.remote-topic-thumb-label {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.4;
+	overflow-wrap: break-word;
+}
+.remote-topic-pages {
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.remote-topic-question-visuals .remote-topic-pages {
+	padding-left: 20px;
+}
+.remote-topic-pages-item {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 44px;
+	font-size: calc(13px * var(--ui-scale, 1));
+	line-height: 1.4;
+}
+.remote-topic-pages-glyph {
+	display: flex;
+	flex: none;
+	color: var(--text-2);
+}
+.remote-topic-pages-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-1);
+}
+a.remote-topic-pages-label {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+a.remote-topic-pages-label::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+}
+.remote-topic-pages-detail {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-2);
+	font-size: calc(12px * var(--ui-scale, 1));
+}
+/* The viewer: the whole screen in the top layer, the image contained between a title bar and the arrows,
+   inside the safe areas. A horizontal swipe on the image steps (touch-action keeps vertical pan and pinch). */
+.remote-topic-lightbox {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: none;
+	height: 100dvh;
+	max-height: none;
+	margin: 0;
+	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+		env(safe-area-inset-left, 0px);
+	border: 0;
+	background: var(--pane);
+	color: var(--text-0);
+}
+.remote-topic-lightbox:not([open]) {
+	display: none;
+}
+.remote-topic-lightbox::backdrop {
+	background: var(--scrim);
+}
+.remote-topic-lightbox-bar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	min-height: 56px;
+	padding: 6px 6px 6px 16px;
+}
+.remote-topic-lightbox-title {
+	display: flex;
+	flex: 1;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	margin: 0;
+	font-size: calc(16px * var(--ui-scale, 1));
+	line-height: 1.4;
+}
+.remote-topic-lightbox-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.remote-topic-lightbox-count {
+	flex: none;
+	color: var(--text-2);
+	font-size: calc(13px * var(--ui-scale, 1));
+}
+.remote-topic-lightbox .icon-btn {
+	width: 44px;
+	height: 44px;
+	flex-shrink: 0;
+}
+.remote-topic-lightbox-stage {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+	padding: 0 8px;
+	touch-action: pan-y pinch-zoom;
+	user-select: none;
+}
+.remote-topic-lightbox-stage img {
+	max-width: 100%;
+	max-height: 100%;
+	width: auto;
+	height: auto;
+	object-fit: contain;
+	border-radius: var(--radius-sm);
+}
+.remote-topic-lightbox-nav {
+	display: flex;
+	flex: none;
+	justify-content: center;
+	gap: 24px;
+	padding: 8px 0 12px;
+}

@@ -6,7 +6,16 @@
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+	type MutableRefObject,
+	type Ref,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import {
 	TOPIC_WRITE_COUNT_FROM,
@@ -35,6 +44,15 @@ import {
 } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
+import {
+	type OpenVisual,
+	type RemoteImageVisual,
+	RemoteQuestionVisuals,
+	RemoteTopicLightbox,
+	RemoteTopicVisuals,
+	splitRemoteTopicVisuals,
+} from './RemoteTopicVisuals.js'
+import { type RemoteTopicVisualsLayout, RemoteTopicVisualsLayoutContext } from './topic-visuals-layout.js'
 import {
 	type RemoteTopicsController,
 	type RemoteTopicsState,
@@ -593,13 +611,34 @@ function Overview({
 	state,
 	controller,
 	now,
+	visualsLayout,
 }: {
 	topic: RemoteTopicDetail
 	state: RemoteTopicsState
 	controller: RemoteTopicsController
 	now: number
+	visualsLayout: RemoteTopicVisualsLayout
 }) {
 	const forYou = topic.questions.filter(question => question.for === 'jakub')
+	// Visuals (docs/plans/topics/visuals.md §7): the topic's own after For you, a question's under its text.
+	const visuals = splitRemoteTopicVisuals(topic)
+	const [viewer, setViewer] = useState<{ items: RemoteImageVisual[]; index: number; opener: HTMLElement } | null>(null)
+	const openVisual: OpenVisual = useCallback((items, index, opener) => setViewer({ items, index, opener }), [])
+	const retryImage = useCallback((key: string) => controller.retryImage(key), [controller])
+	const closeViewer = () => {
+		const opener = viewer?.opener
+		setViewer(null)
+		if (opener?.isConnected) opener.focus({ preventScroll: true })
+	}
+	const questionVisuals = (id: number) => (
+		<RemoteQuestionVisuals
+			slug={topic.slug}
+			visuals={visuals.byQuestion.get(id)}
+			images={state.images}
+			onOpen={openVisual}
+			onRetry={retryImage}
+		/>
+	)
 	const forOthers = topic.questions.filter(question => question.for === 'others')
 	const live = topic.worktrees.length + topic.pullRequests.length + topic.tasks.length
 	// The topic's web references (older daemons send none): material to read before answering, the
@@ -650,6 +689,7 @@ function Overview({
 									links="anchor"
 									label="Links for this question"
 								/>
+								{questionVisuals(question.id)}
 								<p className="remote-topic-dim">
 									{question.askedBy} · {topicAge(question.askedAt, now)}
 									{question.source ? ` · ${question.source}` : ''}
@@ -665,6 +705,25 @@ function Overview({
 						))}
 					</ul>
 				</section>
+			)}
+			<RemoteTopicVisuals
+				slug={topic.slug}
+				visuals={visuals.topic}
+				images={state.images}
+				layout={visualsLayout}
+				onOpen={openVisual}
+				onRetry={retryImage}
+			/>
+			{viewer && (
+				<RemoteTopicLightbox
+					slug={topic.slug}
+					items={viewer.items}
+					index={viewer.index}
+					images={state.images}
+					onIndex={index => setViewer(current => (current ? { ...current, index } : current))}
+					onClose={closeViewer}
+					onRetry={retryImage}
+				/>
 			)}
 			{references.length > 0 && (
 				<section className="remote-topic-block" aria-label="References">
@@ -694,6 +753,7 @@ function Overview({
 									links="anchor"
 									label="Links for this question"
 								/>
+								{questionVisuals(question.id)}
 								<p className="remote-topic-dim">
 									{question.source || question.askedBy} · {topicAge(question.askedAt, now)}
 								</p>
@@ -883,6 +943,7 @@ function TopicPage({
 	now,
 	onBack,
 	headingRef,
+	visualsLayout,
 }: {
 	summary: RemoteTopicSummary | null
 	topic: RemoteTopicDetail | null
@@ -892,6 +953,7 @@ function TopicPage({
 	now: number
 	onBack: () => void
 	headingRef: Ref<HTMLHeadingElement>
+	visualsLayout: RemoteTopicVisualsLayout
 }) {
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
 	const [historyOpen, setHistoryOpen] = useState(false)
@@ -951,7 +1013,7 @@ function TopicPage({
 					)}
 					{topic ? (
 						<>
-							<Overview topic={topic} state={state} controller={controller} now={now} />
+							<Overview topic={topic} state={state} controller={controller} now={now} visualsLayout={visualsLayout} />
 							<History topic={topic} now={now} open={historyOpen} onToggle={() => setHistoryOpen(value => !value)} />
 						</>
 					) : (
@@ -970,6 +1032,7 @@ export function RemoteTopics({
 	onOpenNavigation,
 	navigationOpen = false,
 	historyLeave,
+	visualsLayout,
 }: {
 	state: RemoteTopicsState
 	controller: RemoteTopicsController
@@ -979,7 +1042,11 @@ export function RemoteTopics({
 	/** The navigation drawer is up: Escape belongs to it, never to the page behind it. */
 	navigationOpen?: boolean
 	historyLeave?: TopicsHistoryLeave
+	/** How the page shows visuals (D47, open); else `RemoteTopicVisualsLayoutContext` (default `grid`). */
+	visualsLayout?: RemoteTopicVisualsLayout
 }) {
+	const contextLayout = useContext(RemoteTopicVisualsLayoutContext)
+	const layout = visualsLayout ?? contextLayout
 	const now = useNow(30_000)
 	const [open, setOpen] = useState<string | null>(null)
 	const openRef = useRef<string | null>(null)
@@ -1134,6 +1201,7 @@ export function RemoteTopics({
 					now={now}
 					onBack={close}
 					headingRef={pageHeading}
+					visualsLayout={layout}
 				/>
 			) : (
 				<section className="remote-empty remote-topic-unselected">

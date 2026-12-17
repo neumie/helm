@@ -17,18 +17,23 @@ import {
 	type RemoteTopicQuestion,
 	type RemoteTopicReference,
 	type RemoteTopicSummary,
+	type RemoteTopicVisual,
 	TOPICS_AGENT_MESSAGES_MAX,
 	TOPICS_AGENT_MESSAGE_MAX,
 	TOPICS_CLOSED_MAX,
 	TOPICS_DECISIONS_MAX,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_EVENTS_MAX,
+	TOPICS_IMAGE_BYTES,
+	TOPICS_IMAGE_PIXELS,
 	TOPICS_LIST_BYTES,
 	TOPICS_LIST_MAX,
 	TOPICS_LIVE_MAX,
 	TOPICS_QUESTIONS_MAX,
 	TOPICS_TEXT_MAX,
 	TOPICS_URL_MAX,
+	TOPICS_VISUALS_MAX,
+	remoteTopicVisualUrl,
 } from '../remote/topics-protocol.js'
 import { signalAskLinkUrl } from '../signals/contract.js'
 import {
@@ -40,6 +45,7 @@ import {
 	type TopicLive,
 	type TopicQuestionLink,
 	type TopicSummary,
+	type TopicVisual,
 	columnTurn,
 } from './contract.js'
 
@@ -234,6 +240,56 @@ function projectEvents(detail: TopicDetail, generatedAt: string): RemoteTopicEve
 		}))
 }
 
+const SHA256 = /^[0-9a-f]{64}$/
+const IMAGE_TYPES: readonly string[] = ['png', 'jpeg', 'webp']
+
+/**
+ * The topic's shown visuals for the phone (docs/plans/topics/visuals.md §7), newest first, at most
+ * `TOPICS_VISUALS_MAX`: images with their size and hash (the phone fetches the bytes through the host, never a
+ * path), pages with their URL only when it is a plain reference off this machine (a `localhost` page is the
+ * phone itself there: it stays a dim "Live page on the Mac"). Hidden and replaced visuals stay on the Mac.
+ */
+export function projectRemoteTopicVisuals(visuals: readonly TopicVisual[] | undefined): RemoteTopicVisual[] {
+	const out: RemoteTopicVisual[] = []
+	const shown = [...(visuals ?? [])]
+		.filter(visual => visual.hiddenAt === null && positive(visual.id))
+		.sort((a, b) => time(b.createdAt) - time(a.createdAt) || b.id - a.id)
+	for (const visual of shown) {
+		if (out.length === TOPICS_VISUALS_MAX) break
+		const head = {
+			id: visual.id,
+			label: line(visual.label, TOPIC_LIMITS.visualLabel),
+			...(visual.questionId !== null && positive(visual.questionId) ? { question: visual.questionId } : {}),
+		}
+		if (visual.kind === 'image') {
+			const image = visual.image
+			if (
+				!image ||
+				!IMAGE_TYPES.includes(image.type) ||
+				!SHA256.test(image.sha256) ||
+				!positive(image.width) ||
+				!positive(image.height) ||
+				!positive(image.bytes) ||
+				image.bytes > TOPICS_IMAGE_BYTES ||
+				image.width * image.height > TOPICS_IMAGE_PIXELS
+			)
+				continue
+			out.push({
+				...head,
+				kind: 'image',
+				width: image.width,
+				height: image.height,
+				bytes: image.bytes,
+				sha256: image.sha256,
+			})
+		} else if (visual.kind === 'page') {
+			const url = typeof visual.url === 'string' && remoteTopicVisualUrl(visual.url) ? visual.url : null
+			out.push({ ...head, kind: 'page', ...(url ? { url } : {}) })
+		}
+	}
+	return out
+}
+
 /** `{ [key]: value }` only when there is a value: older hosts' strict schemas know no such key. */
 function optionalText<K extends string>(key: K, value: string): Partial<Record<K, string>> {
 	return value ? ({ [key]: value } as Record<K, string>) : {}
@@ -323,16 +379,20 @@ export function projectRemoteTopicDetail(
 	}
 	const okenaUrl = remoteOkenaUrl(options.okenaWebUrl)
 	if (okenaUrl && projected.worktrees.some(worktree => worktree.message !== undefined)) projected.okenaUrl = okenaUrl
-	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the topic's last
-	// references and the newest questions' references, then the newest questions (open questions are
-	// what the page is for). Each array entry costs its own bytes plus at most one comma.
+	const visuals = projectRemoteTopicVisuals(detail.visuals)
+	if (visuals.length > 0) projected.visuals = visuals
+	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the oldest visuals,
+	// then the topic's last references and the newest questions' references, then the newest questions (open
+	// questions are what the page is for). Each array entry costs its own bytes plus at most one comma.
 	const budget = TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES
 	let size = bytes(projected)
 	const references = projected.references ?? []
 	const questionLinks = [...projected.questions].reverse().map(question => question.links ?? [])
-	for (const list of [projected.events, projected.decisions, references, ...questionLinks] as unknown[][]) {
+	const trimmed = [projected.events, projected.decisions, projected.visuals ?? [], references, ...questionLinks]
+	for (const list of trimmed as unknown[][]) {
 		while (size > budget && list.length > 0) size -= bytes(list.pop()) + 1
 	}
 	while (size > budget && projected.questions.length > 0) size -= bytes(projected.questions.pop()) + 1
+	if (projected.visuals?.length === 0) Reflect.deleteProperty(projected, 'visuals')
 	return projected
 }

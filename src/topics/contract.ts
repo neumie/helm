@@ -131,6 +131,21 @@ export const TOPIC_LIMITS = {
 	decisionsShown: 200,
 	/** Answered/dropped questions a detail read returns besides every open one. */
 	resolvedQuestionsShown: 50,
+	/** A visual's one-line label (docs/plans/topics/visuals.md). */
+	visualLabel: 200,
+	/** A visual's key (`TOPIC_VISUAL_KEY`): a later visual with the same key replaces the older one. */
+	visualKey: 64,
+	/** Shown (not hidden) visuals per topic; one more is refused: hide or replace one. */
+	visuals: 40,
+	/** Visual rows kept per topic: the oldest hidden ones beyond it are deleted with their files. */
+	visualsKept: 120,
+	/** Hidden visuals a detail read returns besides every shown one (newest first). */
+	hiddenVisualsShown: 30,
+	/** Shown visuals per question. */
+	questionVisuals: 8,
+	/** An image's size (bytes) and pixels (width × height). */
+	imageBytes: 10 * 1024 * 1024,
+	imagePixels: 40_000_000,
 } as const
 
 export interface Topic {
@@ -238,6 +253,52 @@ export interface TopicLink {
 	kind: TopicLinkKind
 	ref: string
 	label: string
+	createdAt: string
+}
+
+/**
+ * Visuals agents attach to a topic or one of its questions (docs/plans/topics/visuals.md): an `image` (a PNG,
+ * JPEG or WebP screenshot whose bytes Helm keeps) or a `page` (a live web page the desktop embeds, on the embed
+ * allowlist, src/topics/embed-policy.ts).
+ */
+export const TOPIC_VISUAL_KINDS = ['image', 'page'] as const
+export type TopicVisualKind = (typeof TOPIC_VISUAL_KINDS)[number]
+export const TOPIC_IMAGE_TYPES = ['png', 'jpeg', 'webp'] as const
+export type TopicImageType = (typeof TOPIC_IMAGE_TYPES)[number]
+
+/** A visual's key as given (stored lowercase): a later visual with the same key replaces the older one. */
+export const TOPIC_VISUAL_KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/i
+
+export interface TopicVisualImage {
+	/** Sniffed from the bytes, never the caller's name or declared type. */
+	type: TopicImageType
+	width: number
+	height: number
+	bytes: number
+	/** Content address of the stored file (lowercase hex). */
+	sha256: string
+}
+
+export interface TopicVisual {
+	id: number
+	topicId: number
+	/** The question it belongs to (shown with it); null = the whole topic. */
+	questionId: number | null
+	kind: TopicVisualKind
+	/** One line; '' = none (the UI then shows the page's host or "Image"). */
+	label: string
+	/** Page only: the credential-free http(s) URL. */
+	url: string | null
+	/** Image only. */
+	image: TopicVisualImage | null
+	/** '' = none. A later visual with the same key replaces this one. */
+	key: string
+	/** When it was hidden (by hand or replaced); null = shown. */
+	hiddenAt: string | null
+	replacedBy: number | null
+	/** Page only: whether the URL is on the embed allowlist now (config can change after attaching). */
+	embeddable: boolean
+	by: string
 	createdAt: string
 }
 
@@ -413,6 +474,8 @@ export interface TopicDetail extends TopicSummary {
 	decisions: TopicDecision[]
 	links: TopicLink[]
 	events: TopicEvent[]
+	/** Newest first: every shown visual and the newest `TOPIC_LIMITS.hiddenVisualsShown` hidden ones. */
+	visuals: TopicVisual[]
 }
 
 export interface TopicsSnapshot {
@@ -775,6 +838,49 @@ export const topicLinkSchema = z
 	})
 	.strict()
 export type TopicLinkInput = z.infer<typeof topicLinkSchema>
+
+/** Base64 characters an image of `TOPIC_LIMITS.imageBytes` takes. */
+export const TOPIC_IMAGE_BASE64_MAX = Math.ceil(TOPIC_LIMITS.imageBytes / 3) * 4
+
+const visualCommon = {
+	label: line(TOPIC_LIMITS.visualLabel).optional(),
+	/** The topic question it belongs to (its id; `Q197` is 197). */
+	question: z.number().int().positive().optional(),
+	key: z
+		.string()
+		.trim()
+		.regex(TOPIC_VISUAL_KEY, 'Key: letters, digits, dots, dashes and underscores (at most 64)')
+		.optional(),
+	by,
+}
+
+/**
+ * `POST /api/topics/:ref/visuals`: an image (its bytes as base64; the type comes from the bytes) or a live page
+ * (a URL on the embed allowlist). The daemon never reads a path a caller names: the CLI uploads the bytes.
+ */
+export const topicVisualSchema = z.discriminatedUnion('kind', [
+	z
+		.object({
+			kind: z.literal('image'),
+			dataBase64: z.string().min(1).max(TOPIC_IMAGE_BASE64_MAX),
+			/** The file's name, for the history line only (never a path, never the type). */
+			name: line(255).optional(),
+			...visualCommon,
+		})
+		.strict(),
+	z
+		.object({
+			kind: z.literal('page'),
+			url: z.string().trim().min(1).max(TOPIC_LIMITS.linkRef),
+			...visualCommon,
+		})
+		.strict(),
+])
+export type TopicVisualInput = z.infer<typeof topicVisualSchema>
+
+/** `POST /api/topics/:ref/visuals/:id/hidden`: hide a visual, or show it again. */
+export const topicVisualHiddenSchema = z.object({ hidden: z.boolean(), by }).strict()
+export type TopicVisualHidden = z.infer<typeof topicVisualHiddenSchema>
 
 export const topicLogSchema = z
 	.object({

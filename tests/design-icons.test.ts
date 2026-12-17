@@ -123,6 +123,14 @@ test('every module icon is a Heroicons 24 outline icon drawn with stroke 2 (§9 
 		remoteSignals: '16',
 		remoteTopics: '16',
 		remoteUsage: '16',
+		photo: '16',
+		expand: '14',
+		collapse: '14',
+		globe: '14',
+		hide: '14',
+		show: '14',
+		previous: '16',
+		next: '16',
 	})
 })
 

@@ -4,6 +4,7 @@ import { TOPIC_WRITE_UNCONFIRMED } from '../../../../src/topics/write-rules.js'
 import type {
 	AgentDockApi,
 	TopicBriefResult,
+	TopicVisualBytes,
 	TopicWriteAs,
 	TopicWriteResult,
 	TopicsApi,
@@ -15,6 +16,7 @@ import type {
 	TopicFindResult,
 	TopicQuestion,
 	TopicStatus,
+	TopicVisual,
 	TopicWorktreeTerminal,
 } from '../../shared-helm'
 
@@ -41,6 +43,17 @@ export interface TopicsService {
 	brief(slug: string): Promise<TopicBriefResult>
 	/** Topics found by id (HELM·7), a question's number (Q187) or words, best first (the column's search). */
 	find(query: string): Promise<HelmResult<TopicFindResult>>
+	/** An image visual's bytes, for a `blob:` URL the caller owns (and revokes). */
+	visualImage(slug: string, visualId: number): Promise<HelmResult<TopicVisualBytes>>
+	/** Hide (or show again) a visual as Jakub. */
+	setVisualHidden(slug: string, visualId: number, hidden: boolean): Promise<HelmResult<TopicVisual>>
+	/**
+	 * What shows a live page: Electron's `<webview>` in the app (main hardens it, app/src/topic-embed.ts), a
+	 * plain `<iframe>` in Storybook and browser tests (no webview there).
+	 */
+	embedFrame: 'webview' | 'iframe'
+	/** Escape pressed inside an embedded live page (the app only; the keys come back to the page). */
+	onEmbedEscape(listener: () => void): () => void
 }
 
 /** A rejected brief invoke says nothing about whether main typed it. */
@@ -86,6 +99,10 @@ export function createTopicsService(
 		find: query => api.find(query).catch(failure),
 		write: (slug, text, as) => api.write(slug, text, as).catch(() => ({ error: TOPIC_WRITE_UNCONFIRMED })),
 		brief: slug => api.brief(slug).catch(() => ({ ok: false, error: BRIEF_NOT_CONFIRMED, uncertain: true })),
+		visualImage: (slug, id) => api.visualImage(slug, id).catch(failure),
+		setVisualHidden: (slug, id, hidden) => api.setVisualHidden(slug, id, hidden).catch(failure),
+		embedFrame: 'webview',
+		onEmbedEscape: listener => api.onEmbedEscape(listener),
 		reveal: async terminal => {
 			if (!dock) return { ok: false, detail: REVEAL_UNAVAILABLE }
 			try {

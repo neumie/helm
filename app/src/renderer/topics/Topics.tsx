@@ -38,6 +38,7 @@ import { TopicComposer } from './TopicComposer'
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
+import { TopicVisualsContext, useTopicVisuals } from './TopicVisuals'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -67,6 +68,7 @@ import {
 } from './model'
 import type { TopicRevealResult, TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
+import { DEFAULT_TOPIC_VISUALS_LAYOUT, type TopicVisualsLayout } from './visuals-layout'
 
 const AGE_TICK_MS = 30_000
 
@@ -84,6 +86,12 @@ export interface TopicsColumnProps {
 	initialQuery?: string
 	/** mountTopics: hands the column's "go to search" to the window's ⌘K (left-column.ts). */
 	registerSearch?(focusSearch: (() => void) | null): void
+	/** Where a topic page shows its visuals (D47, open; visuals-layout.ts). */
+	visualsLayout?: TopicVisualsLayout
+	/** Review fixtures only: the open topic page shows its first image in the lightbox, or a live page expanded. */
+	initialVisual?: 'lightbox' | 'expanded'
+	/** Review fixtures only: every live page shows its unreachable state at once. */
+	unreachablePages?: boolean
 }
 
 /** How long typing settles before the daemon is asked (it answers in a few ms; this only spares keystrokes). */
@@ -318,6 +326,8 @@ function QuestionList({
 	onAnswerOpen,
 	links,
 	found,
+	visualsFor,
+	visualsBeside = false,
 }: {
 	questions: readonly TopicQuestion[]
 	now: number
@@ -327,49 +337,57 @@ function QuestionList({
 	onAnswerOpen?(open: boolean): void
 	/** The question a search opened the page for: marked and scrolled to. */
 	found?: number | null
+	/** A question's visuals (TopicVisuals.tsx), under its text or beside it (D47 `beside`). */
+	visualsFor?(questionId: number): ReactNode
+	visualsBeside?: boolean
 }) {
 	return (
 		<ol className="topics-questions">
-			{questions.map(question => (
-				<li
-					key={question.id}
-					className="topics-question"
-					data-for={question.for}
-					data-question={question.id}
-					data-found={found === question.id ? 'true' : undefined}
-				>
-					<span className="topics-question-mark" aria-hidden="true">
-						?
-					</span>
-					<div className="topics-question-text">
-						<TopicText text={question.text} className={MD} links={links} />
-					</div>
-					<TopicReferences
-						items={questionReferenceItems(question.links)}
-						className="topics-question-links"
-						links={links}
-						label="Links for this question"
-					/>
-					<span className="topics-question-meta">
-						<span className="topics-id">{questionIdLabel(question)}</span>
-						{[question.source, question.askedBy, age(question.askedAt, now)]
-							.filter(Boolean)
-							.map(part => ` · ${part}`)
-							.join('')}
-						{onAnswer ? (
-							<>
-								{' · '}
-								<AnswerField
-									question={question}
-									mod={mod}
-									onAnswer={text => onAnswer(question, text)}
-									onOpenChange={onAnswerOpen}
-								/>
-							</>
-						) : null}
-					</span>
-				</li>
-			))}
+			{questions.map(question => {
+				const visuals = visualsFor?.(question.id) ?? null
+				return (
+					<li
+						key={question.id}
+						className="topics-question"
+						data-for={question.for}
+						data-question={question.id}
+						data-found={found === question.id ? 'true' : undefined}
+						data-visuals={visuals && visualsBeside ? 'beside' : undefined}
+					>
+						<span className="topics-question-mark" aria-hidden="true">
+							?
+						</span>
+						<div className="topics-question-text">
+							<TopicText text={question.text} className={MD} links={links} />
+						</div>
+						<TopicReferences
+							items={questionReferenceItems(question.links)}
+							className="topics-question-links"
+							links={links}
+							label="Links for this question"
+						/>
+						{visuals}
+						<span className="topics-question-meta">
+							<span className="topics-id">{questionIdLabel(question)}</span>
+							{[question.source, question.askedBy, age(question.askedAt, now)]
+								.filter(Boolean)
+								.map(part => ` · ${part}`)
+								.join('')}
+							{onAnswer ? (
+								<>
+									{' · '}
+									<AnswerField
+										question={question}
+										mod={mod}
+										onAnswer={text => onAnswer(question, text)}
+										onOpenChange={onAnswerOpen}
+									/>
+								</>
+							) : null}
+						</span>
+					</li>
+				)
+			})}
 		</ol>
 	)
 }
@@ -639,12 +657,18 @@ function TopicPage({
 	onClose,
 	id,
 	found,
+	visualsLayout,
+	initialVisual,
+	unreachablePages,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
+	visualsLayout: TopicVisualsLayout
+	initialVisual?: 'lightbox' | 'expanded' | undefined
+	unreachablePages: boolean
 	/** Its readable id `HELM·7` (§9 ruling 145), first in the header's meta line. */
 	id: string
 	/** The question a search opened it for: marked where it is, or shown first when it is no longer open. */
@@ -736,6 +760,22 @@ function TopicPage({
 	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
+	// Visuals (D47 open): a question's go with it while it is on the page, the rest are the topic's.
+	const onPageKey = [...forYou, ...forOthers].map(question => question.id).join(',')
+	const onPage = useMemo(() => new Set(onPageKey === '' ? [] : onPageKey.split(',').map(Number)), [onPageKey])
+	const visuals = useTopicVisuals({
+		detail: shown,
+		slug,
+		service,
+		layout: visualsLayout,
+		now,
+		pageRef,
+		open,
+		reload: load,
+		onPage,
+		unreachablePages,
+		...(initialVisual ? { initialVisual } : {}),
+	})
 	// A found question no longer open (answered or dropped) is nowhere else on the page: it leads it.
 	const foundQuestion = found === null ? null : (shown?.questions.find(question => question.id === found) ?? null)
 	const foundSection =
@@ -774,6 +814,8 @@ function TopicPage({
 					onAnswerOpen={answerOpen}
 					links={links}
 					found={found}
+					visualsFor={visuals.forQuestion}
+					visualsBeside={visualsLayout === 'beside'}
 				/>
 			</Section>
 		) : null
@@ -786,7 +828,15 @@ function TopicPage({
 	const othersSection =
 		forOthers.length > 0 ? (
 			<Section key="others" title="Waiting on others" count={forOthers.length}>
-				<QuestionList questions={forOthers} now={now} mod={mod} links={links} found={found} />
+				<QuestionList
+					questions={forOthers}
+					now={now}
+					mod={mod}
+					links={links}
+					found={found}
+					visualsFor={visuals.forQuestion}
+					visualsBeside={visualsLayout === 'beside'}
+				/>
 			</Section>
 		) : null
 	const liveSection =
@@ -814,9 +864,16 @@ function TopicPage({
 				</ul>
 			</Section>
 		) : null
-	const empty = [foundSection, forYouSection, referencesSection, othersSection, liveSection, decisionsSection].every(
-		section => section === null,
-	)
+	const empty = [
+		foundSection,
+		forYouSection,
+		referencesSection,
+		othersSection,
+		liveSection,
+		decisionsSection,
+		visuals.before,
+		visuals.section,
+	].every(section => section === null)
 	return (
 		<section
 			ref={pageRef}
@@ -909,10 +966,12 @@ function TopicPage({
 					</p>
 				) : null}
 				{shown ? (
-					<>
+					<TopicVisualsContext.Provider value={visuals.context}>
 						<div className="topics-page-body">
+							{visuals.before}
 							{foundSection}
 							{forYouSection}
+							{visuals.section}
 							{referencesSection}
 							{othersSection}
 							{liveSection}
@@ -928,7 +987,8 @@ function TopicPage({
 							open={historyOpen}
 							onToggle={() => setHistoryOpen(value => !value)}
 						/>
-					</>
+						{visuals.overlays}
+					</TopicVisualsContext.Provider>
 				) : problem ? null : (
 					<p className="topics-page-problem topics-dim">Reading…</p>
 				)}
@@ -947,6 +1007,9 @@ export function TopicsColumn({
 	initialOpen,
 	initialQuery = '',
 	registerSearch,
+	visualsLayout = DEFAULT_TOPIC_VISUALS_LAYOUT,
+	initialVisual,
+	unreachablePages = false,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const briefs = useTopicBriefs(service)
@@ -1272,6 +1335,9 @@ export function TopicsColumn({
 					onClose={close}
 					id={topicIdLabel(openSummary)}
 					found={found?.slug === openSummary.slug ? found.question : null}
+					visualsLayout={visualsLayout}
+					initialVisual={openSummary.slug === initialOpen ? initialVisual : undefined}
+					unreachablePages={unreachablePages}
 				/>
 			) : null}
 		</section>

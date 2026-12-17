@@ -7,6 +7,7 @@ import {
 	TOPICS_LIST_BYTES,
 	TOPICS_LIST_MAX,
 	TOPICS_QUESTIONS_MAX,
+	TOPICS_VISUALS_MAX,
 	remoteTopicDetailSchema,
 	remoteTopicListSchema,
 } from '../src/remote/topics-protocol.js'
@@ -20,6 +21,7 @@ import {
 	type TopicLive,
 	type TopicQuestion,
 	type TopicSummary,
+	type TopicVisual,
 	toTopicSummary,
 } from '../src/topics/contract.js'
 import { projectRemoteTopicDetail, projectRemoteTopicList } from '../src/topics/remote-projection.js'
@@ -80,7 +82,7 @@ function event(patch: Partial<TopicEvent> = {}): TopicEvent {
 }
 
 function detail(s: TopicSummary, patch: Partial<Omit<TopicDetail, keyof TopicSummary>> = {}): TopicDetail {
-	return { ...s, questions: [], decisions: [], links: [], events: [], ...patch }
+	return { ...s, questions: [], decisions: [], links: [], events: [], visuals: [], ...patch }
 }
 
 const LIVE: Partial<TopicLive> = {
@@ -398,4 +400,127 @@ test('detail: Jakub questions survive the count cap', () => {
 	assert.equal(projected.questions.length, TOPICS_QUESTIONS_MAX)
 	assert.equal(projected.questions.at(-1)?.id, 5000)
 	assert.equal(projected.questions.filter(q => q.for === 'others').length, TOPICS_QUESTIONS_MAX - 1)
+})
+
+// ---------- visuals (docs/plans/topics/visuals.md §7) ----------
+
+const SHA = 'a'.repeat(64)
+function visual(patch: Partial<TopicVisual> = {}): TopicVisual {
+	const id = patch.id ?? nextId++
+	return {
+		id,
+		topicId: 1,
+		questionId: null,
+		kind: 'image',
+		label: `Visual ${id}`,
+		url: null,
+		image: { type: 'png', width: 1280, height: 800, bytes: 48_000, sha256: SHA },
+		key: '',
+		hiddenAt: null,
+		replacedBy: null,
+		embeddable: false,
+		by: 'dispatcher',
+		createdAt: minutes(id),
+		...patch,
+	}
+}
+
+test('visuals: shown images with their size and hash, pages linked only off the Mac, newest first', () => {
+	const t = topic()
+	const q = question({ id: 501 })
+	const image = visual({ id: 900, questionId: 501, createdAt: minutes(1) })
+	const tailnet = visual({
+		id: 901,
+		kind: 'page',
+		image: null,
+		url: 'https://mac.example.ts.net:6006/?path=/story/x',
+		label: '',
+		embeddable: true,
+		createdAt: minutes(2),
+	})
+	const local = visual({
+		id: 902,
+		kind: 'page',
+		image: null,
+		url: 'http://localhost:6006/',
+		embeddable: true,
+		createdAt: minutes(3),
+	})
+	const hidden = visual({ id: 903, hiddenAt: minutes(1), createdAt: minutes(0) })
+	const bad = visual({ id: 904, image: { type: 'png', width: 1, height: 1, bytes: 10, sha256: 'nope' } })
+	const projected = projectRemoteTopicDetail(
+		detail(summary(t), { questions: [q], visuals: [local, hidden, tailnet, bad, image] }),
+		NOW,
+	)
+	assert.ok(projected)
+	remoteTopicDetailSchema.parse(projected)
+	assert.deepEqual(projected.visuals, [
+		{
+			id: 900,
+			label: 'Visual 900',
+			question: 501,
+			kind: 'image',
+			width: 1280,
+			height: 800,
+			bytes: 48_000,
+			sha256: SHA,
+		},
+		{ id: 901, label: '', kind: 'page', url: 'https://mac.example.ts.net:6006/?path=/story/x' },
+		{ id: 902, label: 'Visual 902', kind: 'page' },
+	])
+})
+
+test('visuals: none shown sends no key (older hosts reject it); many are capped', () => {
+	const none = projectRemoteTopicDetail(detail(summary(topic()), { visuals: [visual({ hiddenAt: minutes(1) })] }), NOW)
+	assert.ok(none)
+	assert.equal('visuals' in none, false)
+	const many = Array.from({ length: TOPICS_VISUALS_MAX + 5 }, () => visual())
+	const capped = projectRemoteTopicDetail(detail(summary(topic()), { visuals: many }), NOW)
+	assert.equal(capped?.visuals?.length, TOPICS_VISUALS_MAX)
+	assert.ok(remoteTopicDetailSchema.safeParse(capped).success)
+})
+
+test('visuals: the schema refuses a loopback page URL, an image with a URL and a page with image fields', () => {
+	const base = projectRemoteTopicDetail(detail(summary(topic())), NOW)
+	assert.ok(base)
+	const page = { id: 1, kind: 'page', label: '' }
+	const imageFields = { width: 2, height: 2, bytes: 10, sha256: SHA }
+	for (const visuals of [
+		[{ ...page, url: 'http://localhost:6006/' }],
+		[{ ...page, url: 'http://127.0.0.1:6006/' }],
+		[{ ...page, url: 'http://[::1]/' }],
+		[{ ...page, url: 'https://user:pw@x.ts.net/' }],
+		[{ ...page, ...imageFields }],
+		[{ id: 1, kind: 'image', label: '', ...imageFields, url: 'https://x.ts.net/' }],
+		[{ id: 1, kind: 'image', label: '', width: 2, height: 2 }],
+		[{ id: 1, kind: 'image', label: '', ...imageFields, width: 10_000, height: 10_000 }],
+	])
+		assert.equal(remoteTopicDetailSchema.safeParse({ ...base, visuals }).success, false, JSON.stringify(visuals))
+	assert.ok(remoteTopicDetailSchema.safeParse({ ...base, visuals: [{ ...page, url: 'https://x.ts.net/' }] }).success)
+})
+
+test('visuals: over the byte cap they go after history and decisions, oldest first', () => {
+	const events = Array.from({ length: TOPICS_EVENTS_MAX }, () =>
+		event({ text: 'x'.repeat(TOPIC_LIMITS.eventText - 10) }),
+	)
+	const visuals = Array.from({ length: TOPICS_VISUALS_MAX }, () =>
+		visual({ label: 'v'.repeat(TOPIC_LIMITS.visualLabel) }),
+	)
+	const decisions = Array.from({ length: 60 }, (_, index) => ({
+		id: index + 1,
+		topicId: 1,
+		text: 'd'.repeat(TOPIC_LIMITS.decision - 10),
+		question: '',
+		questionId: null,
+		decidedBy: '',
+		by: 'Jakub',
+		at: minutes(index),
+		source: '',
+		createdAt: minutes(index),
+	}))
+	const projected = projectRemoteTopicDetail(detail(summary(topic()), { events, decisions, visuals }), NOW)
+	assert.ok(projected)
+	assert.ok(Buffer.byteLength(JSON.stringify(projected)) <= TOPICS_DETAIL_BYTES)
+	assert.equal(projected.visuals?.length, TOPICS_VISUALS_MAX, 'history goes first')
+	assert.ok(projected.events.length < TOPICS_EVENTS_MAX)
 })

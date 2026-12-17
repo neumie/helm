@@ -61,6 +61,7 @@ import {
 import type { RemoteSignals, RemoteSignalsError } from './signals.js'
 import { SUBAGENT_ACTIVITY_HEADER } from './subagent-activity-protocol.js'
 import {
+	REMOTE_TOPIC_IMAGE_MIME,
 	TOPICS_HEADER,
 	TOPICS_REQUEST_BYTES,
 	remoteTopicAnswerRequestSchema,
@@ -68,6 +69,7 @@ import {
 	remoteTopicStatusRequestSchema,
 	remoteTopicWriteRequestSchema,
 	remoteTopicsResponseSchema,
+	sniffRemoteTopicImage,
 } from './topics-protocol.js'
 import type { RemoteTopics, RemoteTopicsError } from './topics.js'
 import { USAGE_HEADER } from './usage-protocol.js'
@@ -903,6 +905,37 @@ export class RemoteHost {
 			if (!response.success) return c.json({ error: 'unavailable' }, 503)
 			c.header(TOPICS_HEADER, '1')
 			return c.json(response.data)
+		})
+
+		// An image visual's bytes (docs/plans/topics/visuals.md §7): the phone fetches them with the negotiated header and
+		// its own authority, then shows a blob: URL (an <img> could carry neither). Checked again from the bytes here
+		// (magic, header, pixel cap); the type served is the one the bytes say. Never logged.
+		this.browser.get('/v1/topics/:slug/visuals/:id/image', async c => {
+			const topics = this.options.topics
+			if (!topics || !negotiated(c)) return c.json({ error: 'unsupported' }, 404)
+			const admitted = this.browserPrincipals.get(c.req.raw)
+			if (!topicAllowed(admitted, 'read')) return c.json({ error: 'not_found' }, 404)
+			const slug = slugOf(c.req.param('slug'))
+			const id = questionId(c.req.param('id'))
+			if (slug === null || id === null) return c.json({ error: 'invalid' }, 400)
+			const epoch = this.epoch
+			const read = await topics.visualImage(slug, id)
+			const authorization = current(c.req.raw, admitted, epoch)
+			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
+			if (!topicAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)
+			if (!read.ok) {
+				const { body, status } = failure(read.error)
+				return c.json(body, status)
+			}
+			const sniffed = sniffRemoteTopicImage(read.value.bytes)
+			if (!sniffed || sniffed.type !== read.value.type) return c.json({ error: 'unavailable' }, 503)
+			c.header(TOPICS_HEADER, '1')
+			return c.body(new Uint8Array(read.value.bytes), 200, {
+				'Content-Type': REMOTE_TOPIC_IMAGE_MIME[sniffed.type],
+				'Content-Length': String(read.value.bytes.byteLength),
+				'Content-Security-Policy': "default-src 'none'; sandbox",
+				'Cross-Origin-Resource-Policy': 'same-origin',
+			})
 		})
 
 		this.browser.post('/v1/topics/:slug/questions/:id/answer', async c => {

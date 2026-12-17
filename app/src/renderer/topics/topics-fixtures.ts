@@ -18,10 +18,12 @@ import type {
 	TopicStatus,
 	TopicSummary,
 	TopicTurn,
+	TopicVisual,
 	TopicWorktreeTerminal,
 } from '../../shared-helm'
 import { snoozeAfter, snoozeDay } from './model'
 import type { TopicsService } from './services'
+import { topicVisualFixtureBytes, topicVisualFixtures } from './topic-visuals-fixture'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -687,6 +689,7 @@ function build(seed: Seed, index: number, now: number): TopicDetail {
 		decisions,
 		links,
 		events,
+		visuals: [],
 	}
 }
 
@@ -695,7 +698,7 @@ export function topicDetailFixtures(now = Date.now()): TopicDetail[] {
 }
 
 export function summaryOf(detail: TopicDetail): TopicSummary {
-	const { questions: _q, decisions: _d, links: _l, events: _e, ...summary } = detail
+	const { questions: _q, decisions: _d, links: _l, events: _e, visuals: _v, ...summary } = detail
 	return summary
 }
 
@@ -737,6 +740,10 @@ export interface TopicsFixture {
 	/** Browser tests only: the next brief requests wait until `releaseBriefs()`. */
 	holdBriefs: boolean
 	releaseBriefs(): void
+	/** Visuals Jakub hid or showed again, in order. */
+	hiddenChanges: { slug: string; visualId: number; hidden: boolean }[]
+	/** Images the page read (visual ids, every read). */
+	imageReads: number[]
 }
 
 export interface TopicsFixtureOptions {
@@ -759,6 +766,15 @@ export interface TopicsFixtureOptions {
 	dispatcher?: 'idle' | 'working' | 'dialog' | 'unset' | 'absent'
 	/** Asking for a brief takes this long (the sending state shows meanwhile). */
 	briefDelay?: number
+	/**
+	 * Údržba carries visuals (topic-visuals-fixture.ts): canvas-drawn screenshots and live pages (this Storybook,
+	 * an unreachable dev server, a preview off the embed list), some tied to its first question.
+	 */
+	visuals?: boolean
+	/** With `visuals`: image reads fail (the page shows Image not loaded and Retry). */
+	visualsFail?: boolean
+	/** With `visuals`: hiding or showing a visual fails with this. */
+	hideFails?: string
 }
 
 const DISPATCHER_NAME = 'dispatcher'
@@ -809,9 +825,24 @@ export function createTopicsFixture({
 	revealFails,
 	dispatcher = 'idle',
 	briefDelay = 0,
+	visuals = false,
+	visualsFail = false,
+	hideFails,
 }: TopicsFixtureOptions = {}): TopicsFixture {
 	const now = Date.now()
 	const details = scenario === 'topics' ? topicDetailFixtures(now) : []
+	const udrzba = visuals ? details.find(item => item.slug === 'udrzba') : undefined
+	if (udrzba)
+		udrzba.visuals = topicVisualFixtures(
+			udrzba.id,
+			udrzba.questions.filter(question => question.for === 'jakub').map(question => question.id),
+			now,
+		)
+	const findVisual = (slug: string, visualId: number): { detail: TopicDetail; visual: TopicVisual } | null => {
+		const detail = details.find(item => item.slug === slug)
+		const visual = detail?.visuals.find(item => item.id === visualId)
+		return detail && visual ? { detail, visual } : null
+	}
 	const waiting = agentWaits
 		? details.find(item => item.slug === 'udrzba')?.live.worktrees.find(item => item.column === 'Human')
 		: undefined
@@ -859,6 +890,8 @@ export function createTopicsFixture({
 		},
 		unconfirmNextWrite: false,
 		briefs: [],
+		hiddenChanges: [],
+		imageReads: [],
 		holdBriefs: false,
 		releaseBriefs() {
 			fixture.holdBriefs = false
@@ -977,6 +1010,32 @@ export function createTopicsFixture({
 				}))
 				return { data: { query: query.trim(), hits } }
 			},
+			visualImage: async (slug, visualId) => {
+				fixture.imageReads.push(visualId)
+				const found = findVisual(slug, visualId)
+				if (!found || found.visual.kind !== 'image') return { error: 'Not an image of this topic.', status: 404 }
+				if (visualsFail) return { error: 'Helm daemon is not reachable' }
+				try {
+					return { data: { type: 'png', bytes: await topicVisualFixtureBytes(found.visual) } }
+				} catch (error) {
+					return { error: error instanceof Error ? error.message : 'Image not loaded' }
+				}
+			},
+			setVisualHidden: async (slug, visualId, hidden): Promise<HelmResult<TopicVisual>> => {
+				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
+				fixture.hiddenChanges.push({ slug, visualId, hidden })
+				if (hideFails) return { error: hideFails }
+				const found = findVisual(slug, visualId)
+				if (!found) return { error: 'Not a visual of this topic.', status: 404 }
+				const at = new Date().toISOString()
+				found.visual.hiddenAt = hidden ? at : null
+				if (!hidden) found.visual.replacedBy = null
+				found.detail.updatedAt = at
+				publish()
+				return { data: structuredClone(found.visual) }
+			},
+			embedFrame: 'iframe',
+			onEmbedEscape: () => () => undefined,
 			reveal: async terminal => {
 				fixture.reveals.push(terminal)
 				return revealFails ? { ok: false, detail: revealFails } : { ok: true }

@@ -66,11 +66,17 @@ export function parseQuestionIdLabel(text: string): number | null {
 }
 
 /**
- * Slugs that would read as an id (`helm7`, `jvs-12`, `q187`) or name a route (`find`, `remote`): never a new
- * topic's slug, so a typed id always means one thing.
+ * Slugs that would read as an id (`helm7`, `jvs-12`, `q187`) or name a route (`find`, `remote`,
+ * `embed-policy`): never a new topic's slug, so a typed id always means one thing.
  */
 export function reservedTopicSlug(slug: string): boolean {
-	return slug === 'find' || slug === 'remote' || parseTopicIdLabel(slug) !== null || parseQuestionIdLabel(slug) !== null
+	return (
+		slug === 'find' ||
+		slug === 'remote' ||
+		slug === 'embed-policy' ||
+		parseTopicIdLabel(slug) !== null ||
+		parseQuestionIdLabel(slug) !== null
+	)
 }
 
 /** What a search compares a whole query with, separators and case aside: the readable id and the slug. */

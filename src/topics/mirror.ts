@@ -9,7 +9,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { DB } from '../db/client.js'
 import { log } from '../util/logger.js'
-import type { Topic, TopicDecision, TopicEvent, TopicLink, TopicQuestion } from './contract.js'
+import type { Topic, TopicDecision, TopicEvent, TopicLink, TopicQuestion, TopicVisual } from './contract.js'
 import { vaultMarkdown } from './mirror-markdown.js'
 import { questionIdLabel, topicIdLabel } from './topic-id.js'
 
@@ -25,6 +25,8 @@ export interface TopicMirrorInput {
 	decisions: TopicDecision[]
 	links: TopicLink[]
 	events: TopicEvent[]
+	/** Its visuals (the shown ones are listed; never embedded: the images live in Helm, not in the vault). */
+	visuals?: TopicVisual[]
 }
 
 function yamlString(value: string): string {
@@ -89,6 +91,18 @@ function questionLinkLines(question: TopicQuestion): string[] {
 		.map(link => `  - ${autolink(link.url)}${link.label ? ` (${line(link.label)})` : ''}`)
 }
 
+/**
+ * A shown visual as one inert line: an image by its label and where to see it (its bytes stay in Helm, so never
+ * an embed), a live page as its label and an autolink.
+ */
+function visualLine(visual: TopicVisual): string {
+	const question = visual.questionId === null ? '' : ` (${questionIdLabel(visual.questionId)})`
+	if (visual.kind === 'image') return `- ${line(visual.label || 'Image')} (image, open in Helm)${question}`
+	const url = visual.url && /^https?:\/\//.test(visual.url) ? autolink(visual.url) : ''
+	const label = visual.label ? line(visual.label) : ''
+	return `- ${[label, url].filter(Boolean).join(': ') || 'Live page'} (live page)${question}`
+}
+
 /** Pure: the file Helm writes for one topic. */
 export function renderTopicMirror(input: TopicMirrorInput): string {
 	const { topic } = input
@@ -148,6 +162,12 @@ export function renderTopicMirror(input: TopicMirrorInput): string {
 	if (input.links.length) {
 		out.push('## Links', '')
 		for (const link of input.links) out.push(linkLine(link))
+		out.push('')
+	}
+	const visuals = (input.visuals ?? []).filter(visual => visual.hiddenAt === null)
+	if (visuals.length) {
+		out.push('## Visuals', '')
+		for (const visual of visuals) out.push(visualLine(visual))
 		out.push('')
 	}
 	if (input.events.length) {
@@ -275,6 +295,7 @@ export class TopicsMirror {
 				decisions: this.db.topics.decisions(topic.id),
 				links: this.db.topics.links(topic.id),
 				events: this.db.topics.events(topic.id, MIRROR_EVENTS),
+				visuals: this.db.topics.visuals(topic.id),
 			})
 			const result = await writeTopicMirror(dir, topic.slug, content)
 			if (result === 'foreign')

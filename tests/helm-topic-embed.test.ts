@@ -1,0 +1,447 @@
+// Topic live pages, Electron main side (app/src/topic-embed.ts): which <webview> may attach, how its preferences
+// are hardened, what the topic-embed session lets through, where a guest and the main window may navigate, and
+// that Escape inside a guest returns the keys. Electron is faked: only the decisions and the wiring are tested.
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import topicEmbedModule from '../app/src/topic-embed.ts'
+
+type TopicEmbedModule = typeof import('../app/src/topic-embed.ts')
+const {
+	shouldAttachWebview,
+	sanitizeWebviewPreferences,
+	embedRequestDecision,
+	embedNavigationAllowed,
+	mainWindowNavigationAllowed,
+	isEmbedEscape,
+	createEmbedOpenGate,
+	installTopicEmbedGuards,
+	EMBED_OPENS_PER_MINUTE,
+} = topicEmbedModule as TopicEmbedModule
+
+const ISSUED = 'http://localhost:6006/?path=/story/topics--tile'
+const allowed = (url: string) => url === ISSUED
+const context = {
+	daemonPort: 7474,
+	hostAllowed: (host: string) => host === 'localhost' || host === 'storybook.example.ts.net',
+}
+
+test('a webview attaches only in the topic-embed partition, to a page main handed out', () => {
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed', src: ISSUED }, allowed), true)
+	assert.equal(
+		shouldAttachWebview({ partition: 'topic-embed', src: ISSUED }, allowed, { partition: 'topic-embed' }),
+		true,
+	)
+	// Any other partition, persistent or not, or none.
+	for (const partition of ['persist:topic-embed', 'topic-embed ', 'TOPIC-EMBED', '', undefined, 'helm-open-x'])
+		assert.equal(shouldAttachWebview({ partition, src: ISSUED }, allowed), false, String(partition))
+	// The preferences Electron derived must agree, and carry no session of their own.
+	assert.equal(
+		shouldAttachWebview({ partition: 'topic-embed', src: ISSUED }, allowed, { partition: 'persist:x' }),
+		false,
+	)
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed', src: ISSUED }, allowed, { session: {} }), false)
+	// A page main did not hand out, or no src at all.
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed', src: 'http://localhost:6006/other' }, allowed), false)
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed', src: '' }, allowed), false)
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed' }, allowed), false)
+	assert.equal(shouldAttachWebview({ partition: 'topic-embed', src: 42 }, allowed), false)
+	// A throwing check refuses.
+	assert.equal(
+		shouldAttachWebview({ partition: 'topic-embed', src: ISSUED }, () => {
+			throw new Error('boom')
+		}),
+		false,
+	)
+})
+
+test('an attached webview loses preload, Node and nested webviews whatever it asked for', () => {
+	const preferences: Record<string, unknown> = {
+		preload: '/tmp/evil.js',
+		preloadURL: 'file:///tmp/evil.js',
+		nodeIntegration: true,
+		nodeIntegrationInSubFrames: true,
+		nodeIntegrationInWorker: true,
+		sandbox: false,
+		contextIsolation: false,
+		webviewTag: true,
+		plugins: true,
+		webSecurity: false,
+		allowRunningInsecureContent: true,
+		experimentalFeatures: true,
+		enableBlinkFeatures: 'Foo',
+		additionalArguments: ['--x'],
+		session: {},
+		partition: 'persist:main',
+		javascript: false,
+	}
+	sanitizeWebviewPreferences(preferences)
+	for (const key of ['preload', 'preloadURL', 'enableBlinkFeatures', 'additionalArguments', 'session'])
+		assert.equal(key in preferences, false, key)
+	assert.equal(preferences.nodeIntegration, false)
+	assert.equal(preferences.nodeIntegrationInSubFrames, false)
+	assert.equal(preferences.nodeIntegrationInWorker, false)
+	assert.equal(preferences.sandbox, true)
+	assert.equal(preferences.contextIsolation, true)
+	assert.equal(preferences.webviewTag, false)
+	assert.equal(preferences.plugins, false)
+	assert.equal(preferences.javascript, true)
+	assert.equal(preferences.webSecurity, true)
+	assert.equal(preferences.allowRunningInsecureContent, false)
+	assert.equal(preferences.experimentalFeatures, false)
+	assert.equal(preferences.partition, 'topic-embed')
+	assert.equal(preferences.disablePopups, false)
+})
+
+test('the embed session lets through web schemes only, never the daemon port, never a frame off the list', () => {
+	const cancel = (url: string, resourceType = 'xhr') => embedRequestDecision({ url, resourceType }, context).cancel
+	// Subresources from any host (a page's CDN fonts) and its own frames.
+	assert.equal(cancel('https://fonts.example.com/a.woff2', 'font'), false)
+	assert.equal(cancel('http://localhost:6006/iframe.html', 'subFrame'), false)
+	assert.equal(cancel('http://localhost:6006/', 'mainFrame'), false)
+	assert.equal(cancel('ws://localhost:6006/storybook-server-channel', 'webSocket'), false)
+	assert.equal(cancel('data:image/png;base64,AAAA', 'image'), false)
+	assert.equal(cancel('blob:http://localhost:6006/1d2c', 'xhr'), false)
+	// Other schemes.
+	for (const url of [
+		'file:///etc/passwd',
+		'helm-viewer://app/index.html',
+		'chrome://gpu',
+		'javascript:alert(1)',
+		'ftp://x/',
+		'devtools://devtools/x',
+	])
+		assert.equal(cancel(url), true, url)
+	assert.equal(embedRequestDecision({ url: 'not a url' }, context).reason, 'unreadable')
+	// The daemon's port on any spelling of this Mac, and on any host (the daemon may listen beyond loopback).
+	for (const url of [
+		'http://localhost:7474/api/topics',
+		'http://127.0.0.1:7474/api/items',
+		'http://127.1:7474/api/items',
+		'http://2130706433:7474/api/items',
+		'http://0x7f000001:7474/',
+		'http://[::1]:7474/',
+		'http://[::ffff:127.0.0.1]:7474/',
+		'http://0.0.0.0:7474/',
+		'http://LOCALHOST:7474/',
+		'ws://localhost:7474/',
+		'http://my-mac.example.ts.net:7474/api/items',
+	])
+		assert.equal(embedRequestDecision({ url, resourceType: 'xhr' }, context).reason, 'daemon', url)
+	// Default ports count: a daemon on 80 is reached by a bare http URL.
+	assert.equal(
+		embedRequestDecision({ url: 'http://localhost/api', resourceType: 'xhr' }, { ...context, daemonPort: 80 }).cancel,
+		true,
+	)
+	assert.equal(
+		embedRequestDecision({ url: 'https://localhost/api', resourceType: 'xhr' }, { ...context, daemonPort: 80 }).cancel,
+		false,
+	)
+	// Frames from hosts off the allowlist, a data: frame, a blob: frame from another origin.
+	assert.equal(cancel('https://evil.example.com/', 'mainFrame'), true)
+	assert.equal(cancel('https://evil.example.com/', 'subFrame'), true)
+	assert.equal(cancel('https://localhost.evil.com/', 'subFrame'), true)
+	assert.equal(cancel('http://user:pw@evil.com@localhost:6006/', 'subFrame'), false, 'the parser reads localhost')
+	assert.equal(cancel('data:text/html,<script>top.location=1</script>', 'subFrame'), true)
+	assert.equal(cancel('blob:https://evil.example.com/1', 'subFrame'), true)
+	assert.equal(cancel('blob:http://localhost:6006/1', 'subFrame'), false)
+	// A throwing host check refuses the frame.
+	assert.equal(
+		embedRequestDecision(
+			{ url: 'http://localhost:6006/', resourceType: 'mainFrame' },
+			{
+				daemonPort: 7474,
+				hostAllowed: () => {
+					throw new Error('x')
+				},
+			},
+		).cancel,
+		true,
+	)
+})
+
+test('a guest navigates only to http(s) on an allowed host, off the daemon port', () => {
+	assert.equal(embedNavigationAllowed('http://localhost:6006/?path=/x', context), true)
+	assert.equal(embedNavigationAllowed('https://storybook.example.ts.net/', context), true)
+	assert.equal(embedNavigationAllowed('https://evil.example.com/', context), false)
+	assert.equal(embedNavigationAllowed('http://localhost:7474/api/items', context), false)
+	assert.equal(embedNavigationAllowed('file:///Users/x', context), false)
+	assert.equal(embedNavigationAllowed('data:text/html,x', context), false)
+	assert.equal(embedNavigationAllowed('javascript:alert(1)', context), false)
+})
+
+test('the main window navigates only to its own index.html', () => {
+	const index = 'file:///Applications/Helm/dist/index.html'
+	assert.equal(mainWindowNavigationAllowed(index, index), true)
+	assert.equal(mainWindowNavigationAllowed(`${index}#x`, index), true)
+	assert.equal(mainWindowNavigationAllowed('file:///Applications/Helm/dist/other.html', index), false)
+	assert.equal(mainWindowNavigationAllowed(`${index}?q=1`, index), false)
+	assert.equal(mainWindowNavigationAllowed('http://localhost:6006/', index), false)
+	assert.equal(mainWindowNavigationAllowed('https://github.com/x', index), false)
+	assert.equal(mainWindowNavigationAllowed(index, null), false)
+	assert.equal(mainWindowNavigationAllowed('nonsense', index), false)
+})
+
+test('only a plain Escape key press returns the keys', () => {
+	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Escape' }), true)
+	assert.equal(isEmbedEscape({ type: 'keyUp', key: 'Escape' }), false)
+	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Escape', meta: true }), false)
+	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Escape', shift: true }), false)
+	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Escape', isAutoRepeat: true }), false)
+	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Enter' }), false)
+})
+
+test('an embedded page hands at most one window a second, ten a minute, to the browser', () => {
+	let now = 0
+	const gate = createEmbedOpenGate(() => now)
+	assert.equal(gate(), true)
+	assert.equal(gate(), false, 'within a second')
+	let opened = 1
+	for (let i = 0; i < 30; i++) {
+		now += 1_000
+		if (gate()) opened++
+	}
+	assert.equal(opened, EMBED_OPENS_PER_MINUTE)
+	now += 60_000
+	assert.equal(gate(), true, 'a minute later')
+})
+
+// ---------- wiring with a fake Electron ----------
+
+type Listener = (...args: unknown[]) => unknown
+
+class FakeEmitter {
+	readonly listeners = new Map<string, Listener[]>()
+	on(event: string, listener: Listener) {
+		this.listeners.set(event, [...(this.listeners.get(event) ?? []), listener])
+		return this
+	}
+	emit(event: string, ...args: unknown[]) {
+		for (const listener of this.listeners.get(event) ?? []) listener(...args)
+	}
+}
+
+function preventable(extra: Record<string, unknown> = {}) {
+	return {
+		...extra,
+		prevented: false,
+		preventDefault() {
+			this.prevented = true
+		},
+	}
+}
+
+function fakeSession() {
+	const emitter = new FakeEmitter()
+	const session = {
+		before: null as null | Listener,
+		permission: null as null | Listener,
+		check: null as null | Listener,
+		device: null as null | Listener,
+		display: null as null | Listener,
+		cleared: 0,
+		webRequest: {
+			onBeforeRequest(listener: Listener) {
+				session.before = listener
+			},
+		},
+		setPermissionRequestHandler(handler: Listener) {
+			session.permission = handler
+		},
+		setPermissionCheckHandler(handler: Listener) {
+			session.check = handler
+		},
+		setDevicePermissionHandler(handler: Listener) {
+			session.device = handler
+		},
+		setDisplayMediaRequestHandler(handler: Listener) {
+			session.display = handler
+		},
+		on: (event: string, listener: Listener) => emitter.on(event, listener),
+		emitter,
+		clearStorageData: async () => {
+			session.cleared++
+		},
+	}
+	return session
+}
+
+function harness() {
+	const session = fakeSession()
+	const partitions: { partition: string; options: unknown }[] = []
+	const contents = Object.assign(new FakeEmitter(), {
+		focused: 0,
+		destroyed: false,
+		focus() {
+			this.focused++
+		},
+		isDestroyed() {
+			return this.destroyed
+		},
+	})
+	const opened: string[] = []
+	let escapes = 0
+	let now = 0
+	installTopicEmbedGuards({
+		contents: contents as never,
+		indexUrl: 'file:///app/dist/index.html',
+		fromPartition: ((partition: string, options: unknown) => {
+			partitions.push({ partition, options })
+			return session
+		}) as never,
+		daemonPort: 7474,
+		allowed,
+		hostAllowed: context.hostAllowed,
+		openExternal: url => {
+			opened.push(url)
+		},
+		sendEscape: () => {
+			escapes++
+		},
+		now: () => now,
+	})
+	return {
+		session,
+		partitions,
+		contents,
+		opened,
+		escapes: () => escapes,
+		tick: (ms: number) => {
+			now += ms
+		},
+	}
+}
+
+test('the guards configure one in-memory topic-embed session that denies everything it can', () => {
+	const { session, partitions } = harness()
+	assert.deepEqual(partitions, [{ partition: 'topic-embed', options: { cache: false } }])
+	const granted: boolean[] = []
+	session.permission?.({}, 'media', (ok: boolean) => granted.push(ok))
+	session.permission?.({}, 'clipboard-read', (ok: boolean) => granted.push(ok))
+	assert.deepEqual(granted, [false, false])
+	assert.equal(session.check?.(), false)
+	assert.equal(session.device?.(), false)
+	const streams: unknown[] = []
+	session.display?.({}, (value: unknown) => streams.push(value))
+	assert.deepEqual(streams, [{}])
+	const download = preventable()
+	let cancelled = false
+	session.emitter.emit('will-download', download, {
+		cancel: () => {
+			cancelled = true
+		},
+	})
+	assert.equal(download.prevented, true)
+	assert.equal(cancelled, true)
+	const answers: unknown[] = []
+	session.before?.({ url: 'http://localhost:7474/api/topics', resourceType: 'xhr' }, (r: unknown) => answers.push(r))
+	session.before?.({ url: 'http://localhost:6006/', resourceType: 'mainFrame' }, (r: unknown) => answers.push(r))
+	assert.deepEqual(answers, [{ cancel: true }, { cancel: false }])
+})
+
+test('will-attach-webview refuses or hardens; the guest gets its navigation, window and Escape guards', () => {
+	const { contents, session, opened, escapes, tick } = harness()
+	// Refused: wrong partition, or a page not handed out.
+	const refusedPartition = preventable()
+	contents.emit('will-attach-webview', refusedPartition, { preload: 'x' }, { partition: 'persist:x', src: ISSUED })
+	assert.equal(refusedPartition.prevented, true)
+	const refusedSrc = preventable()
+	contents.emit('will-attach-webview', refusedSrc, {}, { partition: 'topic-embed', src: 'http://localhost:6006/x' })
+	assert.equal(refusedSrc.prevented, true)
+	// Accepted: hardened.
+	const accepted = preventable()
+	const preferences: Record<string, unknown> = { preload: '/evil.js', nodeIntegration: true, sandbox: false }
+	const params: Record<string, unknown> = {
+		partition: 'topic-embed',
+		src: ISSUED,
+		preload: 'file:///evil.js',
+		nodeintegration: 'on',
+		disablewebsecurity: 'on',
+		webpreferences: 'nodeIntegration=yes',
+	}
+	contents.emit('will-attach-webview', accepted, preferences, params)
+	assert.equal(accepted.prevented, false)
+	assert.equal('preload' in preferences, false)
+	assert.equal(preferences.nodeIntegration, false)
+	assert.equal(preferences.sandbox, true)
+	for (const key of ['preload', 'nodeintegration', 'disablewebsecurity', 'webpreferences'])
+		assert.equal(key in params, false, key)
+
+	// A guest outside the topic-embed session is stopped and gets no guards.
+	const stray = Object.assign(new FakeEmitter(), {
+		session: {},
+		stopped: 0,
+		closed: 0,
+		stop() {
+			this.stopped++
+		},
+		close() {
+			this.closed++
+		},
+		setWindowOpenHandler() {
+			throw new Error('no guards for a stray guest')
+		},
+	})
+	contents.emit('did-attach-webview', {}, stray)
+	assert.equal(stray.stopped, 1)
+	assert.equal(stray.closed, 1)
+
+	let openHandler: ((details: { url: string }) => unknown) | null = null
+	const guest = Object.assign(new FakeEmitter(), {
+		session,
+		setWindowOpenHandler(handler: (details: { url: string }) => unknown) {
+			openHandler = handler
+		},
+	})
+	contents.emit('did-attach-webview', {}, guest)
+	assert.ok(openHandler)
+	const open = openHandler as (details: { url: string }) => unknown
+	assert.deepEqual(open({ url: 'https://github.com/x' }), { action: 'deny' })
+	assert.deepEqual(open({ url: 'file:///etc/passwd' }), { action: 'deny' })
+	assert.deepEqual(open({ url: 'https://github.com/y' }), { action: 'deny' })
+	tick(2_000)
+	assert.deepEqual(open({ url: 'https://user:pw@github.com/' }), { action: 'deny' })
+	assert.deepEqual(opened, ['https://github.com/x'], 'only http(s), not twice within a second, never credentials')
+
+	const navigate = (event: string, url: string) => {
+		const e = preventable({ url })
+		guest.emit(event, e, url)
+		return e.prevented
+	}
+	assert.equal(navigate('will-navigate', 'http://localhost:6006/?path=/y'), false)
+	assert.equal(navigate('will-navigate', 'https://evil.example.com/'), true)
+	assert.equal(navigate('will-redirect', 'http://localhost:7474/api/items'), true)
+	const frame = (url: string, isMainFrame: boolean) => {
+		const e = preventable({ url, isMainFrame })
+		guest.emit('will-frame-navigate', e)
+		return e.prevented
+	}
+	assert.equal(frame('https://evil.example.com/', false), true)
+	assert.equal(frame('about:blank', false), false)
+	assert.equal(frame('about:blank', true), true)
+	assert.equal(frame('https://storybook.example.ts.net/', true), false)
+
+	const escapeKey = preventable()
+	guest.emit('before-input-event', escapeKey, { type: 'keyDown', key: 'Escape' })
+	assert.equal(escapeKey.prevented, true)
+	assert.equal(escapes(), 1)
+	assert.equal(contents.focused, 1)
+	const typing = preventable()
+	guest.emit('before-input-event', typing, { type: 'keyDown', key: 'a' })
+	assert.equal(typing.prevented, false)
+	assert.equal(escapes(), 1)
+})
+
+test('the main window never navigates away from its index.html', () => {
+	const { contents, session } = harness()
+	const go = (url: string) => {
+		const e = preventable({ url })
+		contents.emit('will-navigate', e, url)
+		return e.prevented
+	}
+	assert.equal(go('https://evil.example.com/'), true)
+	assert.equal(go('file:///etc/passwd'), true)
+	assert.equal(go('file:///app/dist/index.html'), false)
+	const before = session.cleared
+	contents.emit('did-start-loading')
+	assert.equal(session.cleared, before + 1, 'a reload clears the embed storage')
+})

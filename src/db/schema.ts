@@ -1482,6 +1482,33 @@ ALTER TABLE topics ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 			db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_topics_code_seq ON topics(code, seq) WHERE seq > 0')
 		},
 	},
+	{
+		// Topic visuals (docs/plans/topics/visuals.md): images (bytes in the daemon's own content-addressed
+		// `topic-visuals/` folder, src/topics/visual-files.ts) and live pages agents attach to a topic or one of
+		// its questions. A later visual with the same key hides the older one (`replaced_by`), never deletes it.
+		// `CREATE … IF NOT EXISTS` only: tests that re-run later migrations stay safe.
+		version: 55,
+		sql: `
+CREATE TABLE IF NOT EXISTS topic_visuals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id INTEGER NOT NULL REFERENCES topics(id) ON DELETE CASCADE,
+  question_id INTEGER,
+  kind TEXT NOT NULL CHECK (kind IN ('image','page')),
+  label TEXT NOT NULL DEFAULT '',
+  url TEXT,
+  image_type TEXT,
+  image_width INTEGER, image_height INTEGER, image_bytes INTEGER,
+  image_sha256 TEXT,
+  key TEXT NOT NULL DEFAULT '',
+  hidden_at TEXT,
+  replaced_by INTEGER,
+  added_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_topic_visuals_topic ON topic_visuals(topic_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_topic_visuals_sha ON topic_visuals(image_sha256);
+`,
+	},
 ]
 
 /**

@@ -117,6 +117,16 @@ export function notSent(error: unknown): boolean {
 
 /** Reads the body while counting actual bytes: a declared length is only an early refusal. */
 export async function readCapped(response: Response, maxBytes: number, signal: AbortSignal): Promise<unknown> {
+	const bytes = await readCappedBytes(response, maxBytes, signal)
+	try {
+		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+	} catch {
+		throw new ResponseBodyError('malformed')
+	}
+}
+
+/** The body's bytes, counting actual bytes against `maxBytes` (a declared length is only an early refusal). */
+export async function readCappedBytes(response: Response, maxBytes: number, signal: AbortSignal): Promise<Uint8Array> {
 	const declared = response.headers.get('Content-Length')
 	if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
 		await response.body?.cancel().catch(() => {})
@@ -144,11 +154,7 @@ export async function readCapped(response: Response, maxBytes: number, signal: A
 		bytes.set(chunk, offset)
 		offset += chunk.byteLength
 	}
-	try {
-		return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-	} catch {
-		throw new ResponseBodyError('malformed')
-	}
+	return bytes
 }
 
 function statusError(status: number): RemoteSignalsError {

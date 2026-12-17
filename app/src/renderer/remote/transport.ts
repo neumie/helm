@@ -65,6 +65,7 @@ import {
 import { SUBAGENT_ACTIVITY_HEADER } from '../../../../src/remote/subagent-activity-protocol.js'
 import {
 	REMOTE_TOPICS_PATHS,
+	REMOTE_TOPIC_IMAGE_MIME,
 	type RemoteTopicAnswerRequest,
 	type RemoteTopicResponse,
 	type RemoteTopicStatusRequest,
@@ -72,6 +73,8 @@ import {
 	type RemoteTopicsResponse,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_HEADER,
+	TOPICS_IMAGE_BYTES,
+	TOPICS_IMAGE_TIMEOUT_MS,
 	TOPICS_LIST_BYTES,
 	TOPICS_REQUEST_BYTES,
 	TOPICS_REQUEST_TIMEOUT_MS,
@@ -80,6 +83,7 @@ import {
 	remoteTopicStatusRequestSchema,
 	remoteTopicWriteRequestSchema,
 	remoteTopicsResponseSchema,
+	sniffRemoteTopicImage,
 } from '../../../../src/remote/topics-protocol.js'
 import {
 	USAGE_HEADER,
@@ -139,6 +143,17 @@ export interface RemoteTransport {
 	setTopicStatus?(slug: string, request: RemoteTopicStatusRequest, signal: AbortSignal): Promise<RemoteTopicResponse>
 	/** Jakub's own note or decision on a topic (§9 ruling 143), recorded as his. Never retried. */
 	writeTopic?(slug: string, request: RemoteTopicWriteRequest, signal: AbortSignal): Promise<RemoteTopicResponse>
+	/**
+	 * An image visual's bytes (docs/plans/topics/visuals.md §7) as a Blob of the type the bytes themselves say: PNG,
+	 * JPEG or WebP within the phone's caps, the host's word for a failure as `RemoteTopicsError`. `expect` is what the
+	 * topic page said: a different size (or hash, where the browser can hash) is refused.
+	 */
+	topicVisualImage?(
+		slug: string,
+		id: number,
+		signal: AbortSignal,
+		expect?: { bytes?: number; sha256?: string },
+	): Promise<Blob>
 	access(signal: AbortSignal): Promise<RemoteAccessDocument>
 	directory(signal: AbortSignal): Promise<RemoteDirectory>
 	catalog(cursor: string | null, query: string, signal: AbortSignal): Promise<RemoteCatalogPage>
@@ -419,6 +434,54 @@ export function createRemoteTransport(developmentToken?: string): RemoteTranspor
 				throw new RemoteTopicsError(0, 'unknown')
 			return result.data
 		},
+		topicVisualImage: async (slug, id, signal, expect) => {
+			if (!TOPIC_SLUG.test(slug) || !Number.isSafeInteger(id) || id < 1) throw new RemoteTopicsError(400, 'invalid')
+			let response: Response
+			try {
+				response = await fetch(REMOTE_TOPICS_PATHS.visualImage(slug, id), {
+					method: 'GET',
+					signal: AbortSignal.any([signal, AbortSignal.timeout(TOPICS_IMAGE_TIMEOUT_MS + 4000)]),
+					credentials: developmentToken ? 'omit' : 'same-origin',
+					cache: 'no-store',
+					redirect: 'error',
+					headers: {
+						[TOPICS_HEADER]: '1',
+						Accept: 'image/png, image/jpeg, image/webp',
+						...(developmentToken ? { Authorization: `Bearer ${developmentToken}` } : {}),
+					},
+				})
+			} catch (error) {
+				if (signal.aborted) throw error
+				throw new RemoteTopicsError(0, 'unavailable')
+			}
+			if (!response.ok) {
+				const value = (await readJson(response, 4096).catch(() => null)) as { error?: unknown } | null
+				const word = typeof value?.error === 'string' ? value.error.slice(0, 40) : ''
+				throw new RemoteTopicsError(response.status, word || (response.status === 404 ? 'not_found' : 'unavailable'))
+			}
+			if (response.headers.get(TOPICS_HEADER) !== '1') {
+				void response.body?.cancel().catch(() => {})
+				throw new RemoteTopicsError(404, 'unsupported')
+			}
+			let bytes: Uint8Array<ArrayBuffer>
+			try {
+				bytes = await readBytes(response, TOPICS_IMAGE_BYTES)
+			} catch (error) {
+				if (signal.aborted) throw error
+				throw new RemoteTopicsError(0, 'unavailable')
+			}
+			const sniffed = sniffRemoteTopicImage(bytes)
+			const declared = (response.headers.get('Content-Type') ?? '').split(';', 1)[0]?.trim().toLowerCase()
+			if (!sniffed || REMOTE_TOPIC_IMAGE_MIME[sniffed.type] !== declared) throw new RemoteTopicsError(0, 'unavailable')
+			if (expect?.bytes !== undefined && expect.bytes !== bytes.length) throw new RemoteTopicsError(0, 'unavailable')
+			// Hashing needs a secure context (the tailnet address may be plain http): compare where the browser can.
+			if (expect?.sha256 && globalThis.crypto?.subtle) {
+				const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+				const hex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+				if (hex !== expect.sha256) throw new RemoteTopicsError(0, 'unavailable')
+			}
+			return new Blob([bytes], { type: REMOTE_TOPIC_IMAGE_MIME[sniffed.type] })
+		},
 		favorites: async signal => {
 			const response = await request(
 				'/v1/favorites',
@@ -617,6 +680,40 @@ export async function pairRemote(value: { code?: string; qrCapability?: string }
 	})
 	if (!response.ok) throw new RemoteAccessError(response.status)
 	await readJson(response)
+}
+
+/** A body's bytes, counting actual bytes against `maxBytes` (a stated length is only an early refusal). */
+async function readBytes(response: Response, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+	const declared = response.headers.get('Content-Length')
+	if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
+		void response.body?.cancel().catch(() => {})
+		throw new Error('Response too large')
+	}
+	const reader = response.body?.getReader()
+	if (!reader) throw new Error('Missing response')
+	const chunks: Uint8Array[] = []
+	let size = 0
+	try {
+		while (true) {
+			const chunk = await reader.read()
+			if (chunk.done) break
+			size += chunk.value.byteLength
+			if (size > maxBytes) {
+				await reader.cancel()
+				throw new Error('Response too large')
+			}
+			chunks.push(chunk.value)
+		}
+	} finally {
+		reader.releaseLock()
+	}
+	const bytes = new Uint8Array(size)
+	let offset = 0
+	for (const chunk of chunks) {
+		bytes.set(chunk, offset)
+		offset += chunk.byteLength
+	}
+	return bytes
 }
 
 async function readJson(response: Response, maxBytes = 256 * 1024): Promise<unknown> {

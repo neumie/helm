@@ -401,3 +401,91 @@ test('a worktree in Human says why on the phone: its agent’s last message as M
 	await expect(unread).toHaveText('The agent is waiting for you: open its terminal.')
 	await expect(unread.getByRole('link')).toHaveCount(0)
 })
+
+test('visuals on a phone: thumbnails from blob URLs, question images under the question, pages as links, the viewer', async ({
+	page,
+}) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('visuals'))
+	const topic = page.getByRole('region', { name: UDRZBA })
+	const visuals = topic.getByRole('region', { name: 'Visuals' })
+	await expect(visuals.getByRole('heading', { name: /Visuals/ })).toBeVisible()
+	// The topic's own two screenshots in the grid, each a real decoded blob: image.
+	const thumbs = visuals.locator('.remote-topic-visual-grid .remote-topic-thumb')
+	await expect(thumbs).toHaveCount(2)
+	await expect(thumbs.locator('img')).toHaveCount(2)
+	for (const img of await thumbs.locator('img').all()) {
+		await expect(img).toHaveAttribute('src', /^blob:/)
+		await expect.poll(() => img.evaluate(element => (element as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+	}
+	// Live pages: a tailnet Storybook as a new-tab link, a page on the Mac as dim text with no link.
+	const pages = visuals.getByRole('list', { name: 'Live pages' })
+	const storybook = pages.getByRole('link', { name: 'Storybook: P6 semafor' })
+	await expect(storybook).toHaveAttribute('target', '_blank')
+	await expect(storybook).toHaveAttribute('rel', 'noopener noreferrer')
+	await expect(pages).toContainText('Live page on the Mac')
+	await expect(pages.getByRole('link')).toHaveCount(1)
+	// The semafor variants sit under the question they illustrate.
+	const question = topic.getByRole('region', { name: 'For you' }).locator('.remote-topic-questions > li').first()
+	const small = question.getByRole('list', { name: 'Images for this question' }).getByRole('button')
+	await expect(small).toHaveCount(2)
+	await expect(question.locator('img')).toHaveCount(2)
+	const box = await thumbs.first().boundingBox()
+	expect(box?.height ?? 0).toBeGreaterThanOrEqual(44)
+	await noHorizontalScroll(page)
+
+	// The viewer: full screen, steps with the arrows and a swipe, Escape returns focus to the thumbnail.
+	await small.first().click()
+	await expect(page.getByRole('dialog', { name: 'Varianta B: posunutý warning' })).toBeVisible()
+	// Its accessible name follows the image shown; the dialog itself stays.
+	const viewer = page.locator('dialog.remote-topic-lightbox')
+	await expect(viewer.getByRole('button', { name: 'Close' })).toBeFocused()
+	await expect(viewer).toContainText('1 of 2')
+	const shown = await viewer.boundingBox()
+	expect(shown?.width).toBe(PHONE.width)
+	expect(shown?.height).toBe(PHONE.height)
+	await expect(viewer.locator('img')).toHaveAttribute('src', /^blob:/)
+	await viewer.getByRole('button', { name: 'Next image' }).click()
+	await expect(viewer).toContainText('2 of 2')
+	await expect(viewer.locator('.remote-topic-lightbox-label')).toHaveText('Varianta A: nová žlutá jen pro semafor')
+	await page.keyboard.press('ArrowRight')
+	await expect(viewer).toContainText('1 of 2')
+	const stage = viewer.locator('.remote-topic-lightbox-stage')
+	const area = await stage.boundingBox()
+	if (!area) throw new Error('no stage')
+	const y = area.y + area.height / 2
+	await stage.dispatchEvent('pointerdown', { isPrimary: true, pointerId: 7, clientX: area.x + 300, clientY: y })
+	await stage.dispatchEvent('pointerup', { isPrimary: true, pointerId: 7, clientX: area.x + 120, clientY: y + 4 })
+	await expect(viewer).toContainText('2 of 2')
+	await page.keyboard.press('Escape')
+	await expect(viewer).toBeHidden()
+	await expect(small.first()).toBeFocused()
+	await expect(topic.getByRole('heading', { name: UDRZBA })).toBeVisible()
+
+	// Leaving the topic revokes every blob: URL.
+	const urls = await topic.locator('img').evaluateAll(images => images.map(image => (image as HTMLImageElement).src))
+	await topic.getByRole('button', { name: 'Back to topics' }).click()
+	await expect(page.locator('[data-topic-tile="udrzba"]')).toBeVisible()
+	for (const url of urls) {
+		const alive = await page.evaluate(
+			async source =>
+				fetch(source).then(
+					() => true,
+					() => false,
+				),
+			url,
+		)
+		expect(alive, url).toBe(false)
+	}
+})
+
+test('a visual that could not be read offers Retry, never a broken image', async ({ page }) => {
+	await page.setViewportSize(PHONE)
+	await page.goto(story('visuals-failed'))
+	const visuals = page.getByRole('region', { name: UDRZBA }).getByRole('region', { name: 'Visuals' })
+	const retry = visuals.getByRole('button', { name: /not loaded\. Retry/ })
+	await expect(retry).toHaveCount(2)
+	await expect(visuals.locator('img')).toHaveCount(0)
+	await retry.first().click()
+	await expect(visuals.getByRole('button', { name: /not loaded\. Retry/ })).toHaveCount(2)
+})

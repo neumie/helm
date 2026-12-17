@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import {
 	BaseWindow,
@@ -96,7 +97,8 @@ import { TerminalTransferMainAdapter, type TerminalTransferProfileStorage } from
 import { TerminalWarmPool, type WarmProcess } from './terminal-warm'
 import { listThemes, seedPresetFiles } from './theme-files'
 import { PRESET_EARLIER_VALUES, THEME_PRESETS } from './theme-presets'
-import { TopicsMain } from './topics-main'
+import { installTopicEmbedGuards } from './topic-embed'
+import { TopicsMain, createDaemonBytesRequest } from './topics-main'
 import {
 	type ShortcutRoute,
 	type ShortcutWindowKind,
@@ -108,6 +110,16 @@ import {
 
 // HELM_URL preferred; VIGIL_URL still honored (legacy compat).
 const daemonUrl = process.env.HELM_URL ?? process.env.VIGIL_URL ?? 'http://localhost:7474'
+/** The daemon's port, which no embedded topic page may reach (topic-embed.ts). */
+function daemonPort(url: string): number {
+	try {
+		const parsed = new URL(url)
+		if (parsed.port !== '') return Number(parsed.port)
+		return parsed.protocol === 'https:' ? 443 : 80
+	} catch {
+		return 7474
+	}
+}
 
 // Single owner of daemon HTTP: one poller + command proxy, pushed to the
 // renderer over IPC (the file:// renderer can't fetch :7474 itself).
@@ -485,6 +497,8 @@ const topicsMain = new TopicsMain({
 		daemonUrl,
 		signalsReadOnly ? { readOnlyError: SIDE_BY_SIDE_READ_ONLY_ERROR } : { controlToken: () => readLocalControlToken() },
 	),
+	// Image visuals: binary reads from the daemon, bounded and type checked in TopicsMain.visualImage.
+	requestBytes: createDaemonBytesRequest(daemonUrl),
 	acceptsIpc: (sender, profileToken) => sessionIpcGate.allows(profileToken) && sender === mainWindow?.webContents,
 	publish: state => sendToLiveRenderer(mainWindow?.webContents, TOPICS_IPC.snapshot, state, sessionProfileToken()),
 	openExternal: url => shell.openExternal(url),
@@ -1197,6 +1211,9 @@ function createWindow(): BrowserWindow {
 			preload: path.join(__dirname, 'preload.cjs'),
 			contextIsolation: true,
 			nodeIntegration: false,
+			// Topic live pages are <webview> guests; topic-embed.ts refuses every one main did not hand out and
+			// strips/hardens its preferences. Only this window has the tag.
+			webviewTag: true,
 			// Screenshot/attestation runs are unfocused or hidden; keep them painting.
 			backgroundThrottling: !screenshotPath && !profileSwitchAttestationMode,
 			...(uiPreviewArg || uiThemeArg || termCmdArg || termScrollArg
@@ -1220,6 +1237,19 @@ function createWindow(): BrowserWindow {
 	win.webContents.setWindowOpenHandler(({ url }) => {
 		if (/^https?:/.test(url)) void shell.openExternal(url)
 		return { action: 'deny' }
+	})
+	// Topic live pages (<webview>, topic-embed.ts): only pages main handed out in a topic detail, in the in-memory
+	// topic-embed session, sandboxed with no preload; and this window never navigates away from its index.html.
+	installTopicEmbedGuards({
+		contents: win.webContents,
+		indexUrl: pathToFileURL(path.join(__dirname, 'index.html')).href,
+		fromPartition: (partition, options) => session.fromPartition(partition, options),
+		daemonPort: daemonPort(daemonUrl),
+		allowed: url => topicsMain.isIssuedEmbed(url),
+		hostAllowed: host => topicsMain.isEmbedHost(host),
+		openExternal: url => shell.openExternal(url),
+		sendEscape: () => sendToLiveRenderer(win.webContents, TOPICS_IPC.embedEscape, sessionProfileToken()),
+		log: message => console.warn(message),
 	})
 	if (sideBySideLaunch) markSideBySideWindow(win)
 	win.on('focus', () => agentDock.poke())

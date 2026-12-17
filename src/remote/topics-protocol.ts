@@ -10,6 +10,7 @@
 // untrusted text.
 
 import { z } from 'zod'
+import { ImageHeaderError, readImageHeader } from '../document-review/image-header.js'
 import { signalAskLinkUrl } from '../signals/contract.js'
 import {
 	AGENT_MESSAGE_LIMITS,
@@ -20,6 +21,7 @@ import {
 	TOPIC_STATUSES,
 	TOPIC_TURNS,
 } from '../topics/contract.js'
+import { isLoopbackHost } from '../topics/embed-policy.js'
 import { TOPIC_WRITE_KINDS, TOPIC_WRITE_MAX, topicWriteRefusal } from '../topics/write-rules.js'
 
 /** Negotiated like every other optional Remote capability: no echoed header means no Topics view. */
@@ -32,6 +34,7 @@ export const DAEMON_TOPICS_PATHS = {
 	answer: (slug: string, questionId: number) => `/api/topics/remote/${slug}/questions/${questionId}/answer`,
 	status: (slug: string) => `/api/topics/remote/${slug}/status`,
 	write: (slug: string) => `/api/topics/remote/${slug}/write`,
+	visualImage: (slug: string, id: number) => `/api/topics/remote/${slug}/visuals/${id}/image`,
 } as const
 
 /** Browser routes on the Remote host. */
@@ -41,6 +44,7 @@ export const REMOTE_TOPICS_PATHS = {
 	answer: (slug: string, questionId: number) => `/v1/topics/${slug}/questions/${questionId}/answer`,
 	status: (slug: string) => `/v1/topics/${slug}/status`,
 	write: (slug: string) => `/v1/topics/${slug}/write`,
+	visualImage: (slug: string, id: number) => `/v1/topics/${slug}/visuals/${id}/image`,
 } as const
 
 /** Body caps. An answer is ≤2000 UTF-16 units, ≤6000 UTF-8 bytes plus JSON escaping. */
@@ -66,6 +70,19 @@ export const TOPICS_AGENT_MESSAGE_MAX = AGENT_MESSAGE_LIMITS.chars + 300
 export const TOPICS_AGENT_MESSAGES_MAX = 6
 /** A reference's URL on the wire (the stored cap is 2048: longer ones are left out, never cut). */
 export const TOPICS_URL_MAX = 2048
+/**
+ * Visuals a page carries (shown ones only, newest first; docs/plans/topics/visuals.md §7). The rest are on the Mac.
+ * Every image costs one host request per phone, so the page stays well inside the host's rate limit.
+ */
+export const TOPICS_VISUALS_MAX = 24
+/** An image's bytes on the wire: the daemon's stored cap. */
+export const TOPICS_IMAGE_BYTES = TOPIC_LIMITS.imageBytes
+/** An image's pixels the phone decodes (iOS decode memory): the daemon's stored cap. */
+export const TOPICS_IMAGE_PIXELS = TOPIC_LIMITS.imagePixels
+/** One image read: longer than a page read, an image is up to 10 MB over the tailnet. */
+export const TOPICS_IMAGE_TIMEOUT_MS = 20_000
+/** Image bodies the host holds at once (each up to `TOPICS_IMAGE_BYTES`); the phone loads at most as many. */
+export const TOPICS_IMAGE_CONCURRENCY = 3
 
 const iso = z.string().min(1).max(40)
 const line = (max: number) => z.string().max(max)
@@ -209,6 +226,79 @@ export const remoteTopicPullRequestSchema = z
 
 export const remoteTopicTaskSchema = z.object({ title: line(TOPICS_TEXT_MAX), status: line(80) }).strict()
 
+const SHA256 = /^[0-9a-f]{64}$/
+/** A page the phone may link: not on this machine (`localhost` on the phone is the phone) and a plain reference. */
+export function remoteTopicVisualUrl(value: string): boolean {
+	if (value.length > TOPICS_URL_MAX || signalAskLinkUrl(value) !== value) return false
+	try {
+		return !isLoopbackHost(new URL(value).hostname)
+	} catch {
+		return false
+	}
+}
+
+/**
+ * A visual on the phone (docs/plans/topics/visuals.md §7): an image the phone fetches through the host
+ * (`width`/`height`/`bytes`/`sha256`, never a URL), or a live page, which the phone only links (`url`, only when its
+ * host is not the Mac itself; a page on `localhost` is "on the Mac", no link). `question`: the open question it
+ * belongs to, sent only when there is one. Shown (not hidden) visuals only.
+ */
+export const remoteTopicVisualSchema = z
+	.object({
+		id: z.number().int().positive(),
+		kind: z.enum(['image', 'page']),
+		label: line(TOPIC_LIMITS.visualLabel),
+		question: z.number().int().positive().optional(),
+		width: z.number().int().positive().max(TOPIC_LIMITS.imagePixels).optional(),
+		height: z.number().int().positive().max(TOPIC_LIMITS.imagePixels).optional(),
+		bytes: z.number().int().positive().max(TOPICS_IMAGE_BYTES).optional(),
+		sha256: z.string().regex(SHA256).optional(),
+		url: z.string().max(TOPICS_URL_MAX).refine(remoteTopicVisualUrl, 'A credential-free http(s) URL').optional(),
+	})
+	.strict()
+	.superRefine((value, context) => {
+		const image = [value.width, value.height, value.bytes, value.sha256]
+		if (value.kind === 'image') {
+			if (image.some(field => field === undefined) || value.url !== undefined)
+				context.addIssue({ code: 'custom', message: 'An image has its size and hash, never a URL' })
+			else if ((value.width ?? 0) * (value.height ?? 0) > TOPICS_IMAGE_PIXELS)
+				context.addIssue({ code: 'custom', message: 'Over the phone pixel cap' })
+		} else if (image.some(field => field !== undefined))
+			context.addIssue({ code: 'custom', message: 'A page has no image fields' })
+	})
+export type RemoteTopicVisual = z.infer<typeof remoteTopicVisualSchema>
+
+/** The image types a topic keeps, as served: the type the host and the phone sniffed from the bytes. */
+export const REMOTE_TOPIC_IMAGE_MIME = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const
+export type RemoteTopicImageType = keyof typeof REMOTE_TOPIC_IMAGE_MIME
+
+/**
+ * What an image visual's bytes are, from the bytes alone (never a name or a declared type): PNG, JPEG or WebP with
+ * a readable header within `TOPICS_IMAGE_PIXELS` and `TOPICS_IMAGE_BYTES`, else null. Pure (no node:, no DOM): the
+ * Remote host checks every body before serving it and the phone again before it decodes.
+ */
+export function sniffRemoteTopicImage(
+	bytes: Uint8Array,
+): { type: RemoteTopicImageType; width: number; height: number } | null {
+	if (bytes.length === 0 || bytes.length > TOPICS_IMAGE_BYTES) return null
+	const at = (index: number) => bytes[index] ?? -1
+	const ascii = (from: number, text: string) =>
+		[...text].every((char, index) => at(from + index) === char.charCodeAt(0))
+	let type: RemoteTopicImageType | null = null
+	if ([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((byte, index) => at(index) === byte)) type = 'png'
+	else if (at(0) === 0xff && at(1) === 0xd8 && at(2) === 0xff) type = 'jpeg'
+	else if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) type = 'webp'
+	if (type === null) return null
+	try {
+		const header = readImageHeader(bytes, type)
+		if (header.width * header.height > TOPICS_IMAGE_PIXELS) return null
+		return { type, width: header.width, height: header.height }
+	} catch (error) {
+		if (error instanceof ImageHeaderError) return null
+		throw error
+	}
+}
+
 const remoteTopicCountsSchema = z
 	.object({ questions: count, worktrees: count, working: count, pullRequests: count, tasks: count })
 	.strict()
@@ -251,6 +341,12 @@ export const remoteTopicDetailSchema = z
 		 * waits. Optional: sent only when set and some agent waits; older daemons send none.
 		 */
 		okenaUrl: line(TOPICS_URL_MAX).optional(),
+		/**
+		 * Images and live pages agents attached (docs/plans/topics/visuals.md §7), newest first, shown ones only.
+		 * Optional: sent only when there is one; older hosts' strict schemas reject the key, so deploy the daemon and
+		 * the Remote host together.
+		 */
+		visuals: z.array(remoteTopicVisualSchema).max(TOPICS_VISUALS_MAX).optional(),
 	})
 	.strict()
 export type RemoteTopicDetail = z.infer<typeof remoteTopicDetailSchema>

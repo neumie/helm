@@ -56,6 +56,9 @@ the topic (`helm topic show`) and the closed Signals ask.
     `as: 'decision'` a decision (`topic.decision`), both with writer `Jakub`. Text the store would cut
     with "…" is refused (400), never cut: over 1000 characters, over 20 lines for a note or 12 for a
     decision (`src/topics/write-rules.ts`, the store's line count).
+  - `GET /api/topics/remote/:slug/visuals/:id/image` → the bytes of one shown image visual of that
+    topic (docs/plans/topics/visuals.md §7): PNG, JPEG or WebP with its stored type, `no-store`;
+    404 unless the visual is an image of this topic and not hidden. Never a path.
   - The slug `remote` is reserved: creating a topic with it is refused (400).
 - **Projection** (`src/topics/remote-projection.ts`, pure): not-done topics in `topics`, Jakub's move
   first then newest update, capped at `TOPICS_LIST_MAX` with `omitted` counted; closed topics (protocol
@@ -83,7 +86,15 @@ the topic (`helm topic show`) and the closed Signals ask.
   that would not fit `TOPICS_LIST_BYTES` is left out and counted, a detail over
   `TOPICS_DETAIL_BYTES` drops its oldest history first, then its oldest decisions, then the
   topic's references, then question links (newest question first), then questions.
-- **Rollout.** `links` and `references` are optional on the wire, so a new host reads an older
+- **Visuals** (optional on the wire, docs/plans/topics/visuals.md §7): `visuals` on the detail, sent only when
+  there is one, shown (not hidden) visuals only, newest first, at most `TOPICS_VISUALS_MAX` (24). Each is
+  `{id, kind, label, question?}` plus, for an image, `{width, height, bytes, sha256}` (never a URL or a
+  path: the phone fetches the bytes through the host) and, for a live page, `url` only when it is a plain
+  reference (`signalAskLinkUrl` unchanged, at most `TOPICS_URL_MAX`) whose host is not the Mac's loopback
+  (`isLoopbackHost`: `localhost` on the phone is the phone). A page with no `url` is shown as "Live page on
+  the Mac". `question` names the open question it belongs to. Over `TOPICS_DETAIL_BYTES` the oldest
+  visuals go after the oldest history and decisions, before references.
+- **Rollout.** `links`, `references` and `visuals` are optional on the wire, so a new host reads an older
   daemon. An older host's strict schema rejects a newer daemon's detail that carries them: deploy
   the daemon and the Remote host together, then refresh the browser.
 
@@ -107,6 +118,14 @@ the topic (`helm topic show`) and the closed Signals ask.
     `answer`, same guards and error mapping as the answer; `stale` = the topic moved meanwhile).
   - `POST /v1/topics/:slug/write {text, as, hostEpoch}` → `RemoteTopicResponse` (grant `answer`, same
     guards and error mapping; the line and character rules are checked before the daemon).
+  - `GET /v1/topics/:slug/visuals/:id/image` → an image visual's bytes (grant `read`, re-authenticated
+    after the daemon read). `RemoteTopics.visualImage` reads at most `TOPICS_IMAGE_BYTES` (10 MB) within
+    `TOPICS_IMAGE_TIMEOUT_MS`, at most `TOPICS_IMAGE_CONCURRENCY` (3) bodies at once (more wait, a bounded
+    queue, then `unavailable`). The host checks the bytes again (`sniffRemoteTopicImage`: PNG/JPEG/WebP magic
+    and header, at most `TOPICS_IMAGE_PIXELS` = 40 MP for the phone's decoder; the daemon's declared type
+    must agree) and serves the type the bytes say, `no-store`, `nosniff`, `Content-Security-Policy:
+    default-src 'none'; sandbox`, `Cross-Origin-Resource-Policy: same-origin`. A failed check is 503
+    `unavailable`, a missing image 404; bytes are never logged. Reads are never `unknown`.
 - Errors: daemon 409 → `409 {error:'stale'}` (the question is no longer open for Jakub), 404 →
   `404 {error:'not_found'}`, daemon down or capability missing → `503 {error:'unavailable'}`, an
   answer whose response never came or could not be read → `504 {error:'unknown'}` (it may have
@@ -114,7 +133,7 @@ the topic (`helm topic show`) and the closed Signals ask.
 
 ## Phone UI
 
-Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Code: `app/src/renderer/remote/RemoteTopics.tsx` (view), `topics-controller.ts` (reads and answers), `transport.ts` (`topics`, `topic`, `answerTopic`, the `X-Helm-Topics` negotiation and byte caps).
+Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Code: `app/src/renderer/remote/RemoteTopics.tsx` (view), `RemoteTopicVisuals.tsx` (visuals and the viewer), `topics-controller.ts` (reads, answers, image URLs), `transport.ts` (`topics`, `topic`, `answerTopic`, `topicVisualImage`, the `X-Helm-Topics` negotiation and byte caps).
 
 - **Destination.** Topics is the first drawer item and the screen Remote opens on (Jakub 2026-12-09; Signals second, then Sessions and Usage), shown only while the host negotiates Topics (an older host, a 404 or a device without a read grant has none). It adds no navigation count: questions for Jakub already show in Signals.
 - **Reads.** `RemoteTopicsController` reads the list once to learn whether the host has Topics, then every 5 s only while the destination is shown and the page is visible. Reads never overlap and are fenced by a generation. An open topic's page is read when it opens and again when the list's `updatedAt` or `observedAt` moves. 401/403 end access; a failed read keeps the last list with a stale note.
@@ -122,13 +141,15 @@ Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Cod
 - **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, For you (with Answer, each question's references under it as new-tab links), References (its own section after For you, design §9 ruling 132), Waiting on others, Live (pull requests; a worktree whose agent waits for Jakub shows that agent's last message as Markdown and Open Okena, or `The agent is waiting for you: open its terminal.`), Decisions. Topic text (state, Next, questions, answers, decisions, history) is Markdown through the shared safe renderer: no raw HTML or images, links only credential-free http(s) and plain `mailto:`, opened as new-tab anchors with `noopener noreferrer`; a long state folds to eight lines with Show all (design §3.31 Text, §9 ruling 129). The wire is unchanged: the host still sends the text as written (line breaks kept), the browser renders it. History: hidden on load behind one quiet 44px `› History N` row closing the page (design §3.31, §9 ruling 141), then the desktop's filters, grouped by day.
 - **Status.** Close topic / Pause / Resume / Reopen under the whose-move line (design §3.31 Status actions, §9 ruling 134): one change per topic at a time, sent with the status on screen; a refusal says `Not changed …`, an unreadable response `Not confirmed …` (never sent again; OK clears it and re-reads). Closed topics fold under `N closed` after the areas (§9 ruling 135). Read-only devices get no actions.
 - **What should happen** (design §3.31, §9 ruling 143). Under Next / Waiting on, Jakub's own field: Send records his note, Save as decision his decision. One write per topic at a time, admitted synchronously; text the daemon would cut is refused with the reason before sending; the draft stays in the controller per topic until the text that went is recorded (an edit made while sending stays). A not-confirmed write shows `Not confirmed …` and is never sent again by itself; `Checked` clears it and re-reads the topic. Read-only devices get no field.
+- **Visuals** (D47, open: `grid` or `strip` in `topic-visuals-layout.ts`, Proposals / D47 Topic visuals / Phone). The topic's own visuals in a `Visuals` section after For you: images as thumbnails (a two-column grid, or one scroll-snap strip), live pages as 44px link rows (new tab, `noopener noreferrer`; a page with no `url` is a dim `Live page on the Mac`). A question's visuals sit under its text as small thumbnails and link rows; one tied to a question the page does not show belongs to the topic. A tap opens a native modal `<dialog>` full screen (swipe or arrows step, wrapping; Escape or Close leaves and focus returns to the thumbnail; no history entry). An `<img>` cannot send the negotiated header or the development bearer, so `transport.topicVisualImage` fetches the bytes (`X-Helm-Topics`, actual-byte cap, the type the bytes say, the length the page said and, where the browser can hash (a secure context), its sha256), and `RemoteTopicsController` keeps them as `blob:` URLs in memory for the open topic only, keyed slug + id + sha256: at most three reads at once, a failure waits for an explicit Retry, every URL is revoked when its image leaves the page, the topic closes, access ends or the controller disconnects. Never Cache Storage, the service worker or storage.
 - **Answers.** Admitted synchronously, one per question; empty or over `TOPIC_LIMITS.answer` is refused before sending. Stale refusals re-read the page. An unknown outcome shows `Not confirmed` and is never sent again by itself; once Jakub has checked, `Answer again` clears it and re-reads the topic. Read-only devices get no Answer.
-- **Proof.** `tests/remote-topics-controller.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts`, stories **Views / Helm Remote / Topics**. Fixture proof, not a physical phone.
+- **Proof.** `tests/remote-topics-controller.test.ts`, `tests/remote-topics.test.ts` (host image route), `tests/topics-remote-projection.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts` (its `visuals` option draws stand-in screenshots on a canvas), stories **Views / Helm Remote / Topics** (Visuals, VisualsFailed). Fixture proof, not a physical phone.
 
 ## Not covered (v1)
 
 - Every topic write except answering a question for Jakub.
 - Done topics (the list serves not-done ones only).
 - Opening docs, meetings, branches or tasks from the phone; only pull request URLs are served.
+- Live pages inline on the phone (they are links only), hidden visuals, attaching or hiding visuals from the phone.
 - Push notifications.
 - Physical-phone certification: browser stories and tests only.
