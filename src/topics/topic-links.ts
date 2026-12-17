@@ -90,18 +90,25 @@ const LINK_TEXT = /helm:\/\/topic\/[^\s()<>[\]{}"'`]+/g
 const LINK_TRAILING = /[.,;:!?]+$/
 /** `JVS·16` (any code: the separator is Helm's own), or `JVS-16` for a code Helm knows. */
 const ID_TEXT = /(?<![\p{L}\p{N}_/·.-])([A-Z]{1,5})([·-])([1-9]\d{0,8})(?![\p{L}\p{N}_]|[·.-]\p{N})/gu
-/** `Q205`: a capital Q and at least two digits (`Q1`…`Q4` are quarters, not questions). */
-const QUESTION_TEXT = /(?<![\p{L}\p{N}_/·.#-])Q([1-9]\d{1,8})(?![\p{L}\p{N}_]|[·.-]\p{N})/gu
+/**
+ * `Q205`: a capital Q and at least two digits (`Q1`…`Q4` are quarters, not questions). After a hyphen only in a
+ * range of questions (`Q205-Q207`).
+ */
+const QUESTION_TEXT = /(?<![\p{L}\p{N}_/·.#])(?<!(?<!Q\d+)-)Q([1-9]\d{1,8})(?![\p{L}\p{N}_]|[·.-]\p{N})/gu
+/** Longer than any link: not read at all (bounds the trailing-punctuation trim on a crafted line). */
+const LINK_TEXT_MAX = TOPIC_LINK_MAX * 4
 
 /**
  * Pure: the topic links in a line of terminal text, left to right, never overlapping: `helm://topic/…` URLs,
  * `Q205`, and topic ids. A topic id written with `·` always counts (only Helm prints it); written as `JVS-16`
- * it counts only when `knownCode` says the code is a topic area's (else `UTF-8` would be a link).
+ * it counts only when `knownCode` says the code is a topic area's (else `UTF-8` would be a link) and it has at least
+ * two letters.
  */
 export function findTopicLinkText(text: string, knownCode?: (code: string) => boolean): TopicLinkTextMatch[] {
 	const found: TopicLinkTextMatch[] = []
 	const taken = (start: number, end: number) => found.some(match => start < match.end && match.start < end)
 	for (const match of text.matchAll(LINK_TEXT)) {
+		if (match[0].length > LINK_TEXT_MAX) continue
 		const raw = match[0].replace(LINK_TRAILING, '')
 		const target = parseTopicLink(raw)
 		const start = match.index ?? 0
@@ -119,7 +126,8 @@ export function findTopicLinkText(text: string, knownCode?: (code: string) => bo
 		const end = start + match[0].length
 		const [, code = '', separator, seq = ''] = match
 		if (code === 'Q' || taken(start, end)) continue
-		if (separator !== TOPIC_ID_SEPARATOR && !knownCode?.(code)) continue
+		// `JVS-16` only for a known code of two letters or more (`T` is the code of a topic with no area: `T-800`).
+		if (separator !== TOPIC_ID_SEPARATOR && (code.length < 2 || !knownCode?.(code))) continue
 		const id = parseTopicIdLabel(`${code}${TOPIC_ID_SEPARATOR}${seq}`)
 		if (id) found.push({ start, end, target: { topic: `${id.code}${TOPIC_ID_SEPARATOR}${id.seq}`, question: null } })
 	}

@@ -77,6 +77,19 @@ export function topicLinkProvider(
 	}
 }
 
+/**
+ * An OSC 8 sequence's data (`params;uri`) that Helm drops before xterm sees it: a hyperlink Helm would not open.
+ * Topic links need xterm's `allowNonHttpProtocols`, which also makes `file:`, `vscode:`, `ssh:`… (eza, rg and delta
+ * print them) look clickable while ⌘-click does nothing, and their range would hide a web or topic link written in
+ * the same cells. Dropped, the label stays plain text, exactly as before topic links. The closing `8;;` passes.
+ */
+export function dropForeignOscLink(data: string): boolean {
+	const at = data.indexOf(';')
+	if (at < 0) return false
+	const uri = data.slice(at + 1)
+	return uri !== '' && terminalLinkKind(uri) === null
+}
+
 /** An OSC 8 hyperlink's target: a topic link, a web link (`http:`/`https:`), or nothing Helm opens. */
 export function terminalLinkKind(uri: string): { topic: TopicLinkTarget } | { web: string } | null {
 	const topic = parseTopicLink(uri)

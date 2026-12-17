@@ -16,7 +16,7 @@ Odkaz na téma je `helm://topic/<slug>`, na otázku `helm://topic/<slug>/q/<čí
 
 - V chatu v Helm terminálu stačí holé `Q205` nebo `JVS·16`: Helm je pozná a ⌘-klik je otevře (`JVS-16` s pomlčkou jen pro existující kód oblasti; `Q` + aspoň dvě číslice, `Q1`–`Q4` jsou kvartály).
 - Chceš-li odkaz i mimo Helm terminál, piš Markdown: `[Q205](helm://topic/jvs-dodatky-flow/q/205)`. Claude Code ho vykreslí jako `Q205 (helm://topic/jvs-dodatky-flow/q/205)` (ne-http odkazy nedává jako OSC 8 hyperlink); v Helm terminálu jde kliknout obojí.
-- Odkaz mimo terminál (prohlížeč, `open helm://…`) jde přes macOS do běžícího Helmu.
+- Klikací je jen v Helm terminálu a z macOS (`open helm://…` jde do běžícího Helmu). V Okena terminálu, v textu tématu, v Signals a na telefonu `helm://` klikací není (tam se otevírají jen http(s) odkazy), takže do `helm topic ask --link` ho nedávej; v textu tématu stačí `Q205`, Jakub ho najde přes ⌘K.
 
 ## Kdy
 

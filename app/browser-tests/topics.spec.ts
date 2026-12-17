@@ -727,6 +727,13 @@ test('topic links: Q102, HELM·2, HELM-5 and helm://topic/… in a terminal (tex
 	await commandClick(page, point)
 	await expect(view.page.locator('h2')).toHaveText('Jak vznikají témata (Topics)')
 
+	await closePage()
+
+	// An OSC 8 link of a scheme Helm does not open (eza, rg print file://) is no link: Q102 under it still is.
+	point = await writeFirstRow(page, '\x1b]8;;file:///tmp/report.md\x1b\\Q102 report\x1b]8;;\x1b\\', 'Q102 report')
+	await commandClick(page, point)
+	await expect(view.page.locator('h2')).toHaveText('Údržba & Servis')
+
 	// From outside Helm (main's open-url): an unknown topic or question says so at the top of the list.
 	await page.evaluate(() => window.__openTopicLink?.('helm://topic/nope'))
 	await expect(view.page).toHaveCount(0)

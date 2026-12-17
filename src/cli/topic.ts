@@ -23,7 +23,7 @@ import {
 	snoozeDay,
 } from '../topics/contract.js'
 import { parseQuestionIdLabel, questionIdLabel, topicIdLabel } from '../topics/topic-id.js'
-import { topicLink } from '../topics/topic-links.js'
+import { parseTopicLink, topicLink } from '../topics/topic-links.js'
 import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
@@ -656,9 +656,11 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 				)
 				// The topic as live events name it (its slug), also when it was asked by id (HELM·7).
 				const topicSlug = await questionTopic(questionIdLabel(question)).catch(() => slug)
+				// Left out when the lookup failed and the topic was given as `#12`: no link Helm can open.
+				const link = topicLink(topicSlug, question.id)
 				await print(question, [
 					`Question ${questionIdLabel(question)} open in ${topicSlug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
-					`Link: ${topicLink(topicSlug, question.id)}`,
+					...(parseTopicLink(link) ? [`Link: ${link}`] : []),
 					question.terminal
 						? `The answer will be typed into Okena terminal ${question.terminal}.`
 						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${topicSlug} --question ${question.id}`,

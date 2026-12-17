@@ -10,7 +10,7 @@ import { findTopicLinkText, parseTopicLink, topicLink, topicLinkLabel } from '..
 
 // The app is CommonJS under tsx: its runtime exports arrive on the default object.
 const { parseHelmDestination, parseHelmTopicDestination } = protocolModule
-const { cellText, terminalLinkKind, topicLinkProvider } = terminalTopicLinksModule
+const { cellText, dropForeignOscLink, terminalLinkKind, topicLinkProvider } = terminalTopicLinksModule
 const { resolveTopicLink } = topicLinkModule
 
 type FindResult = import('../app/src/shared-helm.ts').TopicFindResult
@@ -95,14 +95,32 @@ test('terminal text: bare ids that are not topic links stay text', () => {
 		[['HELM-7', { topic: 'HELM·7', question: null }]],
 	)
 	assert.deepEqual(text('HELM-7'), [])
+	// One letter is too little for the hyphen form: `T` (a topic with no area) would make `T-800` a link.
+	assert.deepEqual(
+		text('T-800, T·3', code => code === 'T'),
+		[['T·3', { topic: 'T·3', question: null }]],
+	)
 	// `·` is Helm's own separator: any code counts; never inside a longer token.
 	assert.deepEqual(text('ABC·3 xABC·3 ABC·3·4'), [['ABC·3', { topic: 'ABC·3', question: null }]])
 	// A broken URL is not a link (and its parts are not either).
 	assert.deepEqual(text('helm://topic/a/b/c'), [])
 })
 
+test('terminal text: a range of questions links both ends; a crafted long URL is not read', () => {
+	assert.deepEqual(text('Q205-Q207 a Q208–Q209'), [
+		['Q205', { topic: null, question: 205 }],
+		['Q207', { topic: null, question: 207 }],
+		['Q208', { topic: null, question: 208 }],
+		['Q209', { topic: null, question: 209 }],
+	])
+	assert.deepEqual(text('x-Q205'), [])
+	const started = performance.now()
+	assert.deepEqual(text(`helm://topic/${'.'.repeat(20_000)}x`), [])
+	assert.ok(performance.now() - started < 100)
+})
+
 test('terminal text: links never overlap and come left to right', () => {
-	const found = findTopicLinkText('helm://topic/jvs-16/q/205 Q205 JVS·16', () => true)
+	const found = findTopicLinkText('helm://topic/jvs-16/q/205 Q205 JVS·16')
 	assert.deepEqual(
 		found.map(match => [match.start, match.end]),
 		[
@@ -173,6 +191,14 @@ test('OSC 8 links: helm://topic/… opens inside Helm, http(s) in the browser, n
 	assert.deepEqual(terminalLinkKind('https://example.com/x'), { web: 'https://example.com/x' })
 	for (const uri of ['helm://item/abc', 'file:///etc/passwd', 'javascript:alert(1)', 'vscode://x', 'not a url'])
 		assert.equal(terminalLinkKind(uri), null, uri)
+	// Those are dropped before xterm makes them links (they would look clickable and hide a link in the same cells).
+	assert.equal(dropForeignOscLink(';file:///Users/x/report.md'), true)
+	assert.equal(dropForeignOscLink('id=1;vscode://file/x'), true)
+	assert.equal(dropForeignOscLink(';helm://topic/udrzba'), false)
+	assert.equal(dropForeignOscLink('id=2;https://example.com/'), false)
+	// The closing `8;;` and anything malformed go to xterm as before.
+	assert.equal(dropForeignOscLink(';'), false)
+	assert.equal(dropForeignOscLink(''), false)
 })
 
 /** The daemon's search, as the column calls it. */
@@ -197,38 +223,50 @@ test('a link resolves through the search: a topic by its id or slug exactly, a q
 		calls,
 	)
 	const listed = () => true
-	assert.deepEqual(await resolveTopicLink(find, { topic: 'JVS·16', question: null }, listed), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: 'JVS·16', question: null }), {
 		slug: 'jvs-dodatky',
 		question: null,
 	})
 	// The question's number decides its topic (numbers are unique across topics), whatever topic the link names.
-	assert.deepEqual(await resolveTopicLink(find, { topic: 'other-topic', question: 205 }, listed), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: 'other-topic', question: 205 }), {
 		slug: 'jvs-dodatky',
 		question: 205,
 	})
-	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 205 }, listed), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 205 }), {
 		slug: 'jvs-dodatky',
 		question: 205,
 	})
-	assert.deepEqual(await resolveTopicLink(find, { topic: 'dodatky', question: null }, listed), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: 'dodatky', question: null }), {
 		problem: 'Topic “dodatky” not found.',
 	})
 	assert.deepEqual(calls, ['JVS·16', 'Q205', 'Q205', 'dodatky'])
 })
 
+test('a topic link prefers the topic whose slug it names (the search also matches udrzba-2 to udrzba2)', async () => {
+	const find = finder({
+		'udrzba-2': [
+			{ slug: 'udrzba2', field: 'id', question: null },
+			{ slug: 'udrzba-2', field: 'id', question: null },
+		],
+	})
+	assert.deepEqual(await resolveTopicLink(find, { topic: 'udrzba-2', question: null }), {
+		slug: 'udrzba-2',
+		question: null,
+	})
+})
+
 test('a link that names nothing known says so plainly', async () => {
 	const find = finder({ Q9: [{ slug: 'x', field: 'question-id', question: question(9) }] })
-	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 404 }, () => true), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 404 }), {
 		problem: 'Question Q404 not found.',
 	})
-	assert.deepEqual(await resolveTopicLink(find, { topic: 'nope', question: null }, () => true), {
+	assert.deepEqual(await resolveTopicLink(find, { topic: 'nope', question: null }), {
 		problem: 'Topic “nope” not found.',
 	})
-	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 9 }, () => false), {
-		problem: 'Topic x is not in the list yet. Try again in a moment.',
-	})
+	// A topic the column has not polled yet still resolves: the page opens when the next poll lists it.
+	assert.deepEqual(await resolveTopicLink(find, { topic: null, question: 9 }), { slug: 'x', question: 9 })
 	const failing = async () => ({ error: 'Daemon unreachable' })
-	assert.deepEqual(await resolveTopicLink(failing, { topic: null, question: 9 }, () => true), {
+	assert.deepEqual(await resolveTopicLink(failing, { topic: null, question: 9 }), {
 		problem: 'Could not open Q9: Daemon unreachable.',
 	})
 })

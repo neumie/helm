@@ -55,7 +55,12 @@ import {
 	shouldMarkTerminalCompletion,
 } from './terminal-progress'
 import { TerminalSnapshotModesAddon } from './terminal-snapshot-modes'
-import { type TerminalTopicLinks, terminalLinkKind, topicLinkProvider } from './terminal-topic-links'
+import {
+	type TerminalTopicLinks,
+	dropForeignOscLink,
+	terminalLinkKind,
+	topicLinkProvider,
+} from './terminal-topic-links'
 import { alternateViewportIsBlank } from './terminal-viewport'
 import { showToast } from './toast'
 
@@ -3475,7 +3480,9 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		term.loadAddon(new WebLinksAddon(openTerminalLink))
 		// `Q205`, `JVS·16` and helm://topic/… as text (Claude Code prints Markdown helm:// links as text).
 		const topicLinks = options.topicLinks
-		if (topicLinks)
+		if (topicLinks) {
+			// OSC 8 links Helm would not open never become links (`allowNonHttpProtocols` admits every scheme).
+			term.parser.registerOscHandler(8, dropForeignOscLink)
 			term.registerLinkProvider(
 				topicLinkProvider(term, topicLinks, (event, target) => {
 					if (!shouldOpenTerminalLink(event)) return
@@ -3483,6 +3490,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 					topicLinks.open(target)
 				}),
 			)
+		}
 
 		const holder = document.createElement('div')
 		holder.className = 'term-holder'

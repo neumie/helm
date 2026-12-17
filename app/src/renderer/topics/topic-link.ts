@@ -15,12 +15,12 @@ function named(target: TopicLinkTarget): string {
 /**
  * Resolves a link: a question (`Q205`, also with its topic) by its number, which is unique across every topic, so a
  * question link opens the topic that holds the question even when the link names another; a topic by its slug or
- * readable id, exactly. `listed` says whether the column lists a slug (closed topics included).
+ * readable id, exactly: a hit whose slug is the link's own first (the search also matches `udrzba-2` to `udrzba2`).
+ * The column may not list the topic yet (a topic made since its last poll): it opens once the next poll has it.
  */
 export async function resolveTopicLink(
 	find: (query: string) => Promise<HelmResult<TopicFindResult>>,
 	target: TopicLinkTarget,
-	listed: (slug: string) => boolean,
 ): Promise<TopicLinkResolution> {
 	const question = target.question
 	const query = question !== null ? `Q${question}` : (target.topic ?? '')
@@ -30,9 +30,9 @@ export async function resolveTopicLink(
 	const hit =
 		question !== null
 			? result.data.hits.find(item => item.field === 'question-id' && item.question?.id === question)
-			: result.data.hits.find(item => item.field === 'id')
+			: (result.data.hits.find(item => item.field === 'id' && item.slug === target.topic) ??
+				result.data.hits.find(item => item.field === 'id'))
 	if (!hit)
 		return { problem: question !== null ? `Question Q${question} not found.` : `Topic ${named(target)} not found.` }
-	if (!listed(hit.slug)) return { problem: `Topic ${hit.slug} is not in the list yet. Try again in a moment.` }
 	return { slug: hit.slug, question }
 }

@@ -1002,26 +1002,26 @@ export function TopicsColumn({
 	}, [registerSearch, focusSearch])
 	const current = searching && results?.query === query.trim()
 	const hits = current ? (results?.hits ?? null) : searching ? (results?.hits ?? null) : null
+	// Enter before the daemon answered for what is typed now waits for that answer: the list still showing
+	// belongs to the previous text, and its first hit may be another topic.
+	const [enterFor, setEnterFor] = useState<string | null>(null)
 	// A topic link that could not be opened (unknown topic or question): said at the top of the list.
 	const [linkProblem, setLinkProblem] = useState<string | null>(null)
+	// Only the latest link counts, and Jakub's own navigation (a tile, a hit, typing) supersedes a link still resolving.
+	const linkTicket = useRef(0)
 	const openHit = useCallback((hit: TopicFindHit) => {
+		linkTicket.current++
 		setLinkProblem(null)
 		setFound(hit.question ? { slug: hit.slug, question: hit.question.id } : null)
 		setOpen(hit.slug)
 	}, [])
 	// A link (helm://topic/…, `Q205` or `JVS·16` in a terminal): the topic page at the question, like a search hit.
-	// Only the latest link counts; the list is read through a ref so a link never waits for a re-render.
-	const listedRef = useRef(topics)
-	listedRef.current = topics
-	const linkTicket = useRef(0)
+	// A topic the column does not list yet (made since the last poll) opens when the next poll brings it.
 	const openLink = useCallback(
 		(target: TopicLinkTarget) => {
 			const ticket = ++linkTicket.current
-			void resolveTopicLink(
-				query => service.find(query),
-				target,
-				slug => listedRef.current.some(topic => topic.slug === slug),
-			).then(result => {
+			setEnterFor(null)
+			void resolveTopicLink(query => service.find(query), target).then(result => {
 				if (ticket !== linkTicket.current) return
 				if ('problem' in result) {
 					setOpen(null)
@@ -1040,9 +1040,6 @@ export function TopicsColumn({
 		registerOpenLink?.(openLink)
 		return () => registerOpenLink?.(null)
 	}, [registerOpenLink, openLink])
-	// Enter before the daemon answered for what is typed now waits for that answer: the list still showing
-	// belongs to the previous text, and its first hit may be another topic.
-	const [enterFor, setEnterFor] = useState<string | null>(null)
 	useEffect(() => {
 		if (enterFor === null) return
 		if (enterFor !== query.trim() || searchProblem) {
@@ -1094,6 +1091,7 @@ export function TopicsColumn({
 				id={topicIdLabel(topic)}
 				selected={open === topic.slug}
 				onOpen={() => {
+					linkTicket.current++
 					setFound(null)
 					setLinkProblem(null)
 					setOpen(current => (current === topic.slug ? null : topic.slug))
@@ -1193,6 +1191,7 @@ export function TopicsColumn({
 				spellCheck={false}
 				autoComplete="off"
 				onChange={event => {
+					linkTicket.current++
 					setLinkProblem(null)
 					setQuery(event.target.value)
 				}}
