@@ -97,6 +97,9 @@ test('CLI and routes: add, set, ask, decide, link, log, ls, show', async () => {
 		r = await cli(['show', 'udrzba'])
 		assert.equal(r.code, 0, r.err)
 		assert.match(r.out, /OPEN QUESTIONS\n {2}Q1 \[others\] spec Q1: Název 4\. stavu\?/)
+		// Clickable links (helm://topic/…): the topic's, and each open question's under it.
+		assert.match(r.out, /^link: helm:\/\/topic\/udrzba$/m)
+		assert.match(r.out, /Název 4\. stavu\?\n {6}link: helm:\/\/topic\/udrzba\/q\/1\n/)
 		assert.match(r.out, /DECISIONS\n {2}2026-12-04 {2}Notifikace pryč z MVP \(call\)/)
 		assert.match(r.out, /#1 branch {2}\*udrzba\* \(worktrees\)/)
 		assert.match(r.out, /meeting\s+Call s JVS · agent/)
@@ -198,6 +201,7 @@ test('a question for Jakub shows in Signals; his reply there answers it and clos
 		const r = await cli(['ask', 'udrzba', 'Žlutá v semaforu?', '--source', 'P6', '--by', 'dispatcher'])
 		assert.equal(r.code, 0, r.err)
 		assert.match(r.out, /Question Q1 open in udrzba \(Signals #\d+\)/)
+		assert.match(r.out, /^Link: helm:\/\/topic\/udrzba\/q\/1$/m)
 		const ask = db.signals.getAskByKey(topicQuestionAskKey('udrzba', 1))
 		assert.ok(ask)
 		assert.equal(ask.topic, 'udrzba')

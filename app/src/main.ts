@@ -46,7 +46,7 @@ import { ProfileSwitchCoordinator } from './profile-switch'
 import { parseProfileSwitchAttestationLaunch } from './profile-switch-attestation'
 import { reloadOrCreateProfileWindow } from './profile-window-load'
 import { AppProfileStore } from './profiles'
-import { parseHelmDestination } from './protocol'
+import { parseHelmDestination, parseHelmTopicDestination } from './protocol'
 import type { HelmItemDestination } from './protocol'
 import { encodePtyInput } from './pty-input'
 import { RemotePairingController, requireRemotePairingSender } from './remote-pairing'
@@ -586,6 +586,36 @@ async function routeDestination(destination: HelmItemDestination): Promise<void>
 	deliverOpenItem(destination.itemId)
 }
 
+/**
+ * A topic link (helm://topic/<ref>[/q/<n>]) that arrived before the renderer could take it; delivered on load.
+ * Topics are global, so it never waits for or causes a profile switch. Only the latest one is kept.
+ */
+let pendingOpenTopic: string | null = null
+
+function deliverOpenTopic(url: string): void {
+	pendingOpenTopic = url
+	const win = mainWindow
+	if (!win || win.isDestroyed()) {
+		if (app.isReady() && BaseWindow.getAllWindows().length === 0) createWindow()
+		return
+	}
+	if (win.isMinimized()) win.restore()
+	win.show()
+	win.focus()
+	if (!win.webContents.isLoading()) flushPendingOpenTopic(win)
+}
+
+function flushPendingOpenTopic(win: BrowserWindow): void {
+	const url = pendingOpenTopic
+	if (url === null || win.isDestroyed()) return
+	try {
+		win.webContents.send('nav:open-topic', url)
+		if (pendingOpenTopic === url) pendingOpenTopic = null
+	} catch (error) {
+		console.warn('[helm] Could not deliver a topic link; retaining it for the next renderer load:', error)
+	}
+}
+
 function enqueueDestination(destination: HelmItemDestination): void {
 	deepLinkDelivery = deepLinkDelivery
 		.catch(error => console.warn('[helm] previous deep-link delivery failed:', error))
@@ -598,6 +628,11 @@ app.on('open-url', (event, url) => {
 	// LaunchServices hands it belongs to the operator's Helm.
 	if (sideBySideLaunch) {
 		console.warn('[helm] open-url ignored: side-by-side instance')
+		return
+	}
+	// A topic link opens the topic in the Topics column (the renderer re-parses the URL itself).
+	if (parseHelmTopicDestination(url)) {
+		deliverOpenTopic(url)
 		return
 	}
 	const destination = parseHelmDestination(url)
@@ -1277,6 +1312,7 @@ function createWindow(): BrowserWindow {
 	// A helm:// deep link may land before the renderer is up (cold start).
 	win.webContents.on('did-finish-load', () => {
 		flushPendingOpenItem(win, rendererProfileEpoch)
+		flushPendingOpenTopic(win)
 		if (!profileSwitchAttestationMode) {
 			restoreScheduledAdoptions(sessionProfileToken())
 			warmTerminals.ensure()

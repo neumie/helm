@@ -465,6 +465,10 @@ const api: HelmApi = {
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),
+		onOpenTopic: listener =>
+			subscribe<[unknown]>('nav:open-topic', url => {
+				if (typeof url === 'string') listener(url)
+			}),
 		onGo: listener =>
 			subscribe<[string]>('nav:go', direction => {
 				if (direction === 'back' || direction === 'forward') listener(direction)

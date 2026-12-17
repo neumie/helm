@@ -417,9 +417,14 @@ export interface AppearanceApi {
 	setUiScale(scale: number): void
 }
 
-/** helm://item/<id> deep links (main's open-url handler) land here. */
+/** helm://item/<id> and helm://topic/… deep links (main's open-url handler) land here. */
 export interface NavApi {
 	onOpenItem(listener: (itemId: string) => void): () => void
+	/**
+	 * helm://topic/<ref>[/q/<n>] links main received (open-url): the raw URL, which the renderer parses again
+	 * (src/topics/topic-links.ts) before it opens the topic. Absent from an older preload.
+	 */
+	onOpenTopic?(listener: (url: string) => void): () => void
 	/** Back/forward from main: native three-finger swipe, Go menu (cmd+[ / cmd+]),
 	 *  and app-command mouse buttons all normalize to one channel. */
 	onGo(listener: (direction: 'back' | 'forward') => void): () => void

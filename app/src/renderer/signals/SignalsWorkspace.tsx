@@ -5,7 +5,14 @@
 // stories). Never imported by production.
 
 import { useEffect, useMemo, useRef } from 'react'
-import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
+import { parseTopicLink } from '../../../../src/topics/topic-links.js'
+import {
+	type MountedLeftColumn,
+	focusActiveTerminal,
+	memoryLeftColumnMode,
+	mountLeftColumn,
+	mountSignalsShortcut,
+} from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
 import { type TopicsColumnProps, mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
@@ -90,6 +97,8 @@ declare global {
 		__signalsFixture?: SignalsFixture
 		/** Browser tests only: what the Topics column asked for. */
 		__topicsFixture?: TopicsFixture
+		/** Browser tests only: a helm://topic/… link arriving as main's open-url would deliver it. */
+		__openTopicLink?: (url: string) => void
 	}
 }
 
@@ -200,8 +209,19 @@ export function SignalsWorkspace({
 	topics,
 }: SignalsWorkspaceProps) {
 	const fixture = useMemo(() => fixtureFor(flow === 'slack-reply' ? 'slack' : scenario), [scenario, flow])
+	// Terminal topic links go to this story's Topics column (bound once the column mounts), as in production.
+	const topicLinks = useRef<MountedLeftColumn | null>(null)
+	const topicCodes = useRef<() => ReadonlySet<string>>(() => new Set())
 	const options = useMemo<TerminalWorkspaceFixtureOptions>(
-		() => ({ agentDock: { scenario: 'real-case', position: 'bottom', output: 'claude-code' } }),
+		() => ({
+			agentDock: { scenario: 'real-case', position: 'bottom', output: 'claude-code' },
+			// Browser tests write into the terminal (topic links).
+			expose: true,
+			topicLinks: {
+				open: target => topicLinks.current?.openTopicLink(target),
+				knownCode: code => topicCodes.current().has(code),
+			},
+		}),
 		[],
 	)
 	const wrapRef = useRef<HTMLDivElement>(null)
@@ -280,6 +300,16 @@ export function SignalsWorkspace({
 					...(detail !== undefined ? { initialDetail: detail } : {}),
 				}),
 		})
+		if (topicsFixture) {
+			topicLinks.current = column
+			topicCodes.current = () =>
+				new Set((topicsFixture.service.getState().snapshot?.topics ?? []).map(topic => topic.code))
+			// Browser tests only: a helm://topic/… link as main hands it over (open-url), parsed like renderer.ts does.
+			window.__openTopicLink = url => {
+				const target = parseTopicLink(url)
+				if (target) column.openTopicLink(target)
+			}
+		}
 		const disposeShortcut = mountSignalsShortcut({
 			window,
 			platform: 'darwin',
@@ -306,6 +336,10 @@ export function SignalsWorkspace({
 			content?.style.removeProperty('--left-width')
 			if (window.__signalsFixture === fixture) window.__signalsFixture = undefined
 			if (topicsFixture && window.__topicsFixture === topicsFixture) window.__topicsFixture = undefined
+			if (topicLinks.current === column) {
+				topicLinks.current = null
+				window.__openTopicLink = undefined
+			}
 		}
 	}, [options, fixture, flow, terminalPrompt, width, detail, autoAnswer, answerDelay, topics])
 

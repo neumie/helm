@@ -13,7 +13,7 @@ const githubUrl = 'https://github.com/neumie/scoped-secrets'
 test('terminal web links use the restricted external-open bridge instead of window.open', () => {
 	assert.match(
 		renderer,
-		/const openTerminalLink = \(event: MouseEvent, uri: string\) => \{\s*if \(!shouldOpenTerminalLink\(event\)\) return\s*event\.preventDefault\(\)\s*void helm\.external\.open\(uri\)/,
+		/const openTerminalLink = \(event: MouseEvent, uri: string\) => \{\s*if \(!shouldOpenTerminalLink\(event\)\) return\s*const kind = terminalLinkKind\(uri\)\s*if \(!kind\) return\s*event\.preventDefault\(\)\s*if \('topic' in kind\) options\.topicLinks\?\.open\(kind\.topic\)\s*else void helm\.external\.open\(kind\.web\)/,
 	)
 	assert.match(renderer, /term\.loadAddon\(new WebLinksAddon\(openTerminalLink\)\)/)
 	assert.doesNotMatch(renderer, /term\.loadAddon\(new WebLinksAddon\(\)\)/)
@@ -27,7 +27,7 @@ test("OSC 8 hyperlinks use the same handler, never xterm's confirm + window.open
 	// window.open(), which Helm's window-open handler denies: a warning and no browser.
 	assert.match(
 		renderer,
-		/new Terminal\(\{[\s\S]*?linkHandler: \{ activate: openTerminalLink, allowNonHttpProtocols: false \}/,
+		/new Terminal\(\{[\s\S]*?linkHandler: \{ activate: openTerminalLink, allowNonHttpProtocols: options\.topicLinks !== undefined \}/,
 	)
 })
 
