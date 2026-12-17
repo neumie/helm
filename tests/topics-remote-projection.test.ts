@@ -6,6 +6,7 @@ import {
 	TOPICS_EVENTS_MAX,
 	TOPICS_LIST_BYTES,
 	TOPICS_LIST_MAX,
+	TOPICS_LIVE_MAX,
 	TOPICS_QUESTIONS_MAX,
 	TOPICS_VISUALS_MAX,
 	remoteTopicDetailSchema,
@@ -523,4 +524,25 @@ test('visuals: over the byte cap they go after history and decisions, oldest fir
 	assert.ok(Buffer.byteLength(JSON.stringify(projected)) <= TOPICS_DETAIL_BYTES)
 	assert.equal(projected.visuals?.length, TOPICS_VISUALS_MAX, 'history goes first')
 	assert.ok(projected.events.length < TOPICS_EVENTS_MAX)
+})
+
+test('detail: over the byte cap the topic references go first (the page no longer shows them)', () => {
+	const events = Array.from({ length: TOPICS_EVENTS_MAX }, () =>
+		event({ text: 'x'.repeat(TOPIC_LIMITS.eventText - 10) }),
+	)
+	const links = Array.from({ length: 40 }, (_, index) => ({
+		id: index + 1,
+		topicId: 1,
+		kind: 'url' as const,
+		ref: `https://example.com/${'p'.repeat(1500)}/${index}`,
+		label: 'r'.repeat(80),
+		createdAt: minutes(index),
+	}))
+	const projected = projectRemoteTopicDetail(detail(summary(topic()), { events, links }), NOW)
+	assert.ok(projected)
+	assert.ok(Buffer.byteLength(JSON.stringify(projected)) <= TOPICS_DETAIL_BYTES)
+	// Every history entry stays: the references alone made room (before 2026-12-17 history went first).
+	assert.equal(projected.events.length, TOPICS_EVENTS_MAX)
+	assert.ok((projected.references?.length ?? 0) < TOPICS_LIVE_MAX, 'some references were dropped')
+	remoteTopicDetailSchema.parse(projected)
 })

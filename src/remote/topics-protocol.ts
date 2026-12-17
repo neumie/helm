@@ -333,8 +333,9 @@ export const remoteTopicDetailSchema = z
 		/** Sources Helm could not read this time ("Okena", "GitHub"). */
 		unavailable: z.array(line(40)).max(8),
 		/**
-		 * The topic's web references (`helm topic link … url`, a meeting link): shown at the top of the
-		 * page. Optional: older daemons send none.
+		 * The topic's web references (`helm topic link … url`): still sent, but the page no longer renders
+		 * them since Jakub 2026-12-17 (design §9 ruling 132); the first thing dropped over the byte cap.
+		 * Optional: older daemons send none.
 		 */
 		references: z.array(remoteTopicReferenceSchema).max(TOPICS_LIVE_MAX).optional(),
 		/**

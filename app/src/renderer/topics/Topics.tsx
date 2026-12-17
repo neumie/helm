@@ -10,6 +10,7 @@ import {
 	type Ref,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -39,6 +40,7 @@ import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
 import { TopicVisualsContext, useTopicVisuals } from './TopicVisuals'
+import { readDecisionsOpen, writeDecisionsOpen } from './fold-memory'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -62,7 +64,6 @@ import {
 	splitWaiting,
 	tileCounts,
 	timeLabel,
-	topicReferenceItems,
 	topicsByArea,
 	waitingWords,
 } from './model'
@@ -214,6 +215,41 @@ function Heading({ children, count }: { children: ReactNode; count?: number }) {
 		<h3 className="topics-heading">
 			<span>{children}</span>
 			{count === undefined ? null : <span className="topics-heading-count">{count}</span>}
+		</h3>
+	)
+}
+
+/**
+ * A section heading that folds its section (History, §9 ruling 141; Decisions, §9 ruling 136): a quiet dim row,
+ * `› Decisions 16`, the heading as a button with `aria-expanded`, controlling the body region it names.
+ */
+function FoldHeading({
+	title,
+	count,
+	open,
+	controls,
+	onToggle,
+}: {
+	title: string
+	count: number
+	open: boolean
+	controls?: string
+	onToggle(): void
+}) {
+	return (
+		<h3 className="topics-heading">
+			<button
+				type="button"
+				className="topics-fold-entry"
+				aria-expanded={open}
+				aria-controls={controls}
+				onClick={onToggle}
+			>
+				<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+					{GLYPH.chevronRight}
+				</span>
+				<span>{title}</span> <span className="topics-heading-count">{count}</span>
+			</button>
 		</h3>
 	)
 }
@@ -602,6 +638,7 @@ function History({
 	onToggle(): void
 }) {
 	const [filter, setFilter] = useState(0)
+	const bodyId = useId()
 	if (events.length === 0) return null
 	const body = open ? (
 		<>
@@ -623,24 +660,25 @@ function History({
 		</>
 	) : null
 	return (
-		<section className="topics-section topics-history" data-open={open ? 'true' : undefined} aria-label="History">
-			<h3 className="topics-heading">
-				<button
-					type="button"
-					className="topics-history-entry"
-					aria-expanded={open}
-					onClick={() => {
-						onToggle()
-						setFilter(0)
-					}}
-				>
-					<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
-						{GLYPH.chevronRight}
-					</span>
-					<span>History</span> <span className="topics-heading-count">{events.length}</span>
-				</button>
-			</h3>
-			{body}
+		<section
+			className="topics-section topics-history topics-fold"
+			data-open={open ? 'true' : undefined}
+			aria-label="History"
+		>
+			<FoldHeading
+				title="History"
+				count={events.length}
+				open={open}
+				controls={bodyId}
+				onToggle={() => {
+					onToggle()
+					setFilter(0)
+				}}
+			/>
+			{/* Mounted while folded so the heading's aria-controls always names an element; the rows are not. */}
+			<div id={bodyId} hidden={!open}>
+				{body}
+			</div>
 		</section>
 	)
 }
@@ -672,8 +710,19 @@ function TopicPage({
 	const [problem, setProblem] = useState<string | null>(null)
 	const [scrolled, setScrolled] = useState(false)
 	const [historyOpen, setHistoryOpen] = useState(false)
+	// Decisions start folded; an unfolded topic stays so (remembered per topic in localStorage, fold-memory.ts).
+	const [decisionsFold, setDecisionsFold] = useState(() => ({
+		slug: summary.slug,
+		open: readDecisionsOpen(summary.slug),
+	}))
+	const decisionsId = useId()
 	const pageRef = useRef<HTMLElement>(null)
 	const slug = summary.slug
+	const decisionsOpen = decisionsFold.slug === slug ? decisionsFold.open : readDecisionsOpen(slug)
+	const toggleDecisions = () => {
+		writeDecisionsOpen(slug, !decisionsOpen)
+		setDecisionsFold({ slug, open: !decisionsOpen })
+	}
 	const updatedAt = summary.updatedAt
 	const observedAt = summary.live.observedAt
 	const load = useCallback(async () => {
@@ -731,7 +780,8 @@ function TopicPage({
 		await load()
 		return null
 	}
-	// Jakub's own note or decision; the page re-reads so a decision shows under Decisions at once.
+	// Jakub's own note or decision; the page re-reads, so the note joins History and the decision Decisions (its
+	// count; the rows show once he unfolds it: a folded section stays folded, Jakub 2026-12-17).
 	const write = async (text: string, as: TopicWriteAs): Promise<string | null> => {
 		const result = await service.write(slug, text, as)
 		if (result.error !== undefined) return result.error
@@ -748,10 +798,10 @@ function TopicPage({
 	const links = useMemo<TopicLinks>(() => ({ open }), [open])
 	const reveal = useCallback((terminal: TopicWorktreeTerminal) => service.reveal(terminal), [service])
 	// What waits on Jakub and what is live is the page (§9 ruling 136): a section only when it has something. The
-	// topic's references (web links, meetings, vault documents) follow For you, as on the phone.
+	// topic's own links (web links, meetings, vault documents) are not on the page (Jakub 2026-12-17, §9 ruling
+	// 132): a question's links stay under it, branches and pull requests are Live.
 	const forYou = shown ? openQuestions(shown, 'jakub') : []
 	const forOthers = shown ? openQuestions(shown, 'others') : []
-	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
 	// Visuals (§9 ruling 146): a question's sit beside it while it is on the page, the rest are the topic's.
@@ -811,12 +861,6 @@ function TopicPage({
 				/>
 			</Section>
 		) : null
-	const referencesSection =
-		references.length > 0 ? (
-			<Section key="references" title="References" count={references.length}>
-				<TopicReferences items={references} className="topics-references-list" links={links} label="References" />
-			</Section>
-		) : null
 	const othersSection =
 		forOthers.length > 0 ? (
 			<Section key="others" title="Waiting on others" count={forOthers.length}>
@@ -836,34 +880,45 @@ function TopicPage({
 				<LiveList detail={shown} onOpen={open} links={links} onReveal={reveal} />
 			</Section>
 		) : null
+	// Decisions fold like History (§9 ruling 136, Jakub 2026-12-17): the heading with its count, the rows on a click.
 	const decisionsSection =
 		decisions.length > 0 ? (
-			<Section key="decisions" title="Decisions" count={decisions.length}>
-				<ul className="topics-decisions">
-					{decisions.map(decision => (
-						<li key={decision.id} className="topics-decision">
-							<TopicQA
-								question={decision.question ?? ''}
-								label="Decision"
-								mark="✓"
-								footer={decisionMeta(decision, dayLabel(decision.at, now))}
-							>
-								<TopicText text={decision.text} className={MD} links={links} />
-							</TopicQA>
-						</li>
-					))}
-				</ul>
-			</Section>
+			<section
+				key="decisions"
+				className="topics-section topics-fold"
+				data-open={decisionsOpen ? 'true' : undefined}
+				aria-label="Decisions"
+			>
+				<FoldHeading
+					title="Decisions"
+					count={decisions.length}
+					open={decisionsOpen}
+					controls={decisionsId}
+					onToggle={toggleDecisions}
+				/>
+				<div id={decisionsId} hidden={!decisionsOpen}>
+					{decisionsOpen ? (
+						<ul className="topics-decisions">
+							{decisions.map(decision => (
+								<li key={decision.id} className="topics-decision">
+									<TopicQA
+										question={decision.question ?? ''}
+										label="Decision"
+										mark="✓"
+										footer={decisionMeta(decision, dayLabel(decision.at, now))}
+									>
+										<TopicText text={decision.text} className={MD} links={links} />
+									</TopicQA>
+								</li>
+							))}
+						</ul>
+					) : null}
+				</div>
+			</section>
 		) : null
-	const empty = [
-		foundSection,
-		forYouSection,
-		referencesSection,
-		othersSection,
-		liveSection,
-		decisionsSection,
-		visuals.section,
-	].every(section => section === null)
+	const empty = [foundSection, forYouSection, othersSection, liveSection, decisionsSection, visuals.section].every(
+		section => section === null,
+	)
 	return (
 		<section
 			ref={pageRef}
@@ -961,7 +1016,6 @@ function TopicPage({
 							{foundSection}
 							{forYouSection}
 							{visuals.section}
-							{referencesSection}
 							{othersSection}
 							{liveSection}
 							{decisionsSection}

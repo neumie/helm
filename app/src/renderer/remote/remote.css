@@ -2615,21 +2615,16 @@ body.remote-page {
 	color: var(--text-1);
 	overflow-wrap: anywhere;
 }
-/* References (D33 C, §9 ruling 132): a question's `--link`s under its text, the topic's web references
-   in their own section after For you. Each link is a 44px touch row (the
-   link's hit area stretches over the whole row), the label in the accent, the host dim; the whole
-   address is the tooltip. A new tab, no opener/referrer. */
-.remote-topic-references,
+/* References (D33 C, §9 ruling 132): a question's `--link`s under its text (the topic's own links are not on
+   the page, Jakub 2026-12-17). Each link is a 44px touch row (the link's hit area stretches over the whole
+   row), the label in the accent, the host dim; the whole address is the tooltip. A new tab, no
+   opener/referrer. */
 .remote-topic-question-links {
 	min-width: 0;
 	margin: 0;
-	padding: 0;
+	padding: 0 0 0 20px;
 	list-style: none;
 }
-.remote-topic-question-links {
-	padding-left: 20px;
-}
-.remote-topic-references-item,
 .remote-topic-question-links-item {
 	position: relative;
 	display: flex;
@@ -2640,12 +2635,10 @@ body.remote-page {
 	font-size: calc(13px * var(--ui-scale, 1));
 	line-height: 1.4;
 }
-.remote-topic-references-glyph,
 .remote-topic-question-links-glyph {
 	flex: none;
 	color: var(--text-2);
 }
-.remote-topic-references-label,
 .remote-topic-question-links-label {
 	min-width: 0;
 	overflow: hidden;
@@ -2653,19 +2646,16 @@ body.remote-page {
 	white-space: nowrap;
 	color: var(--text-1);
 }
-a.remote-topic-references-label,
 a.remote-topic-question-links-label {
 	color: var(--accent);
 	text-decoration: underline;
 	text-underline-offset: 3px;
 }
-a.remote-topic-references-label::after,
 a.remote-topic-question-links-label::after {
 	content: "";
 	position: absolute;
 	inset: 0;
 }
-.remote-topic-references-detail,
 .remote-topic-question-links-detail {
 	flex: 0 1 auto;
 	min-width: 0;
@@ -2698,9 +2688,10 @@ a.remote-topic-question-links-label::after {
 .remote-topic-history .remote-topic-filters {
 	margin-bottom: 4px;
 }
-/* History (§9 ruling 141): hidden on load. The heading is a quiet 44px dim row, "› History 12", that unfolds
-   every day with the filters in place. */
-.remote-topic-history-entry {
+/* Folded sections: History (§9 ruling 141), hidden on load, and Decisions (§9 ruling 136), folded on load. The
+   heading is a quiet 44px dim row, "› History 12", "› Decisions 16"; History unfolds every day with the filters
+   in place, Decisions its rows. */
+.remote-topic-fold-entry {
 	appearance: none;
 	border: 0;
 	min-height: 44px;
@@ -2716,11 +2707,11 @@ a.remote-topic-question-links-label::after {
 	cursor: pointer;
 	touch-action: manipulation;
 }
-.remote-topic-history-entry[aria-expanded="true"] {
+.remote-topic-fold-entry[aria-expanded="true"] {
 	color: var(--text-1);
 	font-weight: 600;
 }
-.remote-topic-history-entry:focus-visible {
+.remote-topic-fold-entry:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: -2px;
 	border-radius: var(--radius-sm);
@@ -3034,9 +3025,9 @@ a.remote-topic-question-links-label::after {
 }
 
 /* Topic visuals (docs/plans/topics/visuals.md §7; §9 ruling 146): the topic's own images after For you as a
-   two-column grid, a question's as small thumbnails under its text, live pages as 44px link rows like References.
-   A thumbnail is the picture on the well, no frame or card; its label sits under it. A tap opens the full-screen
-   viewer (a native modal dialog). */
+   two-column grid, a question's as small thumbnails under its text, live pages as 44px link rows like a
+   question's links. A thumbnail is the picture on the well, no frame or card; its label sits under it. A tap
+   opens the full-screen viewer (a native modal dialog). */
 .remote-topic-visual-grid,
 .remote-topic-visual-row {
 	margin: 0;

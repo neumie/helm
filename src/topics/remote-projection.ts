@@ -381,14 +381,15 @@ export function projectRemoteTopicDetail(
 	if (okenaUrl && projected.worktrees.some(worktree => worktree.message !== undefined)) projected.okenaUrl = okenaUrl
 	const visuals = projectRemoteTopicVisuals(detail.visuals)
 	if (visuals.length > 0) projected.visuals = visuals
-	// Over the byte cap: the oldest history goes first, then the oldest decisions, then the oldest visuals,
-	// then the topic's last references and the newest questions' references, then the newest questions (open
-	// questions are what the page is for). Each array entry costs its own bytes plus at most one comma.
+	// Over the byte cap: the topic's references go first (still sent, but the page no longer shows them since
+	// Jakub 2026-12-17, design §9 ruling 132), then the oldest history, the oldest decisions, the oldest visuals,
+	// the newest questions' references, then the newest questions (open questions are what the page is for).
+	// Each array entry costs its own bytes plus at most one comma.
 	const budget = TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES
 	let size = bytes(projected)
 	const references = projected.references ?? []
 	const questionLinks = [...projected.questions].reverse().map(question => question.links ?? [])
-	const trimmed = [projected.events, projected.decisions, projected.visuals ?? [], references, ...questionLinks]
+	const trimmed = [references, projected.events, projected.decisions, projected.visuals ?? [], ...questionLinks]
 	for (const list of trimmed as unknown[][]) {
 		while (size > budget && list.length > 0) size -= bytes(list.pop()) + 1
 	}

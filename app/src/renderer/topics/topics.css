@@ -858,8 +858,9 @@
 /* ---------- the topic page (§9 ruling 136: one flat column) ----------
  * One reading measure, centred in the terminal area: a sticky bar with Back and the status actions (a
  * hairline under it once the page scrolls), the header (title 17/24, whose move · area, state, Next and
- * Waiting on), then only the sections that hold something: For you, References, Waiting on others, Live,
- * Decisions, each a rule, its heading and its rows (no cards). History is hidden until asked for (D42). */
+ * Waiting on), then only the sections that hold something: For you, Waiting on others, Live, Decisions, each
+ * a rule, its heading and its rows (no cards). Decisions and History are folded until asked for (§9 ruling
+ * 136, §9 ruling 141). */
 .topics-page {
 	--topic-measure: 760px;
 	container-type: inline-size;
@@ -946,13 +947,14 @@
 	box-shadow: inset 0 1px var(--hairline);
 }
 
-/* History (§9 ruling 141): hidden on load. The section's heading is a quiet dim button, "› History 12", closing
-   the page; it unfolds every day with the filters in place. */
+/* Folded sections: History (§9 ruling 141), hidden on load, and Decisions (§9 ruling 136), folded on load. The
+   section's heading is a quiet dim button, "› History 12", "› Decisions 16"; History unfolds every day with the
+   filters in place, Decisions its rows. */
 .topics-history .topics-timeline > :first-child .topics-day {
 	margin-top: 4px;
 }
 
-.topics-history-entry {
+.topics-fold-entry {
 	display: inline-flex;
 	align-items: baseline;
 	gap: 8px;
@@ -966,42 +968,35 @@
 	cursor: pointer;
 }
 
-.topics-history-entry:hover,
-.topics-history-entry[aria-expanded="true"] {
+.topics-fold-entry:hover,
+.topics-fold-entry[aria-expanded="true"] {
 	color: var(--text-0);
 }
 
-.topics-history-entry:focus-visible {
+.topics-fold-entry:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: -2px;
 }
 
-.topics-history-entry .topics-closed-chevron {
+.topics-fold-entry .topics-closed-chevron {
 	align-self: center;
 }
 
-.topics-history:not([data-open]) .topics-heading {
+.topics-fold:not([data-open]) .topics-heading {
 	margin-bottom: 0;
 }
 
 /* References (D33 C, §9 ruling 132): material to look at before answering. A question's `--link`s sit
-   right under its text; the topic's web links, meetings and vault documents are the first section beside
-   the history, before For you. Links take the accent like links in topic text; a vault path or meeting
-   title is plain text. */
-.topics-references-list,
+   right under its text. The topic's own links are not on the page (Jakub 2026-12-17). Links take the accent
+   like links in topic text. */
 .topics-question-links {
+	grid-column: 2 / 4;
 	min-width: 0;
 	margin: 0;
-	padding: 0;
+	padding: 2px 0;
 	list-style: none;
 }
 
-.topics-question-links {
-	grid-column: 2 / 4;
-	padding: 2px 0;
-}
-
-.topics-references-list-item,
 .topics-question-links-item {
 	display: flex;
 	align-items: baseline;
@@ -1010,19 +1005,13 @@
 	padding: 2px 0;
 }
 
-.topics-references-list-glyph,
 .topics-question-links-glyph {
 	flex: none;
-	width: 16px;
+	width: auto;
 	text-align: center;
 	color: var(--dock-dim, var(--text-2));
 }
 
-.topics-question-links-glyph {
-	width: auto;
-}
-
-.topics-references-list-label,
 .topics-question-links-label {
 	min-width: 0;
 	overflow: hidden;
@@ -1031,21 +1020,18 @@
 	color: var(--text-1);
 }
 
-a.topics-references-list-label,
 a.topics-question-links-label {
 	color: var(--accent-text);
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
 
-a.topics-references-list-label:focus-visible,
 a.topics-question-links-label:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: 2px;
 	border-radius: var(--radius-sm);
 }
 
-.topics-references-list-detail,
 .topics-question-links-detail {
 	flex: 0 1 auto;
 	min-width: 0;

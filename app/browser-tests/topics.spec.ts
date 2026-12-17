@@ -74,18 +74,22 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
 		.toBeGreaterThanOrEqual(0)
 	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
-	// What waits on Jakub and what is live is the page, in this order, then History (§9 ruling 136).
-	await expect(view.page.locator('.topics-section > .topics-heading > span:first-child')).toHaveText([
-		'For you',
-		'References',
-		'Waiting on others',
-		'Live',
-		'Decisions',
-	])
+	// What waits on Jakub and what is live is the page, in this order, then History (§9 ruling 136); no References
+	// section (Jakub 2026-12-17).
+	await expect
+		.poll(() =>
+			view.page
+				.locator('.topics-page-body > .topics-section')
+				.evaluateAll(elements => elements.map(element => element.getAttribute('aria-label'))),
+		)
+		.toEqual(['For you', 'Waiting on others', 'Live', 'Decisions'])
 	await expect(view.page.locator('.topics-section').last()).toHaveAttribute('aria-label', 'History')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
+	// Decisions start folded: the heading with its count, the rows on a click.
+	await expect(view.page.locator('.topics-decision')).toHaveCount(0)
+	await view.page.getByRole('button', { name: 'Decisions 5' }).click()
 	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
 	// A worktree in Okena's Human column reads You, like the tile; Okena's column is its tooltip.
 	const human = view.page.locator('.topics-link[data-kind="worktree"] .topics-link-state').first()
@@ -97,8 +101,13 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 	await expect(history.getByRole('tab')).toHaveCount(0)
 	const entry = history.getByRole('button', { name: 'History 7' })
 	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	// The heading controls its body, mounted (empty, hidden) while folded.
+	const body = history.locator(`[id="${await entry.getAttribute('aria-controls')}"]`)
+	await expect(body).toHaveCount(1)
+	await expect(body).toBeHidden()
 	await entry.click()
 	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	await expect(body).toBeVisible()
 	await expect(history.locator('.topics-event')).toHaveCount(7)
 	await history.getByRole('tab', { name: 'Decisions' }).click()
 	await expect(history.locator('.topics-event')).toHaveCount(1)
@@ -160,6 +169,7 @@ test('Jakub writes what should happen under the state and Next: a note, a decisi
 	await field.fill('Semafor bez nové barvy.')
 	await composer.getByRole('button', { name: 'Save as decision' }).click()
 	await expect(composer.locator('output')).toHaveText('Saved under Decisions as yours.')
+	await view.page.getByRole('button', { name: /^Decisions \d+$/ }).click()
 	await expect(view.page.getByRole('region', { name: 'Decisions' })).toContainText('Semafor bez nové barvy.')
 	const writes = await page.evaluate(() => window.__topicsFixture?.writes.map(write => ({ ...write })))
 	expect(writes).toEqual([
@@ -272,6 +282,10 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 		.click()
 	const history = page.locator('.topics-page .topics-event-text')
 	await expect(history.locator('code').first()).toHaveText('feat/topics')
+	await page
+		.locator('.topics-page')
+		.getByRole('button', { name: /^Decisions \d+$/ })
+		.click()
 	await expect(page.locator('.topics-decision .topic-qa-answer-text strong')).toHaveText('databázi Helmu')
 	const before = page.url()
 	await history.getByRole('link', { name: 'https://github.com/neumie/helm/pull/61' }).click()
@@ -281,21 +295,21 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	expect(page.url()).toBe(before)
 })
 
-test('references: a question shows its links under it; the topic shows References after For you, not in Live', async ({
+test('references: a question shows its links under it; the topic has no References section and its own links are not on the page (Jakub 2026-12-17)', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--topic')
 	await expect(view.page).toBeVisible()
-	// The topic's material: its own section right after For you (§9 ruling 136), web links clickable, documents as text.
-	const side = view.page.locator('.topics-page-body')
-	const references = side.getByRole('list', { name: 'References' })
-	await expect(references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()
-	await expect(references).toContainText('Údržba & Servis – specifikace')
-	await expect(references.getByRole('link', { name: 'Údržba & Servis – specifikace' })).toHaveCount(0)
-	const refs = await references.boundingBox()
-	const forYou = await side.getByRole('region', { name: 'For you' }).boundingBox()
-	expect(refs && forYou && forYou.y + forYou.height <= refs.y + 1).toBe(true)
+	await expect(view.page.getByRole('region', { name: 'For you' })).toBeVisible()
+	// The topic's own links (a Storybook URL, a vault document, a meeting) are shown nowhere on the page.
+	await expect(view.page.getByRole('region', { name: 'References' })).toHaveCount(0)
+	await expect(view.page.getByRole('list', { name: 'References' })).toHaveCount(0)
+	await expect(view.page.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toHaveCount(0)
+	await expect(view.page).not.toContainText('Údržba & Servis – specifikace')
+	await expect(view.page).not.toContainText('Call s JVS 4. 12.')
 	await expect(view.page.locator('.topics-link[data-kind="doc"], .topics-link[data-kind="url"]')).toHaveCount(0)
+	// Live still shows the branches' worktrees.
+	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
 	// A question's references sit right under it in For you; a click goes to main and the page stays.
 	const question = view.page.locator('.topics-question', { hasText: 'Žlutá v semaforu' })
 	const links = question.getByRole('list', { name: 'Links for this question' })
@@ -307,6 +321,67 @@ test('references: a question shows its links under it; the topic shows Reference
 		.toEqual(['https://storybook.crane-rental.example/?path=/story/proposals-p6-semafor--zluta'])
 	expect(page.url()).toBe(before)
 	await page.screenshot({ path: test.info().outputPath('references.png') })
+})
+
+test('Decisions start folded; a click unfolds them; an unfolded topic stays so per topic, across reopening and reload', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	const decisions = view.page.getByRole('region', { name: 'Decisions' })
+	const entry = decisions.getByRole('button', { name: 'Decisions 5' })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await expect(decisions.locator('.topics-decision')).toHaveCount(0)
+	// The button controls the (empty, hidden) body region.
+	const controls = await entry.getAttribute('aria-controls')
+	expect(controls).toBeTruthy()
+	await expect(page.locator(`[id="${controls}"]`)).toBeHidden()
+	await page.screenshot({ path: test.info().outputPath('decisions-folded.png') })
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	await expect(decisions.locator('.topics-decision')).toHaveCount(5)
+	await expect(page.locator(`[id="${controls}"]`)).toBeVisible()
+	await decisions.locator('.topics-decision').last().scrollIntoViewIfNeeded()
+	await page.screenshot({ path: test.info().outputPath('decisions-open.png') })
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('["udrzba"]')
+	// Another topic still starts folded.
+	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
+	await expect(view.page.locator('h2')).toHaveText(/Časová osa/)
+	const other = view.page.getByRole('region', { name: 'Decisions' }).getByRole('button', { name: /^Decisions \d+$/ })
+	await expect(other).toHaveAttribute('aria-expanded', 'false')
+	await expect(view.page.locator('.topics-decision')).toHaveCount(0)
+	// Back to the first: still unfolded, after closing and reopening its page too.
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('button', { name: 'Decisions 5' })).toHaveAttribute('aria-expanded', 'true')
+	await view.page.focus()
+	await page.keyboard.press('Escape')
+	await expect(view.page).toHaveCount(0)
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('button', { name: 'Decisions 5' })).toHaveAttribute('aria-expanded', 'true')
+	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
+	// And after a reload (localStorage).
+	await page.reload()
+	await expect.poll(() => page.evaluate(() => Boolean(window.__topicsFixture))).toBe(true)
+	await page.locator('section.topics .topics-tile[data-slug="udrzba"]').click()
+	const reloaded = page.locator('.topics-page').getByRole('button', { name: 'Decisions 5' })
+	await expect(reloaded).toHaveAttribute('aria-expanded', 'true')
+	await expect(page.locator('.topics-page .topics-decision')).toHaveCount(5)
+	// Folding it again forgets it.
+	await reloaded.click()
+	await expect(page.locator('.topics-page .topics-decision')).toHaveCount(0)
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('[]')
+})
+
+test('a broken Decisions memory never blocks the fold', async ({ page }) => {
+	await page.addInitScript(() => {
+		window.localStorage.setItem('helm.topics.decisionsOpen', '{not json')
+	})
+	const view = await open(page, 'views-topics--topic')
+	const entry = view.page.getByRole('button', { name: /^Decisions \d+$/ })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('["udrzba"]')
 })
 
 test('a tile says whose move in one short word in its title row; the page header names the agent', async ({ page }) => {
@@ -407,6 +482,7 @@ test('a decision with its question reads as labelled Question / Decision rows, w
 }) => {
 	const view = await open(page, 'views-topics--tiles')
 	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
+	await view.page.getByRole('button', { name: /^Decisions \d+$/ }).click()
 	const decisions = view.page.locator('.topics-decision')
 	const first = decisions.first()
 	await expect(first.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
