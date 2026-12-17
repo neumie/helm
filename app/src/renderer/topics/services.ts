@@ -32,7 +32,7 @@ export interface TopicsService {
 	answer(slug: string, questionId: number, text: string): Promise<HelmResult<TopicQuestion>>
 	open(url: string): Promise<HelmResult<true>>
 	/** Close, pause or reopen as Jakub; `from` = the status shown (refused when it moved meanwhile). */
-	setStatus(slug: string, status: TopicStatus, from: TopicStatus): Promise<HelmResult<TopicDetail>>
+	setStatus(slug: string, status: TopicStatus, from: TopicStatus, dropOpen?: number[]): Promise<HelmResult<TopicDetail>>
 	/** Snooze as Jakub: paused until `until` (null = no date); `from` as for setStatus. */
 	snooze(slug: string, until: string | null, from: TopicStatus): Promise<HelmResult<TopicDetail>>
 	/** Jakub writes what should happen: a history note (`topic.note`) or a decision (`topic.decision`). */
@@ -93,7 +93,7 @@ export function createTopicsService(
 		detail: slug => api.detail(slug).catch(failure),
 		answer: (slug, id, text) => api.answer(slug, id, text).catch(failure),
 		open: url => api.open(url).catch(failure),
-		setStatus: (slug, status, from) => api.setStatus(slug, status, from).catch(failure),
+		setStatus: (slug, status, from, dropOpen) => api.setStatus(slug, status, from, dropOpen).catch(failure),
 		snooze: (slug, until, from) => api.snooze(slug, until, from).catch(failure),
 		// A rejected invoke says nothing about whether main sent it: never a plain "not sent".
 		find: query => api.find(query).catch(failure),

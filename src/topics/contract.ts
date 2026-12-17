@@ -734,6 +734,25 @@ const when = z
 	.refine(value => Number.isFinite(Date.parse(value)), 'A date (YYYY-MM-DD or ISO time)')
 	.optional()
 
+/** `dropOpen` of a close: every open question (`true`) or exactly these question ids. */
+export const topicDropOpenSchema = z.union([
+	z.literal(true),
+	z.array(z.number().int().positive()).min(1).max(TOPIC_LIMITS.openQuestions),
+])
+
+/** The reason a question dropped by closing its topic gets when none is given. */
+export const TOPIC_CLOSED_DROP_REASON = 'topic closed'
+
+/**
+ * Body of the 409 refusing to close a topic with open questions: `error` names them (Q12, Q15), and
+ * `openQuestions` gives their ids so a client can offer to drop exactly those.
+ */
+export interface TopicOpenQuestionsRefusal {
+	error: string
+	code: 'open_questions'
+	openQuestions: number[]
+}
+
 export const topicCreateSchema = z
 	.object({
 		slug: z.string().regex(TOPIC_SLUG, 'Slug: lowercase letters, digits and dashes (at most 48)'),
@@ -767,6 +786,14 @@ export const topicUpdateSchema = z
 		 * paused without a date. Only with a paused result; `status: active` or `done` clears it.
 		 */
 		until: z.string().max(40).nullable().optional(),
+		/**
+		 * Closing (`status: done`) with open questions is refused (409, `openQuestions` lists them) unless they go
+		 * too: `true` drops every open question, a list drops exactly those (what the page showed; another open
+		 * question still refuses). Each is dropped like `helm topic drop`, its Signals ask closed with it.
+		 */
+		dropOpen: topicDropOpenSchema.optional(),
+		/** Why the dropped questions went (default `TOPIC_CLOSED_DROP_REASON`). Only with `dropOpen`. */
+		dropReason: line(TOPIC_LIMITS.source).optional(),
 		by,
 	})
 	.strict()

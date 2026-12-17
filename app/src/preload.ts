@@ -470,8 +470,8 @@ const api: HelmApi = {
 		answer: (slug: string, questionId: number, text: string) =>
 			invokeHelm<TopicQuestion>(TOPICS_CHANNELS.answer, slug, questionId, text),
 		open: (url: string) => invokeHelm<true>(TOPICS_CHANNELS.open, url),
-		setStatus: (slug: string, status: TopicStatus, from: TopicStatus) =>
-			invokeHelm<TopicDetail>(TOPICS_CHANNELS.setStatus, slug, status, from),
+		setStatus: (slug: string, status: TopicStatus, from: TopicStatus, dropOpen?: number[]) =>
+			invokeHelm<TopicDetail>(TOPICS_CHANNELS.setStatus, slug, status, from, dropOpen ?? null),
 		snooze: (slug: string, until: string | null, from: TopicStatus) =>
 			invokeHelm<TopicDetail>(TOPICS_CHANNELS.snooze, slug, until, from),
 		write: (slug: string, text: string, as: TopicWriteAs) =>

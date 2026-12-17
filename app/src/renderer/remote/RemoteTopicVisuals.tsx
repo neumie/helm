@@ -1,4 +1,4 @@
-// A topic's visuals on the phone (docs/plans/topics/visuals.md §7, docs/remote/topics-v1.md; §9 ruling 146: a
+// A topic's visuals on the phone (docs/plans/topics/visuals.md §7, docs/remote/topics-v1.md; §9 ruling 147: a
 // two-column thumbnail grid): images agents attached, shown from `blob:` URLs the controller made from bytes the host
 // checked (never a path, never Cache Storage), and live pages, which the phone only links (a page on the Mac's
 // loopback has no link: "Live page on the Mac"). A tap opens an image full screen in a native modal <dialog>

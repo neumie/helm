@@ -8,6 +8,7 @@ import { LIVE_EVENT_JAKUB, type LiveEventKind, authorKey } from '../events/contr
 import type { LiveEventInput, LiveEventStore } from '../events/store.js'
 import { signalAskLinkUrl } from '../signals/contract.js'
 import {
+	TOPIC_CLOSED_DROP_REASON,
 	TOPIC_EVENT_KINDS,
 	TOPIC_IMAGE_TYPES,
 	TOPIC_LIMITS,
@@ -43,7 +44,7 @@ import {
 } from './contract.js'
 import { embeddablePageUrl } from './embed-policy.js'
 import type { TopicSearchQuestion, TopicSearchTopic } from './search.js'
-import { areaCode, parseTopicIdLabel, questionIdLabel, reservedTopicSlug, topicRefs } from './topic-id.js'
+import { areaCode, parseTopicIdLabel, questionIdLabel, reservedTopicSlug, topicIdLabel, topicRefs } from './topic-id.js'
 import { topicKeptLines } from './write-rules.js'
 
 export class TopicNotFoundError extends Error {
@@ -67,12 +68,29 @@ export class TopicConflictError extends Error {
 	}
 }
 
+/**
+ * Closing a topic that still has open questions (and no `dropOpen` covering them): a conflict (409) that
+ * names them, so the closer answers or drops them first, or closes with `dropOpen`.
+ */
+export class TopicOpenQuestionsError extends TopicConflictError {
+	constructor(
+		message: string,
+		readonly openQuestions: number[],
+	) {
+		super(message)
+		this.name = 'TopicOpenQuestionsError'
+	}
+}
+
 export class TopicLimitError extends Error {
 	constructor(message: string) {
 		super(message)
 		this.name = 'TopicLimitError'
 	}
 }
+
+/** Open questions a refused close names one by one (the rest as a count). */
+const OPEN_QUESTIONS_NAMED = 20
 
 /** Who brings a snoozed topic back (history source and live event author). */
 export const TOPIC_WAKER = 'helm'
@@ -473,6 +491,9 @@ export interface TerminalQuestion {
 	askedAt: string
 }
 
+/** Why a delivery that was being sent when the daemon stopped ends `unconfirmed`. */
+export const RESTARTED_WHILE_SENDING = 'Helm restarted while sending it'
+
 /** An answer (or drop) waiting to be typed into the asking agent's terminal. */
 export interface TopicDeliveryJob {
 	questionId: number
@@ -487,12 +508,27 @@ export interface TopicDeliveryJob {
 	/** The asking Claude session; the answer goes only to it (null: whoever runs in the terminal). */
 	session: string | null
 	attempts: number
+	/** When it was answered or dropped (ISO): how long a busy agent has been waited for. */
+	resolvedAt: string
 }
 
 /** The final outcome of one delivery, or a retry. */
 export type TopicDeliveryOutcome =
-	| { state: 'delivered' | 'queued' | 'failed' | 'unconfirmed'; detail: string | null }
-	| { state: 'retry'; detail: string | null; at: Date }
+	| {
+			state: 'delivered' | 'queued' | 'failed' | 'unconfirmed'
+			detail: string | null
+			/**
+			 * The terminal it went to when the asking agent moved there (same Claude session, new terminal): the
+			 * question's binding, and every other open question's of that session, moves with it. On `failed` only
+			 * where the agent was found (the event and the Signals row name it); the binding stays.
+			 */
+			terminal?: string
+	  }
+	/**
+	 * Try again at `at`. `waiting`: the agent is busy and Okena cannot queue it (no hooks): waiting for it to finish
+	 * does not use up one of the tries.
+	 */
+	| { state: 'retry'; detail: string | null; at: Date; waiting?: boolean }
 
 export class TopicStore {
 	/** Topics are global: one list for Jakub across every Helm profile (never tenant scoped). */
@@ -631,12 +667,28 @@ export class TopicStore {
 
 	/** Change the topic's own fields; each changed one leaves a history row. Nothing changed = no write. */
 	update(ref: string | number, input: TopicUpdate, now: Date): Topic {
+		return this.updateTopic(ref, input, now).topic
+	}
+
+	/**
+	 * `update` that also returns the questions a close dropped (`dropOpen`), so the caller closes their Signals
+	 * asks. Closing (status → done) with open questions is refused (TopicOpenQuestionsError) unless `dropOpen`
+	 * covers every one of them: then each is dropped like `drop` (history row, `topic.drop`, the asking agent's
+	 * terminal told) before the topic closes. On a topic already done, `dropOpen` drops what is still open.
+	 */
+	updateTopic(ref: string | number, input: TopicUpdate, now: Date): { topic: Topic; dropped: TopicQuestion[] } {
 		const at = now.toISOString()
 		const by = byOf(input.by)
 		return this.transaction(() => {
 			const row = this.requireRow(ref)
 			if (input.expectStatus !== undefined && row.status !== input.expectStatus)
 				throw new TopicConflictError(`Topic ${row.slug} is ${row.status} now, not ${input.expectStatus}`)
+			const closing = (input.status ?? row.status) === 'done'
+			if (input.dropOpen !== undefined && !closing)
+				throw new TopicInvalidError('Dropping the open questions goes with closing the topic (status done)')
+			if (input.dropReason !== undefined && input.dropOpen === undefined)
+				throw new TopicInvalidError('A drop reason goes with dropping the open questions')
+			const dropped = closing ? this.dropOpenForClose(row, input, by, now) : []
 			const next: TopicRow = { ...row }
 			const lines: [TopicEventKind, string][] = []
 			if (input.title !== undefined) {
@@ -725,7 +777,7 @@ export class TopicStore {
 					lines.push(['state', turn ? `Turn set by hand: ${turn}` : 'Turn derived again'])
 				}
 			}
-			if (lines.length === 0) return toTopic(row)
+			if (lines.length === 0) return { topic: toTopic(this.requireRow(row.id)), dropped }
 			this.db
 				.prepare(
 					`UPDATE topics SET title = ?, area = ?, status = ?, state = ?, next = ?, waiting_on = ?, turn_override = ?,
@@ -756,8 +808,39 @@ export class TopicStore {
 					})
 				else this.emit('topic.state', next, { at, author: by, text })
 			}
-			return toTopic(this.requireRow(row.id))
+			return { topic: toTopic(this.requireRow(row.id)), dropped }
 		})
+	}
+
+	/**
+	 * Inside `updateTopic`'s transaction, for a topic that is or becomes done: refuse a close that would leave
+	 * open questions behind, or drop the ones `dropOpen` names. Returns the dropped questions.
+	 */
+	private dropOpenForClose(row: TopicRow, input: TopicUpdate, by: string, now: Date): TopicQuestion[] {
+		const becomesDone = row.status !== 'done'
+		if (!becomesDone && input.dropOpen === undefined) return []
+		const open = this.db
+			.prepare("SELECT id FROM topic_questions WHERE topic_id = ? AND state = 'open' ORDER BY asked_at, id")
+			.all(row.id) as { id: number }[]
+		if (open.length === 0) return []
+		const given = input.dropOpen
+		const uncovered = given === true ? [] : open.filter(question => !given?.includes(question.id))
+		if (uncovered.length > 0) {
+			const ids = open.map(question => question.id)
+			const shown = ids.slice(0, OPEN_QUESTIONS_NAMED).map(id => questionIdLabel(id))
+			const list = `${shown.join(', ')}${ids.length > shown.length ? `, … (${ids.length - shown.length} more)` : ''}`
+			const label = topicIdLabel(row)
+			const name = `Topic ${row.slug}${label ? ` (${label})` : ''}`
+			const count = `${ids.length} open question${ids.length === 1 ? '' : 's'}`
+			throw new TopicOpenQuestionsError(
+				given === undefined
+					? `${name} has ${count}: ${list}. Answer or drop ${ids.length === 1 ? 'it' : 'them'} first, or close it and drop ${ids.length === 1 ? 'it' : 'them'} too.`
+					: `${name} has ${count} now (${list}), not only the ones to drop: ${uncovered.map(question => questionIdLabel(question.id)).join(', ')} ${uncovered.length === 1 ? 'is' : 'are'} new. Nothing changed.`,
+				ids,
+			)
+		}
+		const reason = input.dropReason?.trim() || TOPIC_CLOSED_DROP_REASON
+		return open.map(question => this.drop(question.id, reason, by, now))
 	}
 
 	ask(ref: string | number, input: TopicAsk, now: Date): TopicQuestion {
@@ -1640,6 +1723,7 @@ export class TopicStore {
 			terminal: row.terminal as string,
 			session: row.terminal_session ?? null,
 			attempts: row.delivery_attempts ?? 0,
+			resolvedAt: row.resolved_at ?? now.toISOString(),
 		}))
 	}
 
@@ -1672,10 +1756,10 @@ export class TopicStore {
 				this.db
 					.prepare(
 						`UPDATE topic_questions SET delivery_state = 'pending', delivery_detail = ?,
-						   delivery_attempts = delivery_attempts + 1, delivery_next_at = ?
+						   delivery_attempts = delivery_attempts + ?, delivery_next_at = ?
 						 WHERE id = ?`,
 					)
-					.run(detail, outcome.at.toISOString(), questionId)
+					.run(detail, outcome.waiting ? 0 : 1, outcome.at.toISOString(), questionId)
 				return
 			}
 			this.db
@@ -1685,6 +1769,20 @@ export class TopicStore {
 					 WHERE id = ?`,
 				)
 				.run(outcome.state, detail, at, questionId)
+			// The asking agent moved (same Claude session, new terminal): its questions follow it there, so the
+			// next answer goes straight to it and an answer typed in its new terminal closes them.
+			const movedTo = outcome.state !== 'failed' && outcome.terminal ? outcome.terminal.toLowerCase() : null
+			const movedFrom = row.terminal
+			if (movedTo && movedFrom && movedTo !== movedFrom && row.terminal_session)
+				this.db
+					.prepare(
+						`UPDATE topic_questions SET terminal = ?
+						 WHERE terminal = ? AND terminal_session = ?
+						   AND (id = ? OR state = 'open' OR delivery_state IN ('pending', 'sending'))`,
+					)
+					.run(movedTo, movedFrom, row.terminal_session, questionId)
+			// The event names where the answer went (or was last looked for), also when that failed there.
+			const terminal = outcome.terminal ? outcome.terminal.toLowerCase() : (row.terminal ?? null)
 			const topic = this.requireRow(row.topic_id)
 			const words = {
 				delivered: 'Answer typed into the asking agent’s terminal',
@@ -1698,20 +1796,25 @@ export class TopicStore {
 				author: 'Helm',
 				text: detail ? `${words}: ${detail}` : words,
 				question: row.id,
-				terminal: row.terminal ?? null,
-				detail: { outcome: outcome.state, reason: detail, askedBy: row.asked_by },
+				terminal,
+				detail: {
+					outcome: outcome.state,
+					reason: detail,
+					askedBy: row.asked_by,
+					...(movedTo && movedTo !== movedFrom ? { movedFrom: row.terminal } : {}),
+				},
 			})
 		})
 	}
 
 	/** After a restart: a delivery left `sending` may have been typed; never send it twice. */
-	recoverDeliveries(now: Date): number {
-		const rows = this.db.prepare("SELECT id FROM topic_questions WHERE delivery_state = 'sending'").all() as {
+	recoverDeliveries(now: Date): Pick<TopicDeliveryJob, 'questionId' | 'terminal'>[] {
+		const rows = this.db.prepare("SELECT id, terminal FROM topic_questions WHERE delivery_state = 'sending'").all() as {
 			id: number
+			terminal: string | null
 		}[]
-		for (const { id } of rows)
-			this.finishDelivery(id, { state: 'unconfirmed', detail: 'Helm restarted while sending it' }, now)
-		return rows.length
+		for (const { id } of rows) this.finishDelivery(id, { state: 'unconfirmed', detail: RESTARTED_WHILE_SENDING }, now)
+		return rows.map(row => ({ questionId: row.id, terminal: row.terminal ?? '' }))
 	}
 
 	private row(ref: string | number): TopicRow | null {

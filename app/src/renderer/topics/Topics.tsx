@@ -373,7 +373,7 @@ function QuestionList({
 	onAnswerOpen?(open: boolean): void
 	/** The question a search opened the page for: marked and scrolled to. */
 	found?: number | null
-	/** A question's visuals (TopicVisuals.tsx), beside it on a wide page, under it on a narrow one (§9 ruling 146). */
+	/** A question's visuals (TopicVisuals.tsx), beside it on a wide page, under it on a narrow one (§9 ruling 147). */
 	visualsFor?(questionId: number): ReactNode
 }) {
 	return (
@@ -749,6 +749,11 @@ function TopicPage({
 	}, [slug])
 	const shown = detail?.slug === slug ? detail : null
 	const view = shown ?? summary
+	// Closing drops exactly these (the ones on the page); the daemon refuses if another is open by then.
+	const openQuestionIds = useMemo(
+		() => (shown?.questions ?? []).filter(question => question.state === 'open').map(question => question.id),
+		[shown],
+	)
 	const [pending, setPending] = useState<TopicStatus | 'snooze' | null>(null)
 	const [statusProblem, setStatusProblem] = useState<string | null>(null)
 	const changing = useRef(false)
@@ -759,7 +764,7 @@ function TopicPage({
 		[],
 	)
 	// One change at a time, sent as from the status on screen (main and the daemon refuse a moved topic).
-	const setStatus = async (to: TopicStatus | { until: string | null }) => {
+	const setStatus = async (to: TopicStatus | { until: string | null }, dropOpen?: number[]) => {
 		const snooze = typeof to === 'object'
 		if (changing.current || to === view.status || (snooze && view.status === 'done')) return
 		changing.current = true
@@ -767,13 +772,19 @@ function TopicPage({
 		setStatusProblem(null)
 		const result = snooze
 			? await service.snooze(slug, to.until, view.status)
-			: await service.setStatus(slug, to, view.status)
+			: await service.setStatus(slug, to, view.status, dropOpen)
 		changing.current = false
 		setPending(null)
 		if (result.data) setDetail(result.data)
 		else {
 			setStatusProblem(
-				result.status === 409 ? 'Not changed: the topic changed meanwhile.' : (result.error ?? 'Not changed.'),
+				// A close refused for open questions says which (the page had not read them yet, or one was asked
+				// meanwhile); any other 409 is a topic changed elsewhere.
+				result.status === 409 && /open question/i.test(result.error ?? '')
+					? (result.error ?? 'Not changed.')
+					: result.status === 409
+						? 'Not changed: the topic changed meanwhile.'
+						: (result.error ?? 'Not changed.'),
 			)
 			void load()
 		}
@@ -808,7 +819,7 @@ function TopicPage({
 	const forOthers = shown ? openQuestions(shown, 'others') : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
-	// Visuals (§9 ruling 146): a question's sit beside it while it is on the page, the rest are the topic's.
+	// Visuals (§9 ruling 147): a question's sit beside it while it is on the page, the rest are the topic's.
 	const onPageKey = [...forYou, ...forOthers].map(question => question.id).join(',')
 	const onPage = useMemo(() => new Set(onPageKey === '' ? [] : onPageKey.split(',').map(Number)), [onPageKey])
 	const visuals = useTopicVisuals({
@@ -948,7 +959,8 @@ function TopicPage({
 						status={view.status}
 						pending={pending}
 						problem={statusProblem}
-						onChange={to => void setStatus(to)}
+						onChange={(to, dropOpen) => void setStatus(to, dropOpen)}
+						openQuestions={openQuestionIds}
 						onSnooze={until => void setStatus({ until })}
 						snoozedUntil={view.snoozedUntil ?? null}
 						now={now}

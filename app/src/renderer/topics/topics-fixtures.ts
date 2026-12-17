@@ -722,7 +722,7 @@ export interface TopicsFixture {
 	reveals: TopicWorktreeTerminal[]
 	/** What the column asked main for: answers sent, status changes, links opened, visibility. */
 	answers: { slug: string; questionId: number; text: string }[]
-	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus }[]
+	statusChanges: { slug: string; status: TopicStatus; from: TopicStatus; dropOpen?: number[] }[]
 	snoozes: { slug: string; until: string | null; from: TopicStatus }[]
 	/** Notes and decisions Jakub wrote from the topic page. */
 	writes: { slug: string; text: string; as: TopicWriteAs }[]
@@ -1043,13 +1043,21 @@ export function createTopicsFixture({
 				fixture.reveals.push(terminal)
 				return revealFails ? { ok: false, detail: revealFails } : { ok: true }
 			},
-			setStatus: async (slug, status, from): Promise<HelmResult<TopicDetail>> => {
+			setStatus: async (slug, status, from, dropOpen): Promise<HelmResult<TopicDetail>> => {
 				if (answerDelay > 0) await new Promise(done => window.setTimeout(done, answerDelay))
-				fixture.statusChanges.push({ slug, status, from })
+				fixture.statusChanges.push({ slug, status, from, ...(dropOpen ? { dropOpen } : {}) })
 				const detail = details.find(item => item.slug === slug)
 				if (!detail) return { error: `Topic ${slug} not found`, status: 404 }
 				if (detail.status !== from) return { error: 'The topic changed meanwhile', status: 409 }
 				const at = new Date().toISOString()
+				// The daemon's close guard: every open question goes with the close, or nothing changes.
+				if (status === 'done') {
+					const open = detail.questions.filter(question => question.state === 'open')
+					if (open.some(question => !dropOpen?.includes(question.id)))
+						return { error: `Topic ${slug} has ${open.length} open questions`, status: 409 }
+					for (const question of open)
+						Object.assign(question, { state: 'dropped', answer: 'topic closed', resolvedAt: at, resolvedBy: 'Jakub' })
+				}
 				const text = from === 'paused' && status === 'active' ? 'Topic resumed' : STATUS_HISTORY[status]
 				detail.status = status
 				detail.turn =

@@ -23,6 +23,7 @@ import {
 	TOPICS_CLOSED_MAX,
 	TOPICS_DECISIONS_MAX,
 	TOPICS_DETAIL_BYTES,
+	TOPICS_DROP_OPEN_MAX,
 	TOPICS_EVENTS_MAX,
 	TOPICS_IMAGE_BYTES,
 	TOPICS_IMAGE_PIXELS,
@@ -385,7 +386,13 @@ export function projectRemoteTopicDetail(
 	// Jakub 2026-12-17, design §9 ruling 132), then the oldest history, the oldest decisions, the oldest visuals,
 	// the newest questions' references, then the newest questions (open questions are what the page is for).
 	// Each array entry costs its own bytes plus at most one comma.
-	const budget = TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES
+	// Every open question's id rides along when the page cannot carry them all (see below): reserve its bytes.
+	const openIds = detail.questions
+		.filter(question => question.state === 'open' && positive(question.id))
+		.map(question => question.id)
+		.slice(0, TOPICS_DROP_OPEN_MAX)
+	const budget =
+		TOPICS_DETAIL_BYTES - DETAIL_ENVELOPE_BYTES - (openIds.length > 0 ? bytes({ openQuestionIds: openIds }) : 0)
 	let size = bytes(projected)
 	const references = projected.references ?? []
 	const questionLinks = [...projected.questions].reverse().map(question => question.links ?? [])
@@ -395,5 +402,7 @@ export function projectRemoteTopicDetail(
 	}
 	while (size > budget && projected.questions.length > 0) size -= bytes(projected.questions.pop()) + 1
 	if (projected.visuals?.length === 0) Reflect.deleteProperty(projected, 'visuals')
+	// Questions the page could not carry still close with the topic: closing drops exactly these.
+	if (openIds.length > projected.questions.length) projected.openQuestionIds = openIds
 	return projected
 }

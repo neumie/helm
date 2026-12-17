@@ -350,13 +350,24 @@ test('the phone shows a working agent as one short word; closed topics fold; Clo
 
 	await topics.locator('[data-topic-tile="udrzba"]').click()
 	const topic = topics.getByRole('region', { name: UDRZBA })
+	// Open questions: Close asks first, and only the confirmation drops them (§9 ruling 146).
 	await topic.getByRole('button', { name: 'Close topic' }).click()
+	const confirm = topic.getByRole('button', { name: /^Close and drop \d+ open questions?$/ })
+	await expect(confirm).toBeVisible()
+	await noHorizontalScroll(page)
+	await confirm.click()
 	await expect(topic.getByRole('button', { name: 'Reopen' })).toBeVisible()
-	expect(
-		await page.evaluate(() =>
-			window.__remoteTopicsFixture?.statusChanges.map(change => [change.slug, change.status, change.from]),
-		),
-	).toEqual([['udrzba', 'done', 'active']])
+	const changes = await page.evaluate(() =>
+		window.__remoteTopicsFixture?.statusChanges.map(change => [
+			change.slug,
+			change.status,
+			change.from,
+			change.dropOpen,
+		]),
+	)
+	expect(changes).toHaveLength(1)
+	expect(changes?.[0]?.slice(0, 3)).toEqual(['udrzba', 'done', 'active'])
+	expect((changes?.[0]?.[3] as number[] | undefined)?.length).toBeGreaterThan(0)
 	await topic.getByRole('button', { name: 'Reopen' }).click()
 	await expect(topic.getByRole('button', { name: 'Pause' })).toBeVisible()
 	await noHorizontalScroll(page)

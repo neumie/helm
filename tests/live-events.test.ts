@@ -24,6 +24,8 @@ import {
 import { eventRoutes } from '../src/server/routes/events.js'
 import { signalRoutes } from '../src/server/routes/signals.js'
 import { topicRoutes } from '../src/server/routes/topics.js'
+import { isTopicQuestionAsk } from '../src/signals/contract.js'
+import { noteUndeliveredAnswer } from '../src/topics/signals-bridge.js'
 
 const T0 = new Date('2026-12-09T09:00:00.000Z')
 const JAKUB = 'x-test-jakub'
@@ -523,6 +525,7 @@ test('delivery outcomes: 409 retries then fails, 404 everywhere fails, unknown t
 		terminal: TERMINAL,
 		session: null,
 		attempts: 0,
+		resolvedAt: T0.toISOString(),
 	}
 	const busy = fakeOkena([httpError(409, 'No Claude session detected')])
 	let outcome = await deliverOnce(job, [busy.client], T0, [1000])
@@ -566,6 +569,7 @@ test('delivery goes only to the asking Claude session', async () => {
 		terminal: TERMINAL,
 		session: 'session-a',
 		attempts: 0,
+		resolvedAt: T0.toISOString(),
 	}
 	const same = fakeOkena([{ delivery: 'typed' }], 'session-a')
 	assert.equal((await deliverOnce(job, [same.client], T0)).state, 'delivered')
@@ -578,6 +582,255 @@ test('delivery goes only to the asking Claude session', async () => {
 	const elsewhere = fakeOkena([], httpError(404, 'Terminal not found'))
 	assert.equal((await deliverOnce(job, [elsewhere.client, same.client], T0)).state, 'delivered')
 	assert.equal(elsewhere.calls.length, 0)
+})
+
+const MOVED = '99999999-8888-7777-6666-555555555555'
+
+/** Okena with panes: terminal → Claude session (a missing terminal answers 404, as Okena does). */
+function fakePanes(panes: Record<string, string>, options: { find?: boolean; answers?: Array<unknown | Error> } = {}) {
+	const calls: { terminal: string; text: string }[] = []
+	const answers = options.answers ?? []
+	const client: OkenaPromptClient = {
+		async postClaudePrompt(terminal, text) {
+			if (!(terminal in panes)) throw httpError(404, 'Terminal not found')
+			calls.push({ terminal, text })
+			const next = answers.shift()
+			if (next instanceof Error) throw next
+			return next ?? { delivery: 'typed' }
+		},
+		async getClaudeSession(terminal) {
+			if (!(terminal in panes)) throw httpError(404, 'Terminal not found')
+			return { terminal_id: terminal, session_id: panes[terminal] }
+		},
+		...(options.find
+			? {
+					async findClaudeSession(session: string) {
+						const terminal = Object.keys(panes).find(id => panes[id] === session)
+						if (!terminal) throw httpError(404, 'no pane runs this Claude session')
+						return { terminal_id: terminal, session_id: session }
+					},
+				}
+			: {}),
+	}
+	return { client, calls }
+}
+
+const movedJob = {
+	questionId: 1,
+	topicSlug: 'udrzba',
+	topicTitle: 'Údržba',
+	question: 'Q?',
+	state: 'answered' as const,
+	answer: 'A',
+	resolvedBy: 'Jakub',
+	askedBy: 'agent',
+	terminal: TERMINAL,
+	session: 'session-a',
+	attempts: 0,
+	resolvedAt: T0.toISOString(),
+}
+
+test('delivery follows an agent that moved to another terminal (claude --resume keeps its session)', async () => {
+	// Okena finds the session (its hooks saw it): typed into the new terminal, the outcome names it.
+	const okena = fakePanes({ [MOVED]: 'session-a' }, { find: true })
+	const outcome = await deliverOnce(movedJob, [okena.client], T0)
+	assert.equal(outcome.state, 'delivered')
+	assert.equal(outcome.state === 'delivered' && outcome.terminal, MOVED)
+	assert.match(outcome.state === 'delivered' ? (outcome.detail ?? '') : '', /moved to terminal 99999999 \(was /)
+	assert.deepEqual(
+		okena.calls.map(call => call.terminal),
+		[MOVED],
+	)
+
+	// Okena's hooks never saw it (a pane started by hand): Claude Code's own registry finds it.
+	const unhooked = fakePanes({ [MOVED]: 'session-a' })
+	const sessions = {
+		terminalOf: async (session: string) => (session === 'session-a' ? MOVED : null),
+		sessionOf: async () => null,
+	}
+	const found = await deliverOnce(movedJob, [unhooked.client], T0, [1000], sessions)
+	assert.equal(found.state, 'delivered')
+	assert.equal(found.state === 'delivered' && found.terminal, MOVED)
+
+	// Still in its own terminal: no move.
+	const home = fakePanes({ [TERMINAL]: 'session-a' }, { find: true })
+	assert.deepEqual(await deliverOnce(movedJob, [home.client], T0), { state: 'delivered', detail: null })
+
+	// Found nowhere and the old terminal gone: retried (it may be resuming), then failed, saying why.
+	const gone = fakePanes({})
+	const retry = await deliverOnce(movedJob, [gone.client], T0, [1000], sessions)
+	assert.equal(retry.state, 'retry')
+	const failed = await deliverOnce({ ...movedJob, session: 'session-x', attempts: 1 }, [gone.client], T0, [1000])
+	assert.equal(failed.state, 'failed')
+	assert.match(failed.detail ?? '', /no open terminal .* session session-x runs in no other terminal/)
+
+	// Okena still says the session runs in the old terminal (its hooks outlived a killed claude), but the
+	// registry shows another session there now and the asking one in MOVED: the registry wins.
+	const stale = fakePanes({ [TERMINAL]: 'session-a', [MOVED]: 'session-a' }, { find: true })
+	const registry = {
+		terminalOf: async (session: string) => (session === 'session-a' ? MOVED : null),
+		sessionOf: async (terminal: string) => (terminal === TERMINAL ? 'session-b' : 'session-a'),
+	}
+	const corrected = await deliverOnce(movedJob, [stale.client], T0, [1000], registry)
+	assert.equal(corrected.state, 'delivered')
+	assert.deepEqual(
+		stale.calls.map(call => call.terminal),
+		[MOVED],
+	)
+
+	// Found elsewhere but another session runs there by the time Okena is asked: failed, naming where.
+	const swapped: OkenaPromptClient = {
+		...fakePanes({ [MOVED]: 'session-b' }).client,
+		async findClaudeSession() {
+			return { terminal_id: MOVED, session_id: 'session-a' }
+		},
+	}
+	const there = await deliverOnce(movedJob, [swapped], T0)
+	assert.equal(there.state, 'failed')
+	assert.equal(there.state === 'failed' && there.terminal, MOVED)
+	assert.match(there.detail ?? '', /terminal 99999999 now, where the asking agent was found/)
+
+	// The registry shows another session in the old terminal: nothing typed there.
+	const taken = fakePanes({ [TERMINAL]: 'session-b' })
+	const other = { terminalOf: async () => null, sessionOf: async () => 'session-b' }
+	const refused = await deliverOnce(movedJob, [taken.client], T0, [1000], other)
+	assert.equal(refused.state, 'retry')
+	assert.equal(taken.calls.length, 0)
+})
+
+test('delivery to a moved agent rewrites the binding of its questions; the next one goes straight there', async () => {
+	await withApp(async ({ db, cli }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'jvs agent'])
+		const env = { OKENA_TERMINAL_ID: TERMINAL, CLAUDE_CODE_SESSION_ID: 'session-a' }
+		await cli(['ask', 'udrzba', 'One?', '--deliver', '--by', 'jvs agent'], env)
+		await cli(['ask', 'udrzba', 'Two?', '--deliver', '--by', 'jvs agent'], env)
+		db.topics.answer(1, 'A', 'Jakub', T0)
+		const okena = fakePanes({ [MOVED]: 'session-a' }, { find: true })
+		const delivery = new TopicAnswerDelivery({
+			store: db.topics,
+			events: db.events,
+			clients: () => [okena.client],
+			now: () => T0,
+		})
+		delivery.start()
+		await delivery.kick()
+		await delivery.stop()
+		assert.equal(db.topics.question(1)?.delivery?.state, 'delivered')
+		assert.equal(db.topics.question(1)?.terminal, MOVED)
+		assert.equal(db.topics.question(2)?.terminal, MOVED, 'the open question moved with it')
+		const event = db.events.after(0).find(e => e.kind === 'topic.delivery') as LiveEvent
+		assert.equal(event.terminal, MOVED)
+		assert.equal(event.detail.movedFrom, TERMINAL)
+	})
+})
+
+test('a busy agent Okena cannot queue for (no hooks) is waited for without using up tries, up to 12 hours', async () => {
+	const busy = () =>
+		fakeOkena(
+			[httpError(409, "Claude is busy and Okena's hooks are not attached; try again when it finishes")],
+			'session-a',
+		)
+	const job = { ...movedJob, attempts: 6 }
+	const waiting = await deliverOnce(job, [busy().client], new Date(T0.getTime() + 60 * 60_000), [1000])
+	assert.equal(waiting.state, 'retry')
+	assert.equal(waiting.state === 'retry' && waiting.waiting, true)
+	assert.equal(waiting.state === 'retry' && waiting.at.getTime(), T0.getTime() + 61 * 60_000)
+	const late = await deliverOnce(job, [busy().client], new Date(T0.getTime() + 13 * 60 * 60_000), [1000])
+	assert.equal(late.state, 'failed')
+	assert.match(late.detail ?? '', /stayed busy for 12 hours/)
+	// Any other busy word keeps the ordinary tries.
+	const other = await deliverOnce(
+		{ ...movedJob, attempts: 1 },
+		[fakeOkena([httpError(409, 'busy')]).client],
+		T0,
+		[1000],
+	)
+	assert.equal(other.state, 'failed')
+
+	await withApp(async ({ db, cli }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'jvs agent'])
+		await cli(['ask', 'udrzba', 'Q?', '--terminal', TERMINAL, '--by', 'jvs agent'])
+		db.topics.answer(1, 'A', 'Jakub', T0)
+		const okena = busy()
+		const delivery = new TopicAnswerDelivery({
+			store: db.topics,
+			events: db.events,
+			clients: () => [okena.client],
+			now: () => T0,
+		})
+		delivery.start()
+		await delivery.kick()
+		await delivery.stop()
+		const question = db.topics.question(1)
+		assert.equal(question?.delivery?.state, 'pending')
+		assert.equal(question?.delivery?.attempts, 0, 'waiting did not use up a try')
+		assert.match(question?.delivery?.detail ?? '', /Waiting for the agent to finish/)
+	})
+})
+
+test('an answer Helm could not deliver shows in Signals as its own row on the topic', async () => {
+	await withApp(async ({ db, cli }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'jvs agent'])
+		await cli(['ask', 'udrzba', 'Žlutá?', '--terminal', TERMINAL, '--by', 'jvs agent'])
+		db.topics.answer(1, 'Ano, žlutá.', 'Jakub', T0)
+		const undelivered: number[] = []
+		const delivery = new TopicAnswerDelivery({
+			store: db.topics,
+			events: db.events,
+			clients: () => [fakeOkena([httpError(404, 'Terminal not found')]).client],
+			now: () => T0,
+			onUndelivered: job => {
+				undelivered.push(job.questionId)
+				noteUndeliveredAnswer(db, job.questionId, { state: 'failed', detail: 'gone' }, job.terminal, T0)
+			},
+		})
+		delivery.start()
+		await delivery.kick()
+		await delivery.stop()
+		assert.deepEqual(undelivered, [1])
+		const row = db.signals.getByThreadKey('agent:delivery:udrzba:q1')
+		assert.ok(row, 'a Signals row')
+		assert.equal(row.kind, 'answer')
+		assert.equal(row.state, 'new')
+		assert.match(row.title, /^Answer not delivered: Q1 Žlutá\?/)
+		assert.match(row.body ?? '', /Why: gone/)
+		assert.match(row.body ?? '', /Ano, žlutá\./)
+		assert.ok(!isTopicQuestionAsk(row), 'not hidden as a topic question ask')
+	})
+})
+
+test('dropping questions by closing their topic files no Signals row when the drop notice does not land', async () => {
+	await withApp(async ({ db, app, cli }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'jvs agent'])
+		await cli(['ask', 'udrzba', 'Žlutá?', '--terminal', TERMINAL, '--by', 'jvs agent'])
+		await jakubPost(app, '/api/topics/udrzba', { status: 'done', expectStatus: 'active', dropOpen: [1] })
+		assert.equal(db.topics.question(1)?.state, 'dropped')
+		assert.equal(db.topics.question(1)?.delivery?.state, 'pending', 'the asking agent is still told')
+		assert.equal(noteUndeliveredAnswer(db, 1, { state: 'failed', detail: 'gone' }, TERMINAL, T0), null)
+		assert.equal(db.signals.getByThreadKey('agent:delivery:udrzba:q1'), null)
+	})
+})
+
+test('a delivery in flight at restart (unconfirmed) also shows in Signals', async () => {
+	await withApp(async ({ db, app, cli }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'jvs agent'])
+		await cli(['ask', 'udrzba', 'Q?', '--terminal', TERMINAL, '--by', 'jvs agent'])
+		await jakubPost(app, '/api/topics/udrzba/questions/1/answer', { text: 'A' })
+		assert.ok(db.topics.claimDelivery(1))
+		const undelivered: { questionId: number; terminal: string; state: string }[] = []
+		const delivery = new TopicAnswerDelivery({
+			store: db.topics,
+			events: db.events,
+			clients: () => [],
+			now: () => T0,
+			onUndelivered: (job, outcome) =>
+				undelivered.push({ questionId: job.questionId, terminal: job.terminal, state: outcome.state }),
+		})
+		delivery.start()
+		await delivery.stop()
+		assert.deepEqual(undelivered, [{ questionId: 1, terminal: TERMINAL, state: 'unconfirmed' }])
+		assert.equal(db.topics.question(1)?.delivery?.state, 'unconfirmed')
+	})
 })
 
 test('--deliver binds the question to this agent’s terminal and Claude session', async () => {
@@ -623,7 +876,7 @@ test('delivery: retry is persisted, and a delivery in flight at restart is never
 		await cli(['ask', 'udrzba', 'Q2?', '--terminal', TERMINAL, '--by', 'jvs agent'])
 		await jakubPost(app, '/api/topics/udrzba/questions/2/answer', { text: 'B' })
 		assert.ok(db.topics.claimDelivery(2))
-		assert.equal(db.topics.recoverDeliveries(now), 1)
+		assert.equal(db.topics.recoverDeliveries(now).length, 1)
 		assert.equal(db.topics.question(2)?.delivery?.state, 'unconfirmed')
 		assert.equal(db.topics.dueDeliveries(now).length, 0)
 	})

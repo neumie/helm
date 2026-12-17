@@ -458,9 +458,15 @@ export class RemoteTopicsController {
 	 * Closes, pauses or reopens a topic as Jakub, from the status the page shows (the daemon refuses
 	 * when it moved meanwhile). False when refused before anything was sent (no grant, nothing read,
 	 * a change for this topic already in flight or unconfirmed, the topic already in that status).
-	 * Single-flight per topic and never retried.
+	 * Single-flight per topic and never retried. `dropOpen` (closing only): the open questions the page shows, dropped
+	 * with the close (the daemon refuses when another one is open by then).
 	 */
-	setStatus(slug: string, to: TopicStatus, until?: string | null): false | Promise<TopicStatusChange | null> {
+	setStatus(
+		slug: string,
+		to: TopicStatus,
+		until?: string | null,
+		dropOpen?: readonly number[],
+	): false | Promise<TopicStatusChange | null> {
 		const send = this.transport.setTopicStatus
 		const hostEpoch = this.state.response?.hostEpoch
 		const from = this.details.get(slug)?.status
@@ -470,11 +476,17 @@ export class RemoteTopicsController {
 		// A snooze keeps a paused topic paused with a new date; any other change must change the status.
 		if (snooze ? to !== 'paused' || from === 'done' : from === to) return false
 		if (existing && existing.status !== 'failed') return false
+		const drop = dropOpen && dropOpen.length > 0 ? [...dropOpen] : undefined
+		if (drop && (to !== 'done' || snooze)) return false
 		const sending: TopicStatusChange = { status: 'sending', to, ...(snooze ? { until } : {}), message: 'Saving…' }
 		this.statusChanges.set(slug, sending)
 		this.publish()
 		const generation = this.generation
-		return send(slug, { status: to, from, hostEpoch, ...(snooze ? { until } : {}) }, new AbortController().signal).then(
+		return send(
+			slug,
+			{ status: to, from, hostEpoch, ...(snooze ? { until } : {}), ...(drop ? { dropOpen: drop } : {}) },
+			new AbortController().signal,
+		).then(
 			result => {
 				if (this.retired || this.statusChanges.get(slug) !== sending) return null
 				this.statusChanges.delete(slug)

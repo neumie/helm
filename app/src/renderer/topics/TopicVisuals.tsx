@@ -1,4 +1,4 @@
-// A topic's visuals on its desktop page (docs/plans/topics/visuals.md §6, §9 ruling 146): images agents attached
+// A topic's visuals on its desktop page (docs/plans/topics/visuals.md §6, §9 ruling 147): images agents attached
 // (shown through `blob:` URLs main reads from the daemon) and live pages (a <webview> in the app, an <iframe> in
 // Storybook). A question's visuals sit beside it (two columns on a wide page, under it on a narrow one): images as
 // thumbnails, live pages as small inert previews a click expands. The topic's own visuals are a compact list after

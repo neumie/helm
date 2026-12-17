@@ -24,6 +24,17 @@ type Story = StoryObj<typeof SignalsWorkspace>
 /** The tiles, grouped by area; Údržba and Časová osa wait on you. */
 export const Tiles: Story = {}
 
+/**
+ * Closing a topic with open questions (§9 ruling 146, Jakub 2026-12-17): Close topic asks first with
+ * "Close and drop N open questions" and Cancel beside the actions; only that drops them with the close.
+ */
+export const CloseWithOpenQuestions: Story = {
+	args: { topics: { start: 'topics', open: 'udrzba' } },
+	play: async ({ canvas, userEvent }) => {
+		await userEvent.click(await canvas.findByRole('button', { name: 'Close topic' }))
+	},
+}
+
 /** Údržba open over the terminals. Answer a question for you: it goes to Helm as yours. */
 export const Topic: Story = { args: { topics: { start: 'topics', open: 'udrzba' } } }
 
@@ -87,7 +98,7 @@ export const BriefMeOff: Story = { args: { topics: { start: 'topics', dispatcher
 export const Search: Story = { args: { topics: { start: 'topics', query: 'faktur' } } }
 
 /**
- * Visuals (§9 ruling 146): what agents attached to Údržba. The first question's visuals sit beside it (two
+ * Visuals (§9 ruling 147): what agents attached to Údržba. The first question's visuals sit beside it (two
  * screenshots and a small live preview of this Storybook, which a click expands); the topic's own follow For you
  * as a compact list (thumbnails, live pages that open expanded, a page off the embed list), hidden or replaced
  * ones under "N hidden".

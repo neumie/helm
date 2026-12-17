@@ -415,12 +415,29 @@ test('closed topics fold under "N closed"; Close and Reopen on the topic page', 
 
 	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
 	await expect(view.page.getByRole('button', { name: 'Pause' })).toBeVisible()
-	await view.page.getByRole('button', { name: 'Close topic' }).click()
+	// Údržba has open questions: Close asks first, Cancel changes nothing (§9 ruling 146).
+	const close = view.page.getByRole('button', { name: 'Close topic' })
+	await close.focus()
+	await page.keyboard.press('Enter')
+	const confirm = view.page.getByRole('button', { name: /^Close and drop \d+ open questions?$/ })
+	await expect(confirm).toBeVisible()
+	// Keyboard users keep their place: the confirmation takes focus, Cancel gives it back to Close.
+	await expect(confirm).toBeFocused()
+	await expect(close).toHaveAttribute('aria-expanded', 'true')
+	await view.page.getByRole('button', { name: 'Cancel' }).click()
+	await expect(confirm).toHaveCount(0)
+	await expect(close).toBeFocused()
+	await expect(close).toHaveAttribute('aria-expanded', 'false')
+	await close.click()
+	await confirm.click()
 	await expect(view.page.getByRole('button', { name: 'Reopen' })).toBeVisible()
 	await expect(toggle).toHaveText(/3 closed/)
-	expect(await page.evaluate(() => window.__topicsFixture?.statusChanges.map(change => ({ ...change })))).toEqual([
-		{ slug: 'udrzba', status: 'done', from: 'active' },
-	])
+	const changes = await page.evaluate(() => window.__topicsFixture?.statusChanges.map(change => ({ ...change })))
+	expect(changes).toHaveLength(1)
+	expect(changes?.[0]).toMatchObject({ slug: 'udrzba', status: 'done', from: 'active' })
+	expect(changes?.[0]?.dropOpen?.length).toBeGreaterThan(0)
+	// Every open question went with the close; none is left open on the closed page.
+	await expect(view.page.getByRole('button', { name: 'Answer' })).toHaveCount(0)
 	await view.page.getByRole('button', { name: 'Reopen' }).click()
 	await expect(view.page.getByRole('button', { name: 'Close topic' })).toBeVisible()
 	await expect(toggle).toHaveText(/2 closed/)
@@ -726,7 +743,7 @@ test('readable ids and search: ⌘K from the terminal, ids typed any way, a ques
 	await expect(search).toBeFocused()
 })
 
-test('visuals sit beside their question and in the topic list; a thumbnail opens the lightbox, ← → step, Esc returns focus (§9 ruling 146)', async ({
+test('visuals sit beside their question and in the topic list; a thumbnail opens the lightbox, ← → step, Esc returns focus (§9 ruling 147)', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--visuals', 1600)
@@ -783,7 +800,7 @@ test('visuals sit beside their question and in the topic list; a thumbnail opens
 	expect(order).toEqual(['topics-question-meta', 'topic-question-visuals'])
 })
 
-test('the lightbox is modal over the topic page only: keys typed in the search field stay there (§9 ruling 146)', async ({
+test('the lightbox is modal over the topic page only: keys typed in the search field stay there (§9 ruling 147)', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--visuals', 1600)
@@ -808,7 +825,7 @@ test('the lightbox is modal over the topic page only: keys typed in the search f
 	await expect(view.page.locator('.topic-lightbox')).toHaveCount(1)
 })
 
-test('a failed image recovers everywhere it is shown when its Retry reads it (§9 ruling 146)', async ({ page }) => {
+test('a failed image recovers everywhere it is shown when its Retry reads it (§9 ruling 147)', async ({ page }) => {
 	const view = await open(page, 'views-topics--visuals-unreachable', 1600)
 	const failing = view.page
 		.locator('.topic-beside-image')
@@ -833,7 +850,7 @@ test('a failed image recovers everywhere it is shown when its Retry reads it (§
 	await expect(item.locator('.topic-visual-retry')).toHaveCount(0)
 })
 
-test('a live page beside a question expands over the topic page without reloading its frame; Esc and Collapse return (§9 ruling 146)', async ({
+test('a live page beside a question expands over the topic page without reloading its frame; Esc and Collapse return (§9 ruling 147)', async ({
 	page,
 }) => {
 	await page.clock.install()
@@ -895,7 +912,7 @@ test('a live page beside a question expands over the topic page without reloadin
 	expect(await sameFrame()).toBe(true)
 })
 
-test('an unreachable live page says so with Retry and Open in browser, never an empty frame (§9 ruling 146)', async ({
+test('an unreachable live page says so with Retry and Open in browser, never an empty frame (§9 ruling 147)', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--visuals-unreachable', 1600)
@@ -916,7 +933,7 @@ test('an unreachable live page says so with Retry and Open in browser, never an 
 	await expect(view.page.locator('.topic-visual-retry').first()).toBeVisible()
 })
 
-test('Hide moves a visual into the "N hidden" fold; Show again brings it back (§9 ruling 146)', async ({ page }) => {
+test('Hide moves a visual into the "N hidden" fold; Show again brings it back (§9 ruling 147)', async ({ page }) => {
 	const view = await open(page, 'views-topics--visuals', 1600)
 	const list = view.page.getByRole('region', { name: 'Visuals' })
 	const fold = list.locator('.topic-visual-hidden-toggle')

@@ -138,7 +138,7 @@ export const AgentWaitingUnread: Story = {
 /**
  * Údržba with visuals (docs/plans/topics/visuals.md §7): its own screenshots after For you, the semafor variants
  * under the question they illustrate, a Storybook page the phone can open and a dev-server page that stays on the
- * Mac, as a two-column grid (§9 ruling 146). A tap opens the image full screen.
+ * Mac, as a two-column grid (§9 ruling 147). A tap opens the image full screen.
  */
 export const Visuals: Story = {
 	args: { topic: 'udrzba', visuals: true },

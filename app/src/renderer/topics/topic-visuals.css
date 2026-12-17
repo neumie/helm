@@ -1,4 +1,4 @@
-/* A topic's visuals on its page (docs/plans/topics/visuals.md §6, §9 ruling 146: TopicVisuals.tsx). A question's
+/* A topic's visuals on its page (docs/plans/topics/visuals.md §6, §9 ruling 147: TopicVisuals.tsx). A question's
  * visuals sit beside it, the topic's own in a compact list after For you. Images are thumbnails that open the
  * lightbox; a live page beside a question is an inert preview a click expands. Expanding a live
  * page and the lightbox cover the whole topic page: the page holds still (`data-overlay`, page-overlay.ts) and

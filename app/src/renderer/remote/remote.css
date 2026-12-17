@@ -3024,7 +3024,7 @@ a.remote-topic-question-links-label::after {
 	font-size: calc(12px * var(--ui-scale, 1));
 }
 
-/* Topic visuals (docs/plans/topics/visuals.md §7; §9 ruling 146): the topic's own images after For you as a
+/* Topic visuals (docs/plans/topics/visuals.md §7; §9 ruling 147): the topic's own images after For you as a
    two-column grid, a question's as small thumbnails under its text, live pages as 44px link rows like a
    question's links. A thumbnail is the picture on the well, no frame or card; its label sits under it. A tap
    opens the full-screen viewer (a native modal dialog). */

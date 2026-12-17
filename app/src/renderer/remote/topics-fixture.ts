@@ -379,7 +379,14 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	if (waiting)
 		waiting.message = options.agentWaits === 'message' ? { text: WAITING_AGENT_MESSAGE, clipped: false } : null
 	const answers: TopicsFixtureAnswer[] = []
-	const statusChanges: { slug: string; status: string; from: string; hostEpoch: string; until?: string | null }[] = []
+	const statusChanges: {
+		slug: string
+		status: string
+		from: string
+		hostEpoch: string
+		until?: string | null
+		dropOpen?: number[]
+	}[] = []
 	const writes: { slug: string; text: string; as: 'note' | 'decision'; hostEpoch: string }[] = []
 	const next = { stale: options.stale === true, unknown: options.unknown === true }
 	const timers = new Set<ReturnType<typeof setTimeout>>()
@@ -522,12 +529,20 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			from: request.from,
 			hostEpoch: request.hostEpoch,
 			...(request.until === undefined ? {} : { until: request.until }),
+			...(request.dropOpen === undefined ? {} : { dropOpen: request.dropOpen }),
 		})
 		await wait(signal)
 		if (request.hostEpoch !== hostEpoch) throw new RemoteTopicsError(409, 'stale_target')
 		if (!canAnswer) throw new RemoteTopicsError(403, 'forbidden')
 		const detail = find(slug)
 		if (detail.status !== request.from) throw new RemoteTopicsError(409, 'stale')
+		// The daemon's close guard: every open question goes with the close, or nothing changes (409).
+		const closing = request.status === 'done'
+		if (
+			closing &&
+			detail.questions.some(question => question.state === 'open' && !request.dropOpen?.includes(question.id))
+		)
+			throw new RemoteTopicsError(409, 'stale')
 		const at = new Date().toISOString()
 		const snoozedUntil = request.status === 'paused' ? (request.until ?? null) : null
 		const text =
@@ -548,6 +563,13 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 						status: request.status,
 						updatedAt: at,
 						snoozedUntil,
+						questions: closing
+							? value.questions.map(question =>
+									question.state === 'open'
+										? { ...question, state: 'dropped' as const, answer: 'topic closed', resolvedAt: at }
+										: question,
+								)
+							: value.questions,
 						turn:
 							request.status === 'done'
 								? { turn: 'idle' as const, text: 'Closed', manual: false }

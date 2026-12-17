@@ -21,6 +21,7 @@ import {
 	type TopicEvent,
 	type TopicFindResult,
 	type TopicLink,
+	type TopicOpenQuestionsRefusal,
 	type TopicQuestion,
 	type TopicSummary,
 	type TopicVisual,
@@ -55,7 +56,11 @@ Commands:
                            HELM·7 written as text open it too (⌘-click)
   add SLUG --title T       New topic (SLUG: lowercase letters, digits, dashes)
   set SLUG                 Change fields: --title --area --status --state
-                           (--state-file F|-) --next --waiting-on --turn
+                           (--state-file F|-) --next --waiting-on --turn.
+                           --status done is refused while the topic has
+                           open questions (it lists them); --drop-open
+                           drops them with it and closes their Signals
+                           asks (--reason "…", default "topic closed")
   next SLUG "TEXT"         Set the next step
   snooze SLUG WHEN         Pause the topic until WHEN: tomorrow, 3d, 1w, a
                            date (2026-12-20; 8:00 that day) or an ISO time.
@@ -229,7 +234,17 @@ const VALUE_OPTIONS = new Set([
 	'--until',
 	'--key',
 ])
-const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--decide', '--show', '--help', '-h'])
+const FLAG_OPTIONS = new Set([
+	'--json',
+	'--all',
+	'--meeting',
+	'--deliver',
+	'--decide',
+	'--drop-open',
+	'--show',
+	'--help',
+	'-h',
+])
 /**
  * Repeatable pairs: `--link URL` opens a reference, `--image FILE` / `--embed URL` attach a visual; the label
  * option (`--link-label T`, …) names the one of its kind before it.
@@ -260,6 +275,8 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 		'--waiting-on',
 		'--turn',
 		'--until',
+		'--drop-open',
+		'--reason',
 	]),
 	next: new Set(['--json', '--by']),
 	snooze: new Set(['--json', '--by']),
@@ -649,6 +666,24 @@ async function deliveryTerminal(
 	return { terminal }
 }
 
+/** A daemon refusal to close a topic with open questions (409, `code: open_questions`), or null. */
+function openQuestionsRefusal(error: unknown): TopicOpenQuestionsRefusal | null {
+	if (!(error instanceof DaemonHttpError) || error.status !== 409) return null
+	const body = error.body as Partial<TopicOpenQuestionsRefusal> | null | undefined
+	if (body?.code !== 'open_questions' || typeof body.error !== 'string' || !Array.isArray(body.openQuestions))
+		return null
+	return { error: body.error, code: 'open_questions', openQuestions: body.openQuestions.filter(Number.isSafeInteger) }
+}
+
+/** ` Dropped Q12, Q15.`: the questions this close dropped (their state is in the detail it returns). */
+function dropOpenNote(topic: TopicDetail): string {
+	const at = topic.updatedAt
+	const dropped = topic.questions
+		.filter(question => question.state === 'dropped' && question.resolvedAt !== null && question.resolvedAt === at)
+		.sort((a, b) => a.id - b.id)
+	return dropped.length > 0 ? ` Dropped ${dropped.map(question => questionIdLabel(question)).join(', ')}.` : ''
+}
+
 function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
 }
@@ -844,12 +879,29 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 					const when = snoozeUntil(until, new Date())
 					Object.assign(body, { until: when }, 'status' in body ? {} : { status: 'paused' })
 				}
+				const dropOpen = command === 'set' && parsed.flags.has('--drop-open')
+				const reason = command === 'set' ? parsed.values.get('--reason') : undefined
+				if (dropOpen && (body as { status?: string }).status !== 'done')
+					throw new UsageError('--drop-open goes with --status done')
+				if (reason !== undefined && !dropOpen) throw new UsageError('--reason goes with --drop-open')
 				if (Object.keys(body).length === 0) throw new UsageError('set: nothing to change')
-				const topic = await call<TopicDetail>('POST', path(slug), {
-					...body,
-					...compact({ by: await byValue(parsed, deps) }),
-				})
-				await print(topic, [`Updated ${topic.slug}. Whose move: ${safe(topic.turn.text, 120)}.`])
+				let topic: TopicDetail
+				try {
+					topic = await call<TopicDetail>('POST', path(slug), {
+						...body,
+						...(dropOpen ? { dropOpen: true } : {}),
+						...compact({ dropReason: reason, by: await byValue(parsed, deps) }),
+					})
+				} catch (error) {
+					const refusal = openQuestionsRefusal(error)
+					if (refusal === null) throw error
+					deps.err(
+						`Error: ${safe(refusal.error, 400)}\nAnswer them (helm topic answer), drop them one by one (helm topic drop), or close and drop them all: helm topic set ${safe(slug, 60)} --status done --drop-open [--reason "…"]`,
+					)
+					return 1
+				}
+				const closedWith = topic.status === 'done' && dropOpen ? dropOpenNote(topic) : ''
+				await print(topic, [`Updated ${topic.slug}. Whose move: ${safe(topic.turn.text, 120)}.${closedWith}`])
 				return 0
 			}
 			case 'snooze': {

@@ -62,6 +62,8 @@ export const TOPICS_CLOSED_MAX = 30
 export const TOPICS_EVENTS_MAX = 150
 export const TOPICS_DECISIONS_MAX = 60
 export const TOPICS_QUESTIONS_MAX = 60
+/** Question ids one close may drop (TOPIC_LIMITS.openQuestions: every open question a topic can have). */
+export const TOPICS_DROP_OPEN_MAX = 100
 export const TOPICS_LIVE_MAX = 30
 export const TOPICS_TEXT_MAX = 300
 /** An agent's last message on the page: `AGENT_MESSAGE_LIMITS.chars` plus a reopened code fence. */
@@ -323,6 +325,12 @@ export const remoteTopicDetailSchema = z
 		counts: remoteTopicCountsSchema,
 		/** Open questions only, oldest first. */
 		questions: z.array(remoteTopicQuestionSchema).max(TOPICS_QUESTIONS_MAX),
+		/**
+		 * Every open question's id, sent only when `questions` leaves some out (over the count or byte cap):
+		 * closing the topic drops exactly these, so a page that could not show them all can still close it.
+		 * Optional (protocol 78): older daemons send none.
+		 */
+		openQuestionIds: z.array(z.number().int().positive()).max(TOPICS_DROP_OPEN_MAX).optional(),
 		/** Newest first. */
 		decisions: z.array(remoteTopicDecisionSchema).max(TOPICS_DECISIONS_MAX),
 		/** Newest first. */
@@ -391,6 +399,15 @@ export const daemonTopicStatusSchema = z
 		until: iso
 			.refine(value => /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value)))
 			.nullable()
+			.optional(),
+		/**
+		 * Close and drop these open questions (the ones the page showed): without it a topic with open questions
+		 * is refused (409). Another open question still refuses, never dropped unseen.
+		 */
+		dropOpen: z
+			.array(z.number().int().positive().max(Number.MAX_SAFE_INTEGER))
+			.min(1)
+			.max(TOPICS_DROP_OPEN_MAX)
 			.optional(),
 	})
 	.strict()

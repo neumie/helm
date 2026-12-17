@@ -142,14 +142,25 @@ test('a status change is sent with the status on screen, once, and applies the r
 	await setImmediate()
 	assert.equal(controller.detail('udrzba')?.status, 'active')
 	assert.equal(controller.setStatus('udrzba', 'active'), false, 'no change')
-	const sent = controller.setStatus('udrzba', 'done')
+	const open = controller.detail('udrzba')?.questions.map(question => question.id) ?? []
+	assert.ok(open.length > 0, 'the fixture topic has open questions')
+	assert.equal(controller.setStatus('udrzba', 'paused', undefined, open), false, 'drops only with a close')
+	// Closing with open questions refuses (the daemon's guard) and changes nothing.
+	const refused = await controller.setStatus('udrzba', 'done')
+	assert.ok(refused && refused.status === 'failed')
+	assert.equal(controller.detail('udrzba')?.status, 'active')
+	controller.clearStatus('udrzba')
+	const sent = controller.setStatus('udrzba', 'done', undefined, open)
 	assert.notEqual(sent, false)
 	assert.equal(controller.setStatus('udrzba', 'paused'), false, 'one in flight')
 	assert.equal(controller.getSnapshot().statusChanges.get('udrzba')?.status, 'sending')
 	await sent
 	assert.deepEqual(
-		fixture.statusChanges.map(value => [value.slug, value.status, value.from]),
-		[['udrzba', 'done', 'active']],
+		fixture.statusChanges.map(value => [value.slug, value.status, value.from, value.dropOpen]),
+		[
+			['udrzba', 'done', 'active', undefined],
+			['udrzba', 'done', 'active', open],
+		],
 	)
 	assert.equal(controller.getSnapshot().statusChanges.size, 0)
 	assert.equal(controller.detail('udrzba')?.status, 'done')

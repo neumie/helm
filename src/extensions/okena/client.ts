@@ -419,6 +419,14 @@ export class OkenaClient {
 		return this.getJson('/v1/state', opts)
 	}
 
+	/**
+	 * The pane running a Claude session: `GET /v1/claude/sessions/{session_id}` (as `okena claude find`) →
+	 * the session detail with its `terminal_id`. 404 = no pane runs it (or Okena's hooks never saw it).
+	 */
+	findClaudeSession(sessionId: string, opts?: OkenaReadOptions): Promise<unknown> {
+		return this.getJson(`/v1/claude/sessions/${encodeURIComponent(sessionId)}`, opts)
+	}
+
 	/** Claude Remote session detail: `GET /v1/claude/terminals/{id}` (404 = unknown terminal). */
 	getClaudeSession(terminalId: string, opts?: OkenaReadOptions): Promise<unknown> {
 		return this.getJson(`/v1/claude/terminals/${encodeURIComponent(terminalId)}`, opts)

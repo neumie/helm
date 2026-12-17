@@ -34,9 +34,11 @@ import { createCanUnmuteSlackUser, createIncludeSlackUser, createMuteSlackUser }
 import { SignalsWatcher } from './signals/watcher.js'
 import { createSolver } from './solver/registry.js'
 import { createSpawner } from './spawner/registry.js'
+import { createClaudeTerminalReader } from './topics/claude-session.js'
 import { parseEmbedHosts } from './topics/embed-policy.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
+import { noteUndeliveredAnswer } from './topics/signals-bridge.js'
 import { TopicSnoozeWaker } from './topics/snooze-waker.js'
 import { TailnetEmbedHosts } from './topics/tailnet.js'
 import { TopicTerminalAnswers } from './topics/terminal-answers.js'
@@ -149,10 +151,17 @@ async function main() {
 	void tailnetEmbedHosts.start()
 	const topicSnoozeWaker = new TopicSnoozeWaker(() => db.topics, { onWoken: () => topicsMirror.changed() })
 	// A question bound to an agent's terminal closes when Jakub answers that agent there (terminal-answers.ts).
-	const topicTerminalAnswers = new TopicTerminalAnswers(db, createTerminalPromptReader(), {
-		onAnswered: () => topicsMirror.changed(),
-	})
-	// Answers to Topic questions bound to an Okena terminal are typed into it (docs/live-events.md).
+	// Claude Code's own session registry: which Okena terminal runs which Claude session (claude-session.ts).
+	const claudeTerminals = createClaudeTerminalReader()
+	const topicTerminalAnswers = new TopicTerminalAnswers(
+		db,
+		createTerminalPromptReader({ terminals: claudeTerminals }),
+		{
+			onAnswered: () => topicsMirror.changed(),
+		},
+	)
+	// Answers to Topic questions bound to an Okena terminal are typed into it (docs/live-events.md); an asking
+	// agent that moved to another terminal (`claude --resume`) is found by its Claude session.
 	const okena = new OkenaClient()
 	const topicAnswerDelivery = new TopicAnswerDelivery({
 		store: db.topics,
@@ -160,6 +169,20 @@ async function main() {
 		clients: () => {
 			const ids = okena.profileIds()
 			return ids.length > 0 ? ids.map(id => okena.forProfile(id)) : [okena]
+		},
+		sessions: {
+			terminalOf: session => claudeTerminals.terminalOf(session),
+			sessionOf: async terminal => (await claudeTerminals.session(terminal))?.sessionId ?? null,
+		},
+		onUndelivered: (job, outcome) => {
+			if (outcome.state === 'failed' || outcome.state === 'unconfirmed')
+				noteUndeliveredAnswer(
+					db,
+					job.questionId,
+					{ state: outcome.state, detail: outcome.detail },
+					outcome.terminal ?? job.terminal,
+					new Date(),
+				)
 		},
 	})
 	const signalsWatcher = new SignalsWatcher(config, db, {
