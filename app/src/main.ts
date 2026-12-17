@@ -25,6 +25,7 @@ import { REVIEW_NAMESPACE_HELD } from '../../src/document-review/control-server'
 import { PlanWorkspace } from '../../src/plan/workspace'
 import { remoteTerminalEnvironment } from '../../src/remote/terminal-metadata'
 import { scheduledSessionId, scheduledSocketPath } from '../../src/scheduled-runs/session-path'
+import { terminalHostPaths } from '../../src/terminal-host/protocol'
 import { agentSessionEnvFilter, scrubAgentSessionEnv } from '../../src/util/agent-session-env'
 import { createAgentDockMain } from './agent-dock-main'
 import { agentDockNotifyOptions } from './agent-dock-notify-main'
@@ -64,6 +65,7 @@ import * as sessions from './sessions'
 import {
 	AGENT_DOCK_IPC,
 	type PiAgentStatusIntegrationSnapshot,
+	type PtyExitDetail,
 	type PtyForeground,
 	type PtySpawnResult,
 	SIGNALS_IPC,
@@ -89,6 +91,19 @@ import { SignalsMain, createSignalsDaemonRequest } from './signals-main'
 import { SignalsRemoteReplies } from './signals-remote-replies'
 import { isTabGroupColor } from './tab-group-colors'
 import { createForegroundProbe } from './terminal-foreground'
+import {
+	HOST_UNCERTAIN_KILL_DELAYS_MS,
+	type HostCreateOutcome,
+	type HostSpawnKind,
+	TERMINAL_HOST_UNAVAILABLE_PREFIX,
+	type TerminalHostCreateInput,
+	createTerminalHostMain,
+	hostAbandonAction,
+	hostRestoreAction,
+	hostUncertainAction,
+	isTerminalHostUncertain,
+	warmOriginMatches,
+} from './terminal-host-main'
 import { TerminalOpener, readProcessCwds, readProcessTable } from './terminal-open-main'
 import { TerminalPreferencesStore, type TerminalPreferencesUpdate } from './terminal-preferences'
 import { createTerminalTransferIpcGate } from './terminal-transfer-ipc-gate'
@@ -231,6 +246,18 @@ const launchPolicy = startupPolicy({
 	tmpUserData: process.argv.includes('--user-data-dir-tmp'),
 	agentDockEnv: process.env.HELM_AGENT_DOCK,
 	isolatedHome: homeIsolated(os.homedir(), os.userInfo().homedir),
+	socketDirOverride: process.env.HELM_SOCKET_DIR !== undefined,
+})
+// Who starts new dtach masters (terminal-host-main.ts): the terminal host once it is installed, in the operator's
+// own Helm only. Evaluated live per terminal; harness/side-by-side/isolated runs keep in-process `dtach -A`.
+const terminalHost = createTerminalHostMain({ enabled: launchPolicy.terminalHost, paths: terminalHostPaths() })
+// The soft RLIMIT_NOFILE a node-pty child (and so a `dtach -A` shell) starts with; the host is a launchd job with
+// launchd's limit, so it applies this one to the shells it starts. Read once, asynchronously; unknown = not sent.
+let terminalRlimitNofile: number | undefined
+execFile('/bin/sh', ['-c', 'ulimit -Sn'], { timeout: 3000 }, (error, stdout) => {
+	const value = Number.parseInt(String(stdout).trim(), 10)
+	if (!error && /^\d+$/.test(String(stdout).trim()) && Number.isSafeInteger(value) && value > 0)
+		terminalRlimitNofile = value
 })
 
 app.setName(profileSwitchAttestationMode ? 'Helm Attestation' : APP_NAME)
@@ -618,7 +645,16 @@ interface PtyEntry {
 	profileToken: string
 	ready: boolean
 	pendingOutput: string[]
+	/**
+	 * A host-routed `dtach -a` client that has not shown it attached yet (dtach's first output on a successful
+	 * attach is its clear-screen sequence). If it exits non-zero first, the ATTACH failed (master missing,
+	 * socket refused): that is never the end of the session, so its registry row and snapshot are never reaped.
+	 */
+	attachPending?: boolean
 }
+
+/** dtach's attach client writes this as its first output on every successful attach (verified with dtach 0.9). */
+const DTACH_ATTACH_CLEAR = '\x1b[H\x1b[J'
 
 const ptys = new Map<number, PtyEntry>()
 let nextPtyId = 1
@@ -936,6 +972,8 @@ const WARM_READY_MS = 150
 const WARM_RETRY_MS = 5_000
 
 const warmPtyBySession = new Map<string, pty.IPty>()
+/** Host-routed warm shells: their socket, captured before the host's create (never the mutable active profile). */
+const warmSocketBySession = new Map<string, string>()
 const warmTerminals = new TerminalWarmPool({
 	enabled: () => !profileSwitchAttestationMode && getSessionSupport() !== null,
 	cwd: () => terminalPreferences.snapshot().effectiveCwd,
@@ -945,6 +983,7 @@ const warmTerminals = new TerminalWarmPool({
 		if (!support || profileToken !== sessionProfileToken()) throw new Error('Terminal warmup is unavailable.')
 		const sessionId = sessions.newSessionId()
 		warmTerminals.reserveUnclaimed(sessionId)
+		if (terminalHost.routing() === 'host') return spawnHostWarm(support, sessionId, cwd, profileToken)
 		const proc = pty.spawn(support.dtach, sessions.buildSessionArgs(sessionId, defaultShell()), {
 			name: 'xterm-256color',
 			cols: 120,
@@ -957,7 +996,9 @@ const warmTerminals = new TerminalWarmPool({
 	},
 	killSession: sessionId => {
 		warmPtyBySession.delete(sessionId)
-		void sessions.killSession(sessionId)
+		const socket = warmSocketBySession.get(sessionId)
+		warmSocketBySession.delete(sessionId)
+		void (socket ? sessions.killSessionAt(socket) : sessions.killSession(sessionId))
 	},
 	scheduleReady: callback => {
 		const timer = setTimeout(callback, WARM_READY_MS)
@@ -970,6 +1011,80 @@ const warmTerminals = new TerminalWarmPool({
 		return { cancel: () => clearTimeout(timer) }
 	},
 })
+
+/** The warm shell's master comes from the terminal host; Electron's pty child is only its `dtach -a` client. */
+async function spawnHostWarm(
+	support: SessionSupport,
+	sessionId: string,
+	cwd: string,
+	profileToken: string,
+): Promise<{ sessionId: string; proc: WarmProcess }> {
+	const owningProfile = sessionProfileId
+	const socket = sessions.socketPathForProfile(owningProfile, sessionId)
+	const shell = defaultShell()
+	const stillCurrent = () =>
+		acceptsSessionIpcToken(profileToken) &&
+		sessionProfileId === owningProfile &&
+		getSessionSupport() === support &&
+		ordinarySessionAllowed(sessionId, owningProfile)
+	try {
+		await terminalHost.create(hostCreateInput(sessionId, support, socket, shell, ['-l'], cwd))
+	} catch (error) {
+		// A master may still appear for an unanswered create: kill it by its path now and once more later. The id
+		// stays reserved as unclaimed, so a restore never adopts it.
+		if (isTerminalHostUncertain(error)) killHostSocketNowAndLater(socket)
+		else warmTerminals.releaseUnclaimed(sessionId)
+		throw error
+	}
+	if (!stillCurrent()) {
+		void sessions.killSessionAt(socket)
+		throw new Error('The profile changed while the terminal was warming up.')
+	}
+	let proc: pty.IPty
+	try {
+		proc = pty.spawn(support.dtach, sessions.buildAttachArgs(socket), {
+			name: 'xterm-256color',
+			cols: 120,
+			rows: 40,
+			cwd,
+			env: terminalEnv(sessionId, support),
+		})
+	} catch (error) {
+		void sessions.killSessionAt(socket)
+		throw error
+	}
+	warmPtyBySession.set(sessionId, proc)
+	warmSocketBySession.set(sessionId, socket)
+	return { sessionId, proc: wrapWarmProcess(proc) }
+}
+
+/**
+ * The terminal host's create request for one session: the program's COMPLETE environment, exactly as node-pty
+ * would have given it to the shell under `dtach -A` (undefined values dropped, PWD = cwd, TERM = the pty name).
+ */
+function hostCreateInput(
+	sessionId: string,
+	support: SessionSupport,
+	socket: string,
+	program: string,
+	args: string[],
+	cwd: string,
+): TerminalHostCreateInput {
+	const env: Record<string, string> = {}
+	for (const [key, value] of Object.entries(terminalEnv(sessionId, support)))
+		if (typeof value === 'string') env[key] = value
+	env.PWD = cwd
+	env.TERM = 'xterm-256color'
+	return {
+		socket,
+		program,
+		args,
+		env,
+		cwd,
+		gate: true,
+		...(terminalRlimitNofile !== undefined ? { rlimitNofile: terminalRlimitNofile } : {}),
+	}
+}
 
 function killAllPtyClients(): void {
 	graceCloser.finalizeAll()
@@ -2305,6 +2420,7 @@ function publishOrdinaryPty(
 	support: SessionSupport | null,
 	prelude?: string,
 	attached?: 'created' | 'existing',
+	attachPending = false,
 ): PtySpawnResult {
 	const id = nextPtyId++
 	ptys.set(id, {
@@ -2314,9 +2430,19 @@ function publishOrdinaryPty(
 		profileToken: args.profileToken,
 		ready: true,
 		pendingOutput: [],
+		...(attachPending ? { attachPending: true } : {}),
 	})
 	const contents = event.sender
+	let attachOutput = attachPending ? '' : null
 	proc.onData(data => {
+		if (attachOutput !== null) {
+			attachOutput += data
+			if (attachOutput.length >= DTACH_ATTACH_CLEAR.length) {
+				const entry = ptys.get(id)
+				if (entry && attachOutput.startsWith(DTACH_ATTACH_CLEAR)) entry.attachPending = false
+				attachOutput = null
+			}
+		}
 		sendToLiveRenderer(contents, 'pty:data', id, data, args.profileToken)
 	})
 	proc.onExit(({ exitCode }) => {
@@ -2331,7 +2457,11 @@ function publishOrdinaryPty(
 		const selfEntry = ptys.get(id)
 		const selfExit = selfEntry !== undefined
 		ptys.delete(id)
-		if (selfExit && sessionId && support && selfEntry?.backing !== 'run-owned') {
+		// A `dtach -a` client that never attached says nothing about the session: keep its row and snapshot.
+		const attachFailed = selfEntry?.attachPending === true && exitCode !== 0
+		if (attachFailed && sessionId)
+			console.warn(`[helm] terminal ${sessionId}: dtach could not attach (exit ${exitCode}); its session is kept`)
+		if (selfExit && !attachFailed && sessionId && support && selfEntry?.backing !== 'run-owned') {
 			const sid = sessionId
 			if (!ordinarySessionAllowed(sid, owningProfile)) return
 			void sessions.reapSessionIfDead(sid).then(dead => {
@@ -2342,8 +2472,17 @@ function publishOrdinaryPty(
 				}
 			})
 		}
+		// attachFailed: the exit is the `-a` client's, not the session's (for the coming outage UI; older renderers
+		// ignore the extra argument).
 		if (!terminalTransferMain?.isSessionBusy(sessionId ?? ''))
-			sendToLiveRenderer(contents, 'pty:exit', id, exitCode, args.profileToken)
+			sendToLiveRenderer(
+				contents,
+				'pty:exit',
+				id,
+				exitCode,
+				args.profileToken,
+				...(attachFailed ? [{ attachFailed: true } satisfies PtyExitDetail] : []),
+			)
 	})
 	return { id, sessionId, ...(prelude ? { prelude } : {}), ...(attached ? { attached } : {}) }
 }
@@ -2359,20 +2498,26 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 	const rows = Math.max(2, Math.floor(args.rows) || 24)
 	const cwd = terminalPreferences.snapshot().effectiveCwd
 	const restoring = sessions.isValidSessionId(args.sessionId)
+	// Decided once per spawn, before any await (terminal-host-main.ts): `host` never falls back to `dtach -A`.
+	const routing = terminalHost.routing()
 	// A `helm term open` that main gave up on (the CLI was told nothing started): never a plain shell in its place.
 	if (restoring && terminalOpener.withdrawn(args.sessionId as string)) throw new Error('This terminal was withdrawn.')
 	if (!restoring && support) {
 		const claimed = warmTerminals.claim(args.profileToken, cwd)
 		if (claimed) {
 			const proc = warmPtyBySession.get(claimed.sessionId)
+			const warmSocket = warmSocketBySession.get(claimed.sessionId)
 			warmPtyBySession.delete(claimed.sessionId)
-			if (!proc) {
+			warmSocketBySession.delete(claimed.sessionId)
+			// Warmed under the other routing (an install or uninstall since): never hand out that kind of master.
+			if (!proc || !warmOriginMatches(warmSocket !== undefined, routing)) {
+				if (proc) console.log('[helm] dropped a terminal warmed before the terminal host routing changed')
 				try {
 					claimed.proc.kill()
 				} catch {
 					// already exited
 				}
-				void sessions.killSession(claimed.sessionId)
+				void (warmSocket ? sessions.killSessionAt(warmSocket) : sessions.killSession(claimed.sessionId))
 			} else {
 				support.registry.add(claimed.sessionId)
 				const published = publishOrdinaryPty(
@@ -2393,6 +2538,7 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 			}
 		}
 	}
+	if (routing === 'host') return spawnHostPty(event, args, support, owningProfile, cols, rows, cwd, restoring)
 
 	// With dtach: the pty child is the dtach CLIENT (`dtach -A <sock> -E -r winch
 	// <shell> -l`). `-A` makes one spawn path serve both fresh tabs (creates the
@@ -2445,10 +2591,164 @@ ipcMain.handle('pty:spawn', async (event, args: SpawnArgs) => {
 	return publishOrdinaryPty(event, args, proc, sessionId, owningProfile, support, undefined, attached)
 })
 
+/**
+ * pty:spawn with terminal host routing (docs/plans/terminal-host/proposal.md). Electron never starts a master here:
+ * the host does (`dtach -n` under its own identity, so the shell keeps the host's Full Disk Access), and node-pty
+ * only runs the `dtach -a` CLIENT. The profile and the socket path are captured before the first await and
+ * everything after it is built from them. When the host is unavailable nothing falls back to `dtach -A` or a plain
+ * shell, and a restored row or snapshot is never removed for it.
+ */
+async function spawnHostPty(
+	event: IpcMainInvokeEvent,
+	args: SpawnArgs,
+	support: SessionSupport | null,
+	owningProfile: string,
+	cols: number,
+	rows: number,
+	cwd: string,
+	restoring: boolean,
+): Promise<PtySpawnResult> {
+	if (!support) throw new Error(`${TERMINAL_HOST_UNAVAILABLE_PREFIX}persistent terminals are unavailable (no dtach).`)
+	const shell = defaultShell()
+	const sessionId = restoring ? (args.sessionId as string) : sessions.newSessionId()
+	const socket = sessions.socketPathForProfile(owningProfile, sessionId)
+	const recheck = (): boolean => {
+		try {
+			sessionIpcGate.require(args.profileToken)
+		} catch {
+			return false
+		}
+		return (
+			sessionProfileId === owningProfile &&
+			getSessionSupport() === support &&
+			ordinarySessionAllowed(sessionId, owningProfile)
+		)
+	}
+	const profileChanged = () => new Error('The profile changed while the terminal was starting.')
+
+	let kind: HostSpawnKind = restoring ? 'restore' : 'fresh'
+	let attached: 'created' | 'existing' | undefined
+	let launch: ReturnType<typeof terminalOpener.take> = null
+	let create: { program: string; args: string[]; cwd: string } | null = null
+	if (restoring) {
+		const probe = await sessions.probeSocket(socket)
+		if (!recheck()) throw new Error('The profile changed while the terminal was restoring.')
+		launch = terminalOpener.take(sessionId, owningProfile)
+		if (launch) {
+			kind = 'launch'
+			create = { program: launch.program, args: launch.shellArgs, cwd: launch.cwd }
+		} else if (hostRestoreAction(probe) === 'create') {
+			create = { program: shell, args: ['-l'], cwd }
+			// Until the host answers: a master found only by a later probe was this create's only after a dead one.
+			attached = probe === 'dead' ? 'created' : 'existing'
+		} else attached = 'existing'
+	} else {
+		// Fresh: no row yet. It is added only once the master exists and this call is still current, so no other
+		// renderer can know the id before then (and a profile switch meanwhile leaves no row in the old profile).
+		create = { program: shell, args: ['-l'], cwd }
+	}
+	const launchFailed = (error: unknown) => {
+		if (launch) void terminalOpener.started(sessionId, error instanceof Error ? error : new Error(String(error)))
+	}
+
+	if (create) {
+		let outcome: HostCreateOutcome
+		try {
+			const response = await terminalHost.create(
+				hostCreateInput(sessionId, support, socket, create.program, create.args, create.cwd),
+			)
+			outcome = { answered: response.result }
+		} catch (error) {
+			if (!isTerminalHostUncertain(error)) {
+				// Definite: nothing was started. A restored row and its snapshot stay; a fresh id never had a row.
+				launchFailed(error)
+				throw error
+			}
+			// The host may have started it: only the socket can tell.
+			const probe = await sessions.probeSocket(socket)
+			const next = hostUncertainAction(kind, probe)
+			if (next.action === 'fail') {
+				if (next.kill) killHostSocketNowAndLater(socket)
+				if (next.report === 'uncertain') terminalOpener.uncertain(sessionId)
+				else if (next.report === 'failed') {
+					const failed = new Error(
+						`${TERMINAL_HOST_UNAVAILABLE_PREFIX}the terminal host did not confirm the start and nothing is running.`,
+					)
+					launchFailed(failed)
+					throw failed
+				}
+				throw error
+			}
+			outcome = { uncertain: probe }
+		}
+		if ('answered' in outcome) {
+			if (kind !== 'restore' && outcome.answered === 'existing')
+				console.error(
+					`[helm] terminal ${sessionId}: the terminal host found a master already running for a brand-new id; it is left alone`,
+				)
+			if (!launch) attached = outcome.answered
+		}
+		if (!recheck()) {
+			const abandon = hostAbandonAction(kind, outcome)
+			if (abandon === 'kill') void sessions.killSessionAt(socket)
+			else if (abandon === 'warn')
+				console.error(`[helm] terminal ${sessionId}: not killing a master this call did not create`)
+			launchFailed(profileChanged())
+			throw profileChanged()
+		}
+	}
+
+	let proc: pty.IPty
+	try {
+		proc = pty.spawn(support.dtach, sessions.buildAttachArgs(socket), {
+			name: 'xterm-256color',
+			cols,
+			rows,
+			cwd: launch?.cwd ?? cwd,
+			env: terminalEnv(sessionId, support),
+		})
+	} catch (error) {
+		// No client: a master this call created for a fresh tab or a `helm term open` would only run unseen.
+		if (kind !== 'restore') void sessions.killSessionAt(socket)
+		launchFailed(error)
+		throw error
+	}
+	// Synchronously after the last recheck (nothing awaited since): the fresh row is committed only now.
+	if (kind === 'fresh') support.registry.add(sessionId)
+	if (launch) void terminalOpener.started(sessionId)
+	if (!restoring) warmTerminals.ensure()
+	return publishOrdinaryPty(event, args, proc, sessionId, owningProfile, support, undefined, attached, true)
+}
+
+/** A master an unanswered create may still start: killed by its captured path now and again later. */
+function killHostSocketNowAndLater(socket: string): void {
+	for (const delay of HOST_UNCERTAIN_KILL_DELAYS_MS) {
+		if (delay === 0) void sessions.killSessionAt(socket)
+		else setTimeout(() => void sessions.killSessionAt(socket), delay).unref()
+	}
+}
+
 // The input-mode guard's question (renderer/terminal-input-modes.ts): who has this terminal's foreground, its
 // shell or another process group. Read from the process table only; scheduled run-owned clients and anything
 // unclear answer null, and the guard then never guesses.
 const ptyForeground = createForegroundProbe()
+// Read-only terminal host routing/health for the renderer (the outage notice itself is decision D47). No paths,
+// no environment; gated like every other session IPC.
+ipcMain.handle('terminal-host:status', (_event, profileToken: unknown) =>
+	sessionIpcGate.handle(profileToken, null, () => terminalHost.status()),
+)
+let lastTerminalHostRouting = terminalHost.routing()
+terminalHost.onChange(status => {
+	// A shell warmed under the other routing would hand out the wrong master (an install or uninstall while running).
+	if (status.routing !== lastTerminalHostRouting) {
+		lastTerminalHostRouting = status.routing
+		warmTerminals.discard()
+		warmTerminals.ensure()
+	}
+	const win = mainWindow
+	if (!win || win.isDestroyed() || !sessionIpcAdmissionOpen) return
+	sendToLiveRenderer(win.webContents, 'terminal-host:changed', status, sessionProfileToken())
+})
 ipcMain.handle('pty:foreground', async (_event, id: unknown, profileToken: unknown): Promise<PtyForeground> => {
 	if (!sessionIpcGate.allows(profileToken) || typeof id !== 'number') return null
 	const entry = ptys.get(id)
@@ -3104,6 +3404,7 @@ ipcMain.handle('profiles:activate', (_event, id: string, profileToken: unknown) 
 
 void app.whenReady().then(async () => {
 	if (profileSwitchAttestationMode) app.dock?.hide()
+	terminalHost.start()
 	// Electron 43 hardcodes windowShouldZoom=YES even for maximizable:false.
 	// Install the AppKit delegate override before constructing any BrowserWindow.
 	installNativeWindowZoomGuard()
@@ -3480,6 +3781,7 @@ app.on('will-quit', () => {
 	agentDock.stop()
 	signalsMain.stop()
 	topicsMain.stop()
+	terminalHost.dispose()
 	// before-quit waits for stop/revoke before re-entering app.quit, so bridge
 	// shutdown always follows the final resident lease attempt. Release the
 	// provider watch first so a quit does not leave ClientCare polling on.

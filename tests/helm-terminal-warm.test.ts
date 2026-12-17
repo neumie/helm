@@ -157,3 +157,124 @@ test('an unexpected exit retries later instead of spinning', () => {
 	harness.retries[0]?.()
 	assert.equal(harness.procs.length, 2)
 })
+
+// Terminal host routing (app/src/terminal-host-main.ts): the master comes from the host, so spawn is asynchronous.
+function asyncPool() {
+	const killed: string[] = []
+	const procs: FakeProcess[] = []
+	const starts: Array<{
+		cwd: string
+		resolve: (spawn: WarmSpawn) => void
+		reject: (error: Error) => void
+	}> = []
+	const ready: Array<() => void> = []
+	let cwd = '/work'
+	let next = 0
+	const value = new TerminalWarmPool({
+		enabled: () => true,
+		cwd: () => cwd,
+		profileToken: () => 'work:1',
+		spawn: spawnCwd => {
+			next += 1
+			const sessionId = `a${next}`
+			value.reserveUnclaimed(sessionId)
+			return new Promise<WarmSpawn>((resolve, reject) => {
+				starts.push({ cwd: spawnCwd, resolve, reject })
+			})
+		},
+		killSession: sessionId => {
+			killed.push(sessionId)
+		},
+		scheduleReady: callback => {
+			ready.push(callback)
+			return { cancel: () => {} }
+		},
+		scheduleRetry: () => ({ cancel: () => {} }),
+	})
+	const finish = (index: number) => {
+		const proc = new FakeProcess()
+		procs.push(proc)
+		starts[index]?.resolve({ sessionId: `a${index + 1}`, proc })
+		return proc
+	}
+	return {
+		value,
+		killed,
+		procs,
+		starts,
+		ready,
+		finish,
+		setCwd: (nextCwd: string) => {
+			cwd = nextCwd
+		},
+	}
+}
+
+const settle = () => new Promise(done => setImmediate(done))
+
+test('an asynchronous start is never doubled while it runs, and a claim meanwhile gets nothing', async () => {
+	const harness = asyncPool()
+	harness.value.ensure()
+	harness.value.ensure()
+	assert.equal(harness.starts.length, 1)
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['a1'])
+	assert.equal(harness.value.claim('work:1', '/work'), null)
+	assert.equal(harness.starts.length, 1, 'claim while pending starts nothing new')
+	const proc = harness.finish(0)
+	await settle()
+	proc.emit('prompt')
+	harness.ready[0]?.()
+	const claimed = harness.value.claim('work:1', '/work')
+	assert.equal(claimed?.sessionId, 'a1')
+	assert.equal(claimed?.prelude, 'prompt')
+	// The claim starts the next one (asynchronously, once).
+	assert.equal(harness.starts.length, 2)
+})
+
+test('discard cancels a start in flight: its late shell is killed and never handed out', async () => {
+	const harness = asyncPool()
+	harness.value.ensure()
+	harness.value.discard()
+	assert.deepEqual(harness.killed, [], 'nothing to kill until the start answers')
+	// A new start may begin right away (e.g. after a cwd change): it is not blocked by the cancelled one.
+	harness.setCwd('/other')
+	harness.value.ensure()
+	assert.equal(harness.starts.length, 2)
+	assert.equal(harness.starts[1]?.cwd, '/other')
+	const late = harness.finish(0)
+	await settle()
+	assert.equal(late.killed, true)
+	assert.deepEqual(harness.killed, ['a1'])
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['a2'], 'the late id leaves the unclaimed set')
+	const current = harness.finish(1)
+	await settle()
+	current.emit('$ ')
+	harness.ready[0]?.()
+	assert.equal(harness.value.claim('work:1', '/other')?.sessionId, 'a2')
+	assert.equal(current.killed, false)
+})
+
+test('a failed asynchronous start adopts nothing, keeps its id hidden from restore and allows a new start', async () => {
+	const harness = asyncPool()
+	harness.value.ensure()
+	harness.starts[0]?.reject(new Error('Terminal host unavailable: The terminal host is not running.'))
+	await settle()
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['a1'], 'a master may still appear for it')
+	assert.equal(harness.value.claim('work:1', '/work'), null)
+	assert.equal(harness.starts.length, 2, 'the claim asked for a new one')
+	// A definite refusal (nothing created) gives the id back; the shell being handed out never is.
+	harness.value.releaseUnclaimed('a1')
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['a2'])
+	const proc = harness.finish(1)
+	await settle()
+	harness.value.releaseUnclaimed('a2')
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['a2'])
+	assert.equal(proc.killed, false)
+})
+
+test('a synchronous spawn (legacy dtach -A routing) still adopts at once', () => {
+	const harness = pool()
+	harness.value.ensure()
+	assert.equal(harness.procs.length, 1)
+	assert.deepEqual(harness.value.unclaimedSessionIds(), ['s1'])
+})

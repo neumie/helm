@@ -164,6 +164,7 @@ test('a normal launch owns every singleton effect', () => {
 		agentDock: true,
 		claudeUserHooks: true,
 		signalsRemoteReplies: true,
+		terminalHost: true,
 		windowTitle: 'Helm',
 	})
 })
@@ -181,6 +182,7 @@ test('side-by-side skips every owner effect but keeps the agent dock', () => {
 		agentDock: true,
 		claudeUserHooks: false,
 		signalsRemoteReplies: false,
+		terminalHost: false,
 		windowTitle: SIDE_BY_SIDE_TITLE,
 	})
 	assert.equal(startupPolicy({ ...base, sideBySide: true, customUserData: true, agentDockEnv: '0' }).agentDock, false)
@@ -255,6 +257,28 @@ test("only the operator's own Helm with the dock types Remote's Signals answers 
 	// Nothing to type through without the dock.
 	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).signalsRemoteReplies, false)
 	assert.match(main, /launchPolicy\.signalsRemoteReplies\s*\?\s*new SignalsRemoteReplies\(/)
+})
+
+test("only the operator's own Helm may start terminals through the live terminal host", () => {
+	assert.equal(startupPolicy(base).terminalHost, true)
+	// Harness, side-by-side and isolated runs keep in-process `dtach -A` forever and never contact the live host.
+	for (const run of [
+		{ screenshot: true },
+		{ attestation: true },
+		{ sideBySide: true, customUserData: true },
+		{ sideBySide: true, customUserData: true, isolatedHome: true },
+		{ customUserData: true },
+		{ tmpUserData: true },
+		{ socketDirOverride: true },
+		{ screenshot: true, socketDirOverride: true },
+	])
+		assert.equal(startupPolicy({ ...base, ...run }).terminalHost, false, JSON.stringify(run))
+	// The dock switch does not decide it.
+	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).terminalHost, true)
+	assert.equal(startupPolicy({ ...base, isolatedHome: true }).terminalHost, true)
+	// main.ts feeds HELM_SOCKET_DIR (set for side-by-side before the policy is computed) and the policy into the host.
+	assert.match(main, /socketDirOverride: process\.env\.HELM_SOCKET_DIR !== undefined/)
+	assert.match(main, /enabled: launchPolicy\.terminalHost/)
 })
 
 test('a read-only bridge refuses every daemon write but still reads', async () => {
