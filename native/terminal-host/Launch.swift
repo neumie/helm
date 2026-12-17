@@ -2,7 +2,7 @@
 //
 // Started from a terminal, a program is that terminal's TCC responsibility (its consents, its Full Disk
 // Access). posix_spawn with responsibility disclaimed makes the child responsible for itself, so Helm.app
-// gets its own TCC identity whoever started it (scripts/start.mjs). stdin/stdout/stderr, environment and
+// gets its own TCC identity whoever started it (scripts/start.mjs). stdin/stdout/stderr, environment (minus isUnsafeLaunchEnv) and
 // cwd are inherited unchanged; the child starts with default signal dispositions and an empty mask.
 // SIGTERM, SIGINT, SIGHUP and SIGQUIT sent to the launcher are forwarded to the child. The launcher
 // exits with the child's exit code, or 128 + signal when the child was killed by a signal.
@@ -48,9 +48,19 @@ func runLaunch(_ args: [String]) -> Never {
 
 	var cArgv: [UnsafeMutablePointer<CChar>?] = programArgs.map { strdup($0) }
 	cArgv.append(nil)
+	var cEnv: [UnsafeMutablePointer<CChar>?] = []
+	var entry = environ
+	while let pointer = entry.pointee {
+		let pair = String(cString: pointer)
+		let key = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+		if !isUnsafeLaunchEnv(key) { cEnv.append(strdup(pair)) }
+		entry += 1
+	}
+	cEnv.append(nil)
 	var pid: pid_t = 0
-	let spawned = posix_spawnp(&pid, program, nil, &attr, cArgv, environ)
+	let spawned = posix_spawnp(&pid, program, nil, &attr, cArgv, cEnv)
 	for pointer in cArgv { free(pointer) }
+	for pointer in cEnv { free(pointer) }
 	guard spawned == 0 else {
 		writeStderr("helm-terminal-host launch: could not start \(program): \(errnoText(spawned))\n")
 		exit(spawned == ENOENT ? 127 : 126)

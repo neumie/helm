@@ -838,6 +838,51 @@ int main(int argc, char **argv) {
 		assert.equal(mask, '0')
 	})
 
+	test('launch drops loader injection and Node switches from the environment it passes on', () => {
+		// node, not /bin/sh: SIP strips DYLD_* itself for system binaries, which would hide a missing scrub.
+		const out = execFileSync(
+			bin,
+			['launch', '--', process.execPath, '-e', 'process.stdout.write(JSON.stringify(process.env))'],
+			{
+				encoding: 'utf8',
+				env: {
+					...BASE_ENV,
+					DYLD_HELM_TEST: '1',
+					ELECTRON_RUN_AS_NODE: '1',
+					NODE_OPTIONS: '--no-warnings',
+					HELM_LAUNCH_KEEP: 'yes',
+				},
+			},
+		)
+		const seen = JSON.parse(out) as Record<string, string>
+		assert.equal(seen.HELM_LAUNCH_KEEP, 'yes')
+		for (const key of ['DYLD_HELM_TEST', 'ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS'])
+			assert.equal(seen[key], undefined, key)
+	})
+
+	test('create never passes DYLD_* to the terminal program', async () => {
+		const socket = `${root}/dyld-${shortId()}.sock`
+		const out = join(work, `dyld-${shortId()}`)
+		const script =
+			'require("fs").writeFileSync(process.argv[1], JSON.stringify(process.env)); setTimeout(() => {}, 600000)'
+		const created = await client.create({
+			socket,
+			program: process.execPath,
+			args: ['-e', script, out],
+			env: { ...BASE_ENV, DYLD_HELM_TEST: '1', NODE_OPTIONS: '--no-warnings', HELM_KEEP: 'yes' },
+			cwd: work,
+			gate: false,
+		})
+		assert.equal(created.result, 'created')
+		const text = await waitFor('the program to write its environment', () =>
+			existsSync(out) ? readFileSync(out, 'utf8') : null,
+		)
+		const seen = JSON.parse(text) as Record<string, string>
+		assert.equal(seen.HELM_KEEP, 'yes')
+		assert.equal(seen.NODE_OPTIONS, '--no-warnings')
+		assert.equal(seen.DYLD_HELM_TEST, undefined)
+	})
+
 	test('launch: exit codes pass through, a signal death is 128 + signal, a missing program is 127', () => {
 		const status = (...argv: string[]) => {
 			try {

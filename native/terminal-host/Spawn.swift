@@ -85,6 +85,8 @@ extension Server {
 			}
 			let pair = "\(key)=\(value)"
 			envBytes += pair.utf8.count
+			// Counted against the bound but never passed on: no loader injection into a shell with Full Disk Access.
+			if isUnsafeTerminalEnv(key) { continue }
 			env.append(pair)
 		}
 		guard envBytes <= ENV_BYTES else { return .failure("invalid", "env is too large.") }

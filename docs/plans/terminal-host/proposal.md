@@ -125,3 +125,7 @@ Další buildy hostu podepsané stejným certem grant zachovají. Grant se ztrat
    - test parity procesu: signály, `ulimit -n` a `taskpolicy` shellu z hostu proti shellu z node-pty,
    - porovnání rychlosti buildu v obou typech sessions.
 7. `npm run typecheck:all`, `npm test`, `npm run check:design`, app build; AGENTS.md doplnit.
+
+## Hranice stejného uživatele (po bezpečnostní review)
+
+Host ověřuje jen uid volajícího. Jakýkoli proces běžící jako Jakub si tedy může nechat spustit shell s FDA a Helm.app spouští JS z checkoutu, do kterého lze zapisovat. Tohle nic nerozšiřuje: takový proces už dnes může upravit `~/.zshrc` (načítá ho každý terminál s FDA) nebo `app/dist`, stejně jako u Terminal.app s FDA. Kontrola podpisu volajícího ani Electron fuses by hranici nepřidaly, dokud je helm CLI nepodepsaný node. Host přesto zahazuje `DYLD_*` z prostředí terminálů a v `launch` i `ELECTRON_RUN_AS_NODE` a `NODE_OPTIONS`, aby zděděná proměnná nevložila cizí kód do procesu s FDA.

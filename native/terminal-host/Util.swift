@@ -134,3 +134,16 @@ func monotonicMs() -> Double {
 func sleepMs(_ ms: Int) {
 	usleep(useconds_t(ms * 1000))
 }
+
+/// Environment a launched process must never inherit from whoever asked: dynamic-loader injection
+/// (DYLD_*) runs foreign code inside a process that holds Full Disk Access, and ELECTRON_RUN_AS_NODE /
+/// NODE_OPTIONS would turn the signed Helm.app into a plain Node runtime under Helm's own TCC grant.
+/// This narrows the same-uid surface; it is not a boundary against a process running as the user.
+func isUnsafeLaunchEnv(_ key: String) -> Bool {
+	key.hasPrefix("DYLD_") || key == "ELECTRON_RUN_AS_NODE" || key == "NODE_OPTIONS"
+}
+
+/// Only loader injection is dropped from a terminal's environment (a shell may legitimately carry NODE_OPTIONS).
+func isUnsafeTerminalEnv(_ key: String) -> Bool {
+	key.hasPrefix("DYLD_")
+}
