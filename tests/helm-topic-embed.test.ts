@@ -11,6 +11,7 @@ const {
 	sanitizeWebviewPreferences,
 	embedRequestDecision,
 	requestFrameOrigins,
+	UNKNOWN_FRAME_ORIGIN,
 	embedNavigationAllowed,
 	mainWindowNavigationAllowed,
 	isEmbedEscape,
@@ -425,7 +426,11 @@ test('the guards configure one in-memory topic-embed session that denies everyth
 	session.before?.({ url: 'http://localhost:7474/api/topics', resourceType: 'xhr' }, (r: unknown) => answers.push(r))
 	session.before?.({ url: 'http://localhost:6006/', resourceType: 'mainFrame' }, (r: unknown) => answers.push(r))
 	// The page a request comes from is its webContents' URL: a tailnet page reaching a local proxy is refused.
-	const from = (url: string) => ({ isDestroyed: () => false, getURL: () => url })
+	const from = (url: string) => ({
+		isDestroyed: () => false,
+		getURL: () => url,
+		mainFrame: { framesInSubtree: [{ origin: new URL(url).origin, url, parent: null, isDestroyed: () => false }] },
+	})
 	session.before?.(
 		{ url: 'http://127.0.0.1:3456/v1', resourceType: 'xhr', webContents: from('https://storybook.example.ts.net/') },
 		(r: unknown) => answers.push(r),
@@ -594,4 +599,22 @@ test('request origins: the requesting frame and every frame above it; with no fr
 		).reason,
 		'local-network',
 	)
+})
+
+test('request origins fail closed: an opaque origin or too many frames count as a page from elsewhere', () => {
+	const frame = (origin: string, parent: unknown = null) => ({ origin, url: '', parent, isDestroyed: () => false })
+	const top = frame('http://localhost:6006')
+	const opaque = requestFrameOrigins({ frame: frame('null', top) as never })
+	assert.ok(opaque.includes(UNKNOWN_FRAME_ORIGIN))
+	const decide = (frameOrigins: readonly string[]) =>
+		embedRequestDecision(
+			{ url: 'http://127.0.0.1:5173/x', resourceType: 'xhr', pageUrl: 'http://localhost:6006/', frameOrigins },
+			context,
+		)
+	assert.equal(decide(opaque).reason, 'local-network')
+	const many = Array.from({ length: 70 }, (_, i) => frame(`https://f${i}.example.com`, top))
+	const contents = { isDestroyed: () => false, mainFrame: { framesInSubtree: [top, ...many] } }
+	assert.deepEqual(requestFrameOrigins({ webContents: contents as never }), [UNKNOWN_FRAME_ORIGIN])
+	// A page whose frames are all on this Mac keeps its access.
+	assert.equal(decide(requestFrameOrigins({ frame: frame('http://localhost:6006', top) as never })).cancel, false)
 })

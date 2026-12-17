@@ -350,38 +350,43 @@ function requestPageUrl(details: { webContents?: WebContents }): string {
 	}
 }
 
-/** Bound on frames read per request (a page with more frames is judged on the first ones read, all http origins). */
+/** Bound on distinct origins kept per request; past it the request is judged as coming from elsewhere. */
 const MAX_FRAME_ORIGINS = 64
+/** Stands for an origin that cannot be named (opaque, unreadable, or past the bound): a page from elsewhere. */
+export const UNKNOWN_FRAME_ORIGIN = 'https://unknown-origin.invalid'
 
 /**
  * Where a request may come from besides the guest's top page: the requesting frame's origin and every ancestor's
  * (an about:blank, srcdoc, data: or blob: frame carries its creator's origin, and its creator sits above it), or,
- * when Electron names no frame (dedicated/shared workers), the origin of every frame in the page. Unreadable frames
- * add nothing; the top page is always judged on its own.
+ * when Electron names no frame (dedicated/shared workers), the origin of every frame in the page. Fails closed:
+ * an opaque (`null`) or unreadable origin, or more distinct origins than the bound, counts as a page from
+ * elsewhere, so it never reaches this Mac or its local network.
  */
 export function requestFrameOrigins(details: { frame?: WebFrameMain | null; webContents?: WebContents }): string[] {
-	const origins: string[] = []
+	const origins = new Set<string>()
 	const add = (frame: WebFrameMain | null | undefined) => {
 		try {
 			if (!frame || frame.isDestroyed()) return
-			for (const value of [frame.origin, frame.url]) if (typeof value === 'string' && value !== '') origins.push(value)
-		} catch {}
+			const origin = frame.origin
+			if (typeof origin !== 'string' || origin === '' || origin === 'null') origins.add(UNKNOWN_FRAME_ORIGIN)
+			else origins.add(origin)
+		} catch {
+			origins.add(UNKNOWN_FRAME_ORIGIN)
+		}
 	}
 	try {
 		if (details.frame) {
-			for (
-				let frame: WebFrameMain | null = details.frame;
-				frame && origins.length < MAX_FRAME_ORIGINS;
-				frame = frame.parent
-			)
-				add(frame)
+			// Chromium bounds frame depth, so the whole ancestor chain is read.
+			for (let frame: WebFrameMain | null = details.frame; frame; frame = frame.parent) add(frame)
 		} else {
 			const contents = details.webContents
-			if (contents && !contents.isDestroyed())
-				for (const frame of contents.mainFrame.framesInSubtree.slice(0, MAX_FRAME_ORIGINS)) add(frame)
+			if (contents && !contents.isDestroyed()) for (const frame of contents.mainFrame.framesInSubtree) add(frame)
 		}
-	} catch {}
-	return origins
+	} catch {
+		origins.add(UNKNOWN_FRAME_ORIGIN)
+	}
+	if (origins.size > MAX_FRAME_ORIGINS) return [UNKNOWN_FRAME_ORIGIN]
+	return [...origins]
 }
 
 /** The URL of a navigation event (Electron 25+ puts it on the event; the second argument is deprecated). */
