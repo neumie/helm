@@ -11,8 +11,14 @@ import transportModule from '../app/src/renderer/remote/transport.js'
 import type { RemoteTransport } from '../app/src/renderer/remote/transport.js'
 import type { RemoteTopicResponse } from '../src/remote/topics-protocol.js'
 
-const { RemoteTopicsController, remoteTopicsByArea, remoteTopicHistory, topicAnswerKey, topicWriteKey } =
-	controllerModule
+const {
+	RemoteTopicsController,
+	remoteTopicsByArea,
+	remoteTopicHistory,
+	topicAnswerKey,
+	topicVisualKey,
+	topicWriteKey,
+} = controllerModule
 const { enableTopicsFixture } = fixtureModule
 const { RemoteAccessError, RemoteTopicsError } = transportModule
 
@@ -307,4 +313,169 @@ test('areas sort with Other last; history filters and groups by day', async () =
 		all.reduce((sum, day) => sum + day.events.length, 0),
 		events.length,
 	)
+})
+
+// ---------- visuals: image bytes as blob: URLs for the open topic only ----------
+
+function countingUrls() {
+	const live = new Set<string>()
+	const revoked: string[] = []
+	let next = 0
+	return {
+		live,
+		revoked,
+		urls: {
+			create: () => {
+				const url = `blob:fixture/${++next}`
+				live.add(url)
+				return url
+			},
+			revoke: (url: string) => {
+				assert.ok(live.delete(url), `revoked once: ${url}`)
+				revoked.push(url)
+			},
+		},
+	}
+}
+
+async function settle(rounds = 6) {
+	for (let round = 0; round < rounds; round++) await setImmediate()
+}
+
+test("visuals: the open topic's images become blob URLs; closing the topic revokes every one", async () => {
+	const transport = {} as RemoteTransport
+	const fixture = enableTopicsFixture(transport, { latencyMs: 0, visuals: true })
+	const time = manualClock()
+	const blobs = countingUrls()
+	const controller = new RemoteTopicsController(transport, time.clock, blobs.urls)
+	controller.connect()
+	await time.tick()
+	controller.setOpen('udrzba')
+	// The fixture's image bytes come from real async work (no fixed turn count holds on a loaded machine).
+	const loaded = () => {
+		const images = controller.getSnapshot().images
+		return images.size === 4 && [...images.values()].every(image => image.status === 'ready')
+	}
+	for (let round = 0; round < 500 && !loaded(); round++) await settle(1)
+	const page = controller.detail('udrzba')
+	const shots = (page?.visuals ?? []).filter(visual => visual.kind === 'image')
+	assert.equal(shots.length, 4)
+	assert.ok(
+		shots.some(visual => visual.question !== undefined),
+		'a question carries its own images',
+	)
+	const images = controller.getSnapshot().images
+	assert.equal(images.size, 4)
+	for (const visual of shots) assert.equal(images.get(topicVisualKey('udrzba', visual))?.status, 'ready')
+	assert.equal(blobs.live.size, 4)
+	controller.setOpen('helm-temata')
+	for (let round = 0; round < 500 && controller.getSnapshot().images.size > 0; round++) await settle(1)
+	assert.equal(controller.getSnapshot().images.size, 0, 'another topic shows none of them')
+	assert.equal(blobs.live.size, 0)
+	assert.equal(blobs.revoked.length, 4)
+	fixture.dispose()
+})
+
+test('visuals: at most three reads at once; a failure waits for Retry; disconnect and 401 drop every URL', async () => {
+	const held: { id: number; done: ReturnType<typeof deferred<Blob>>; signal: AbortSignal }[] = []
+	const visuals = Array.from({ length: 5 }, (_, index) => ({
+		id: index + 1,
+		kind: 'image' as const,
+		label: `Shot ${index + 1}`,
+		width: 10,
+		height: 10,
+		bytes: 10,
+		sha256: String(index).repeat(64),
+	}))
+	const list = {
+		generatedAt: '2026-12-09T10:00:00.000Z',
+		topics: [],
+		omitted: 0,
+		observedAt: '2026-12-09T10:00:00.000Z',
+		hostEpoch: 'epoch',
+		canAnswer: true,
+	}
+	const page: RemoteTopicResponse = {
+		hostEpoch: 'epoch',
+		canAnswer: true,
+		topic: {
+			slug: 'udrzba',
+			title: 'Údržba',
+			area: '',
+			status: 'active',
+			turn: 'idle',
+			turnText: 'Quiet',
+			next: '',
+			updatedAt: '2026-12-09T10:00:00.000Z',
+			state: '',
+			waitingOn: '',
+			counts: { questions: 0, worktrees: 0, working: 0, pullRequests: 0, tasks: 0 },
+			questions: [],
+			decisions: [],
+			events: [],
+			worktrees: [],
+			pullRequests: [],
+			tasks: [],
+			unavailable: [],
+			visuals: [...visuals, { id: 9, kind: 'page', label: 'Storybook', url: 'https://x.example.ts.net/' }],
+		},
+	}
+	const transport = {
+		topics: async () => list,
+		topic: async () => page,
+		topicVisualImage: (_slug: string, id: number, signal: AbortSignal) => {
+			const done = deferred<Blob>()
+			held.push({ id, done, signal })
+			return done.promise
+		},
+	} as unknown as RemoteTransport
+	const time = manualClock()
+	const blobs = countingUrls()
+	const controller = new RemoteTopicsController(transport, time.clock, blobs.urls)
+	const disconnect = controller.connect()
+	await time.tick()
+	controller.setOpen('udrzba')
+	await settle()
+	assert.equal(held.length, 3, 'three in flight, two wait')
+	held[0]?.done.resolve(new Blob(['x']))
+	held[1]?.done.reject(new RemoteTopicsError(503, 'unavailable'))
+	await settle()
+	assert.equal(held.length, 5)
+	const key = (id: number) => topicVisualKey('udrzba', visuals[id - 1] as (typeof visuals)[number])
+	const images = () => controller.getSnapshot().images
+	assert.equal(images().get(key(1))?.status, 'ready')
+	assert.equal(images().get(key(2))?.status, 'failed')
+	assert.equal(images().size, 5, 'pages are not fetched')
+	controller.retryImage(key(2))
+	await settle()
+	assert.equal(images().get(key(2))?.status, 'loading')
+	assert.equal(held.length, 5, 'the retry waits for a free slot')
+	held[2]?.done.resolve(new Blob(['x']))
+	await settle()
+	assert.equal(held.length, 6)
+	assert.equal(held[5]?.id, 2)
+	disconnect()
+	assert.equal(blobs.live.size, 0, 'disconnect revokes')
+	assert.ok(
+		held.slice(3).every(read => read.signal.aborted),
+		'and aborts what is still reading',
+	)
+	held[3]?.done.resolve(new Blob(['late']))
+	await settle()
+	assert.equal(blobs.live.size, 0, 'a late read makes no URL')
+
+	const before = held.length
+	controller.connect()
+	await time.tick()
+	await settle()
+	const again = held.slice(before)
+	assert.equal(again.length, 3, 'reconnecting reads the open page images again')
+	again[0]?.done.resolve(new Blob(['x']))
+	await settle()
+	assert.ok(blobs.live.size > 0)
+	again[1]?.done.reject(new RemoteAccessError(401))
+	await settle()
+	assert.equal(controller.getSnapshot().status, 'access-ended')
+	assert.equal(controller.getSnapshot().images.size, 0)
+	assert.equal(blobs.live.size, 0, '401 revokes every URL')
 })

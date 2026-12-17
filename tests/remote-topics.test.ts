@@ -13,6 +13,7 @@ import {
 	type RemoteTopicList,
 	TOPICS_DETAIL_BYTES,
 	TOPICS_HEADER,
+	TOPICS_IMAGE_BYTES,
 	TOPICS_LIST_BYTES,
 	TOPICS_REQUEST_BYTES,
 	remoteTopicResponseSchema,
@@ -830,4 +831,199 @@ test('the runtime asks the daemon nothing until a browser opens Topics', async t
 	})
 	await runtime.stop()
 	assert.equal(hits, 0)
+})
+
+// ---------- visuals: image bytes (docs/plans/topics/visuals.md §7) ----------
+
+/** A real (tiny, header-valid) PNG of `width` × `height`: signature, IHDR, an empty IDAT, IEND. */
+function png(width: number, height: number): Uint8Array {
+	const chunk = (type: string, data: Uint8Array) => {
+		const out = new Uint8Array(12 + data.length)
+		const view = new DataView(out.buffer)
+		view.setUint32(0, data.length)
+		out.set(new TextEncoder().encode(type), 4)
+		out.set(data, 8)
+		return out
+	}
+	const ihdr = new Uint8Array(13)
+	new DataView(ihdr.buffer).setUint32(0, width)
+	new DataView(ihdr.buffer).setUint32(4, height)
+	ihdr.set([8, 6, 0, 0, 0], 8)
+	const parts = [
+		new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+		chunk('IHDR', ihdr),
+		chunk('IDAT', new Uint8Array(0)),
+		chunk('IEND', new Uint8Array(0)),
+	]
+	const bytes = new Uint8Array(parts.reduce((total, part) => total + part.length, 0))
+	let at = 0
+	for (const part of parts) {
+		bytes.set(part, at)
+		at += part.length
+	}
+	return bytes
+}
+
+function image(bytes: Uint8Array, type = 'image/png', status = 200): Response {
+	return new Response(bytes, { status, headers: { 'Content-Type': type, 'Content-Length': String(bytes.length) } })
+}
+
+const VISUAL = '/v1/topics/udrzba/visuals/7/image'
+
+test('an image visual reaches a device as checked bytes with the sniffed type, sandboxed and never cached', async t => {
+	const bytes = png(640, 400)
+	const f = fixture(t, {
+		handler: call =>
+			call.path === '/api/topics/remote/udrzba/visuals/7/image' ? image(bytes) : json({ error: 'nf' }, 404),
+	})
+	const device = f.device(false)
+	const response = await f.request(VISUAL, device.credential)
+	assert.equal(response.status, 200)
+	assert.equal(response.headers.get(TOPICS_HEADER), '1')
+	assert.equal(response.headers.get('Content-Type'), 'image/png')
+	assert.equal(response.headers.get('Content-Length'), String(bytes.length))
+	assert.equal(response.headers.get('Cache-Control'), 'no-store')
+	assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff')
+	assert.equal(response.headers.get('Content-Security-Policy'), "default-src 'none'; sandbox")
+	assert.equal(response.headers.get('Cross-Origin-Resource-Policy'), 'same-origin')
+	assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes)
+	assert.deepEqual(f.daemon.calls, [
+		{
+			method: 'GET',
+			path: '/api/topics/remote/udrzba/visuals/7/image',
+			authorization: `Bearer ${f.token}`,
+			body: null,
+		},
+	])
+})
+
+test('image bytes that are not what they claim, too big or over the pixel cap never reach the phone', async t => {
+	const f = fixture(t)
+	const device = f.device()
+	const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+	const cases: Array<[string, DaemonHandler, number, string]> = [
+		['declared jpeg, bytes png', () => image(png(10, 10), 'image/jpeg'), 503, 'unavailable'],
+		['an svg as png', () => image(svg, 'image/png'), 503, 'unavailable'],
+		['json body', () => json({ data: 1 }), 503, 'unavailable'],
+		['over the pixel cap', () => image(png(10_000, 10_000)), 503, 'unavailable'],
+		['a good one', () => image(png(10, 10)), 200, ''],
+		['gone', () => json({ error: 'Image not found' }, 404), 404, 'not_found'],
+	]
+	for (const [name, handler, status, error] of cases) {
+		f.daemon.set(handler)
+		const response = await f.request(VISUAL, device.credential)
+		assert.equal(response.status, status, name)
+		if (error) assert.deepEqual(await response.json(), { error }, name)
+		else await response.arrayBuffer()
+	}
+	f.daemon.set(
+		() =>
+			new Response(png(10, 10), {
+				headers: { 'Content-Type': 'image/png', 'Content-Length': String(TOPICS_IMAGE_BYTES + 1) },
+			}),
+	)
+	assert.equal((await f.request(VISUAL, device.credential)).status, 503)
+	const calls = f.daemon.calls.length
+	assert.equal((await f.request('/v1/topics/udrzba/visuals/0/image', device.credential)).status, 400)
+	assert.equal((await f.request('/v1/topics/Bad/visuals/7/image', device.credential)).status, 400)
+	assert.equal(
+		(await f.request(VISUAL, device.credential, undefined, { [TOPICS_HEADER]: '' })).status,
+		404,
+		'not negotiated',
+	)
+	assert.equal((await f.request(VISUAL, null)).status, 401)
+	const scoped = f.device(true, false, [randomUUID()])
+	assert.equal((await f.request(VISUAL, scoped.credential)).status, 404)
+	assert.equal(f.daemon.calls.length, calls, 'refused before the daemon')
+})
+
+test('client: a phone that went away leaves the image queue at once and never starts its read', async () => {
+	const releases: Array<() => void> = []
+	const urls: string[] = []
+	const daemon = {
+		calls: urls,
+		fetch: (async (input: string | URL | Request) => {
+			urls.push(String(input instanceof Request ? input.url : input))
+			return new Promise<Response>(resolve => {
+				releases.push(() => resolve(image(png(4, 4))))
+			})
+		}) as typeof globalThis.fetch,
+	}
+	const topics = new RemoteTopics({ fetch: daemon.fetch, readCapability: async () => TOKEN })
+	const settle = async () => {
+		for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve))
+	}
+	const busy = Array.from({ length: 3 }, (_, index) => topics.visualImage('udrzba', index + 1))
+	const gone = new AbortController()
+	const waiting = topics.visualImage('udrzba', 4, gone.signal)
+	const next = topics.visualImage('udrzba', 5)
+	await settle()
+	assert.equal(daemon.calls.length, 3)
+	gone.abort()
+	assert.deepEqual(await waiting, { ok: false, error: 'unavailable' }, 'answered without waiting for a slot')
+	// A freed slot goes to the next phone still waiting, not to the one that left.
+	releases.shift()?.()
+	await settle()
+	assert.equal(daemon.calls.length, 4)
+	assert.match(urls[3] ?? '', /visuals\/5\/image/)
+	// Woken for a slot after it left: the slot passes on.
+	const late = new AbortController()
+	const lateRead = topics.visualImage('udrzba', 6, late.signal)
+	const after = topics.visualImage('udrzba', 7)
+	await settle()
+	releases.shift()?.()
+	late.abort()
+	await settle()
+	assert.deepEqual(await lateRead, { ok: false, error: 'unavailable' })
+	while (releases.length > 0) {
+		releases.shift()?.()
+		await settle()
+	}
+	assert.ok((await after).ok)
+	assert.ok((await next).ok)
+	assert.ok((await Promise.all(busy)).every(result => result.ok))
+	assert.equal(
+		urls.some(url => /visuals\/(4|6)\/image/.test(url)),
+		false,
+		'never read',
+	)
+	// Already aborted: nothing at all.
+	const done = new AbortController()
+	done.abort()
+	assert.deepEqual(await topics.visualImage('udrzba', 8, done.signal), { ok: false, error: 'unavailable' })
+	topics.dispose()
+})
+
+test('client: image reads run at most three at a time and the rest wait their turn', async () => {
+	const releases: Array<() => void> = []
+	let active = 0
+	let peak = 0
+	const daemon = counting(
+		() =>
+			new Promise<Response>(resolve => {
+				active += 1
+				peak = Math.max(peak, active)
+				releases.push(() => {
+					active -= 1
+					resolve(image(png(4, 4)))
+				})
+			}),
+	)
+	const topics = new RemoteTopics({ fetch: daemon.fetch, readCapability: async () => TOKEN })
+	const reads = Array.from({ length: 5 }, (_, index) => topics.visualImage('udrzba', index + 1))
+	for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve))
+	assert.equal(daemon.calls.length, 3)
+	while (releases.length > 0 || daemon.calls.length < 5) {
+		releases.shift()?.()
+		await new Promise(resolve => setImmediate(resolve))
+		for (let turn = 0; turn < 10; turn++) await new Promise(resolve => setImmediate(resolve))
+	}
+	const results = await Promise.all(reads)
+	assert.equal(peak, 3)
+	assert.ok(results.every(result => result.ok && result.value.type === 'png'))
+	assert.equal(new Headers(daemon.calls[0]?.headers).get('Accept'), 'image/png, image/jpeg, image/webp')
+	assert.deepEqual(await topics.visualImage('udrzba', 0), { ok: false, error: 'invalid' })
+	assert.deepEqual(await topics.visualImage('Bad', 1), { ok: false, error: 'invalid' })
+	topics.dispose()
+	assert.deepEqual(await topics.visualImage('udrzba', 1), { ok: false, error: 'unavailable' })
 })

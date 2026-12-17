@@ -74,18 +74,22 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 		.poll(async () => ((await view.page.boundingBox())?.x ?? 0) - ((column?.x ?? 0) + (column?.width ?? 0)))
 		.toBeGreaterThanOrEqual(0)
 	await page.screenshot({ path: test.info().outputPath('topic-page.png') })
-	// What waits on Jakub and what is live is the page, in this order, then History (§9 ruling 136).
-	await expect(view.page.locator('.topics-section > .topics-heading > span:first-child')).toHaveText([
-		'For you',
-		'References',
-		'Waiting on others',
-		'Live',
-		'Decisions',
-	])
+	// What waits on Jakub and what is live is the page, in this order, then History (§9 ruling 136); no References
+	// section (Jakub 2026-12-17).
+	await expect
+		.poll(() =>
+			view.page
+				.locator('.topics-page-body > .topics-section')
+				.evaluateAll(elements => elements.map(element => element.getAttribute('aria-label'))),
+		)
+		.toEqual(['For you', 'Waiting on others', 'Live', 'Decisions'])
 	await expect(view.page.locator('.topics-section').last()).toHaveAttribute('aria-label', 'History')
 	await expect(view.page.locator('.topics-question[data-for="jakub"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-question[data-for="others"]')).toHaveCount(3)
 	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
+	// Decisions start folded: the heading with its count, the rows on a click.
+	await expect(view.page.locator('.topics-decision')).toHaveCount(0)
+	await view.page.getByRole('button', { name: 'Decisions 5' }).click()
 	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
 	// A worktree in Okena's Human column reads You, like the tile; Okena's column is its tooltip.
 	const human = view.page.locator('.topics-link[data-kind="worktree"] .topics-link-state').first()
@@ -97,8 +101,13 @@ test('a tile opens the topic page over the terminals; Esc closes it and focus re
 	await expect(history.getByRole('tab')).toHaveCount(0)
 	const entry = history.getByRole('button', { name: 'History 7' })
 	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	// The heading controls its body, mounted (empty, hidden) while folded.
+	const body = history.locator(`[id="${await entry.getAttribute('aria-controls')}"]`)
+	await expect(body).toHaveCount(1)
+	await expect(body).toBeHidden()
 	await entry.click()
 	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	await expect(body).toBeVisible()
 	await expect(history.locator('.topics-event')).toHaveCount(7)
 	await history.getByRole('tab', { name: 'Decisions' }).click()
 	await expect(history.locator('.topics-event')).toHaveCount(1)
@@ -160,6 +169,7 @@ test('Jakub writes what should happen under the state and Next: a note, a decisi
 	await field.fill('Semafor bez nové barvy.')
 	await composer.getByRole('button', { name: 'Save as decision' }).click()
 	await expect(composer.locator('output')).toHaveText('Saved under Decisions as yours.')
+	await view.page.getByRole('button', { name: /^Decisions \d+$/ }).click()
 	await expect(view.page.getByRole('region', { name: 'Decisions' })).toContainText('Semafor bez nové barvy.')
 	const writes = await page.evaluate(() => window.__topicsFixture?.writes.map(write => ({ ...write })))
 	expect(writes).toEqual([
@@ -272,6 +282,10 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 		.click()
 	const history = page.locator('.topics-page .topics-event-text')
 	await expect(history.locator('code').first()).toHaveText('feat/topics')
+	await page
+		.locator('.topics-page')
+		.getByRole('button', { name: /^Decisions \d+$/ })
+		.click()
 	await expect(page.locator('.topics-decision .topic-qa-answer-text strong')).toHaveText('databázi Helmu')
 	const before = page.url()
 	await history.getByRole('link', { name: 'https://github.com/neumie/helm/pull/61' }).click()
@@ -281,21 +295,21 @@ test('topic text is Markdown; a long state folds to Show all; links go to main, 
 	expect(page.url()).toBe(before)
 })
 
-test('references: a question shows its links under it; the topic shows References after For you, not in Live', async ({
+test('references: a question shows its links under it; the topic has no References section and its own links are not on the page (Jakub 2026-12-17)', async ({
 	page,
 }) => {
 	const view = await open(page, 'views-topics--topic')
 	await expect(view.page).toBeVisible()
-	// The topic's material: its own section right after For you (§9 ruling 136), web links clickable, documents as text.
-	const side = view.page.locator('.topics-page-body')
-	const references = side.getByRole('list', { name: 'References' })
-	await expect(references.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toBeVisible()
-	await expect(references).toContainText('Údržba & Servis – specifikace')
-	await expect(references.getByRole('link', { name: 'Údržba & Servis – specifikace' })).toHaveCount(0)
-	const refs = await references.boundingBox()
-	const forYou = await side.getByRole('region', { name: 'For you' }).boundingBox()
-	expect(refs && forYou && forYou.y + forYou.height <= refs.y + 1).toBe(true)
+	await expect(view.page.getByRole('region', { name: 'For you' })).toBeVisible()
+	// The topic's own links (a Storybook URL, a vault document, a meeting) are shown nowhere on the page.
+	await expect(view.page.getByRole('region', { name: 'References' })).toHaveCount(0)
+	await expect(view.page.getByRole('list', { name: 'References' })).toHaveCount(0)
+	await expect(view.page.getByRole('link', { name: 'Storybook: všechny návrhy P6' })).toHaveCount(0)
+	await expect(view.page).not.toContainText('Údržba & Servis – specifikace')
+	await expect(view.page).not.toContainText('Call s JVS 4. 12.')
 	await expect(view.page.locator('.topics-link[data-kind="doc"], .topics-link[data-kind="url"]')).toHaveCount(0)
+	// Live still shows the branches' worktrees.
+	await expect(view.page.locator('.topics-link[data-kind="worktree"]')).toHaveCount(2)
 	// A question's references sit right under it in For you; a click goes to main and the page stays.
 	const question = view.page.locator('.topics-question', { hasText: 'Žlutá v semaforu' })
 	const links = question.getByRole('list', { name: 'Links for this question' })
@@ -307,6 +321,67 @@ test('references: a question shows its links under it; the topic shows Reference
 		.toEqual(['https://storybook.crane-rental.example/?path=/story/proposals-p6-semafor--zluta'])
 	expect(page.url()).toBe(before)
 	await page.screenshot({ path: test.info().outputPath('references.png') })
+})
+
+test('Decisions start folded; a click unfolds them; an unfolded topic stays so per topic, across reopening and reload', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--tiles')
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	const decisions = view.page.getByRole('region', { name: 'Decisions' })
+	const entry = decisions.getByRole('button', { name: 'Decisions 5' })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await expect(decisions.locator('.topics-decision')).toHaveCount(0)
+	// The button controls the (empty, hidden) body region.
+	const controls = await entry.getAttribute('aria-controls')
+	expect(controls).toBeTruthy()
+	await expect(page.locator(`[id="${controls}"]`)).toBeHidden()
+	await page.screenshot({ path: test.info().outputPath('decisions-folded.png') })
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	await expect(decisions.locator('.topics-decision')).toHaveCount(5)
+	await expect(page.locator(`[id="${controls}"]`)).toBeVisible()
+	await decisions.locator('.topics-decision').last().scrollIntoViewIfNeeded()
+	await page.screenshot({ path: test.info().outputPath('decisions-open.png') })
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('["udrzba"]')
+	// Another topic still starts folded.
+	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
+	await expect(view.page.locator('h2')).toHaveText(/Časová osa/)
+	const other = view.page.getByRole('region', { name: 'Decisions' }).getByRole('button', { name: /^Decisions \d+$/ })
+	await expect(other).toHaveAttribute('aria-expanded', 'false')
+	await expect(view.page.locator('.topics-decision')).toHaveCount(0)
+	// Back to the first: still unfolded, after closing and reopening its page too.
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('button', { name: 'Decisions 5' })).toHaveAttribute('aria-expanded', 'true')
+	await view.page.focus()
+	await page.keyboard.press('Escape')
+	await expect(view.page).toHaveCount(0)
+	await view.topics.locator('.topics-tile[data-slug="udrzba"]').click()
+	await expect(view.page.getByRole('button', { name: 'Decisions 5' })).toHaveAttribute('aria-expanded', 'true')
+	await expect(view.page.locator('.topics-decision')).toHaveCount(5)
+	// And after a reload (localStorage).
+	await page.reload()
+	await expect.poll(() => page.evaluate(() => Boolean(window.__topicsFixture))).toBe(true)
+	await page.locator('section.topics .topics-tile[data-slug="udrzba"]').click()
+	const reloaded = page.locator('.topics-page').getByRole('button', { name: 'Decisions 5' })
+	await expect(reloaded).toHaveAttribute('aria-expanded', 'true')
+	await expect(page.locator('.topics-page .topics-decision')).toHaveCount(5)
+	// Folding it again forgets it.
+	await reloaded.click()
+	await expect(page.locator('.topics-page .topics-decision')).toHaveCount(0)
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('[]')
+})
+
+test('a broken Decisions memory never blocks the fold', async ({ page }) => {
+	await page.addInitScript(() => {
+		window.localStorage.setItem('helm.topics.decisionsOpen', '{not json')
+	})
+	const view = await open(page, 'views-topics--topic')
+	const entry = view.page.getByRole('button', { name: /^Decisions \d+$/ })
+	await expect(entry).toHaveAttribute('aria-expanded', 'false')
+	await entry.click()
+	await expect(entry).toHaveAttribute('aria-expanded', 'true')
+	expect(await page.evaluate(() => window.localStorage.getItem('helm.topics.decisionsOpen'))).toBe('["udrzba"]')
 })
 
 test('a tile says whose move in one short word in its title row; the page header names the agent', async ({ page }) => {
@@ -424,6 +499,7 @@ test('a decision with its question reads as labelled Question / Decision rows, w
 }) => {
 	const view = await open(page, 'views-topics--tiles')
 	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').click()
+	await view.page.getByRole('button', { name: /^Decisions \d+$/ }).click()
 	const decisions = view.page.locator('.topics-decision')
 	const first = decisions.first()
 	await expect(first.locator('.topic-qa-label')).toHaveText(['Question', 'Decision'])
@@ -665,6 +741,218 @@ test('readable ids and search: ⌘K from the terminal, ids typed any way, a ques
 	await view.topics.locator('.topics-tile[data-slug="casova-osa"]').focus()
 	await page.keyboard.press('/')
 	await expect(search).toBeFocused()
+})
+
+test('visuals sit beside their question and in the topic list; a thumbnail opens the lightbox, ← → step, Esc returns focus (§9 ruling 147)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--visuals', 1600)
+	const question = view.page.locator('.topics-question[data-visuals="beside"]').first()
+	await expect(question).toBeVisible()
+	const beside = question.locator('.topic-question-visuals')
+	await expect(beside.getByRole('button', { name: 'Open image: Varianta B: posunutý warning' })).toBeVisible()
+	await expect(beside.getByRole('button', { name: 'Open image: Varianta A: nová žlutá jen pro semafor' })).toBeVisible()
+	await expect(beside.getByRole('button', { name: 'Open live page: Storybook: Button tones' })).toBeVisible()
+	// A wide page: the visuals are a 280px column right of the question's text, not under it.
+	const text = await question.locator('.topics-question-text').boundingBox()
+	const column = await beside.boundingBox()
+	expect(text && column && column.x >= text.x + text.width).toBe(true)
+	expect(Math.round(column?.width ?? 0)).toBe(280)
+
+	// The topic's own visuals: one compact list after For you, never a grid, stage or filmstrip.
+	const list = view.page.getByRole('region', { name: 'Visuals' })
+	await expect(list.locator('.topics-heading')).toContainText('Visuals')
+	await expect(list.locator('.topic-visual-list-row .topic-visual-row-label')).toHaveText([
+		'Storybook: Button states',
+		'Přehled strojů po callu 4. 12.',
+		'Kontrola na stavbě (telefon)',
+		'Přihlášení po úpravě hesla',
+		'Dev server: přehled strojů',
+		'Vercel náhled P6',
+	])
+	await expect(view.page.locator('.topic-visual-grid, .topic-stage, .topic-filmstrip')).toHaveCount(0)
+	// A page off the embed list says so in its row and only opens in the browser.
+	const vercel = list.locator('.topic-visual-list-row').filter({ hasText: 'Vercel náhled P6' })
+	await expect(vercel.locator('.topic-visual-row-detail')).toContainText('not on the embed list')
+	await expect(vercel.getByRole('button', { name: 'Open in browser: Vercel náhled P6' })).toBeVisible()
+	await expect(vercel.locator('iframe, webview')).toHaveCount(0)
+	await page.screenshot({ path: test.info().outputPath('topic-visuals-beside.png') })
+
+	// The lightbox steps through every image of the page in page order; Esc closes, focus returns to the thumbnail.
+	const thumb = beside.getByRole('button', { name: 'Open image: Varianta B: posunutý warning' })
+	await thumb.click()
+	const lightbox = view.page.getByRole('dialog')
+	await expect(lightbox.locator('.topic-lightbox-title')).toHaveText('Varianta B: posunutý warning')
+	await expect(lightbox.locator('.topic-lightbox-meta')).toContainText('1 of 5')
+	await expect(lightbox.locator('.topic-lightbox-img')).toBeVisible()
+	await page.keyboard.press('ArrowRight')
+	await expect(lightbox.locator('.topic-lightbox-title')).toHaveText('Varianta A: nová žlutá jen pro semafor')
+	await expect(lightbox.locator('.topic-lightbox-meta')).toContainText('2 of 5')
+	await page.keyboard.press('Escape')
+	await expect(view.page.locator('.topic-lightbox')).toHaveCount(0)
+	await expect(thumb).toBeFocused()
+	// Esc closed the lightbox only, not the topic page.
+	await expect(view.page).toBeVisible()
+	// The question reads whole (text, meta and Answer) before what it shows.
+	const order = await question.evaluate(node =>
+		[...node.children].map(child => child.className).filter(name => /question-(meta|visuals)/.test(name)),
+	)
+	expect(order).toEqual(['topics-question-meta', 'topic-question-visuals'])
+})
+
+test('the lightbox is modal over the topic page only: keys typed in the search field stay there (§9 ruling 147)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--visuals', 1600)
+	const thumb = view.page.getByRole('button', { name: 'Open image: Varianta B: posunutý warning' })
+	await thumb.click()
+	const lightbox = view.page.getByRole('dialog')
+	await expect(lightbox.locator('.topic-lightbox-meta')).toContainText('1 of 5')
+	// Tab stays inside the lightbox.
+	for (let i = 0; i < 8; i++) {
+		await page.keyboard.press('Tab')
+		expect(await lightbox.evaluate(node => node.contains(document.activeElement))).toBe(true)
+	}
+	// Focus moved to the column's search field stays there; arrows and Esc there are the field's.
+	const search = view.topics.getByRole('searchbox', { name: 'Find a topic' })
+	await search.click()
+	await expect(search).toBeFocused()
+	await search.pressSequentially('jvs')
+	await expect(search).toHaveValue('jvs')
+	await page.keyboard.press('ArrowLeft')
+	await expect(search).toBeFocused()
+	await expect(lightbox.locator('.topic-lightbox-meta')).toContainText('1 of 5')
+	await expect(view.page.locator('.topic-lightbox')).toHaveCount(1)
+})
+
+test('a failed image recovers everywhere it is shown when its Retry reads it (§9 ruling 147)', async ({ page }) => {
+	const view = await open(page, 'views-topics--visuals-unreachable', 1600)
+	const failing = view.page
+		.locator('.topic-beside-image')
+		.filter({ has: page.locator('.topic-visual-retry') })
+		.first()
+	const id = await failing.locator('.topic-visual-thumb').getAttribute('data-visual-thumb')
+	// Pinned to that visual: once it recovers it has no Retry, and a filter on Retry would move on to another.
+	const item = view.page.locator('.topic-beside-image').filter({ has: page.locator(`[data-visual-thumb="${id}"]`) })
+	await expect(item.locator('.topic-visual-img-problem')).toHaveText('Image not loaded')
+	// The list's 56×42 thumbnail shows only the glyph; its name says it did not load.
+	const compact = view.page.locator('.topic-visual-list-row .topic-visual-img-problem').first()
+	await expect(compact).toHaveText('')
+	await expect(compact.locator('svg')).toHaveCount(1)
+	await expect(view.page.locator('.topic-visual-thumb-row').first()).toHaveAttribute('aria-label', /\(not loaded\)$/)
+	await page.evaluate(() => {
+		if (window.__topicsFixture) window.__topicsFixture.imagesFail = false
+	})
+	await item.locator('.topic-visual-retry').click()
+	// The thumbnail itself shows the image (its reader is not the Retry's), and Retry leaves.
+	await expect(item.locator('.topic-visual-thumb .topic-visual-img')).toBeVisible()
+	await expect(item.locator('.topic-visual-img-problem')).toHaveCount(0)
+	await expect(item.locator('.topic-visual-retry')).toHaveCount(0)
+})
+
+test('a live page beside a question expands over the topic page without reloading its frame; Esc and Collapse return (§9 ruling 147)', async ({
+	page,
+}) => {
+	await page.clock.install()
+	const view = await open(page, 'views-topics--visuals', 1600)
+	const opener = view.page.getByRole('button', { name: 'Open live page: Storybook: Button tones' })
+	const live = view.page.locator('.topic-live[data-preview="true"]').first()
+	await expect(live.locator('iframe.topic-live-frame')).toHaveCount(1)
+	// A preview is a picture: the frame is no Tab stop and nothing a screen reader enters.
+	const frame = live.locator('iframe.topic-live-frame')
+	await expect(frame).toHaveAttribute('inert', '')
+	await expect(frame).toHaveAttribute('tabindex', '-1')
+	await expect(frame).toHaveAttribute('aria-hidden', 'true')
+	await page.evaluate(() => {
+		const frame = document.querySelector('.topic-live[data-preview="true"] iframe.topic-live-frame')
+		;(window as unknown as { __liveFrame?: Element | null }).__liveFrame = frame
+	})
+	const sameFrame = () =>
+		page.evaluate(
+			() =>
+				(window as unknown as { __liveFrame?: Element | null }).__liveFrame ===
+				document.querySelector('.topic-live[data-preview="true"] iframe.topic-live-frame'),
+		)
+
+	await opener.click()
+	await expect(live).toHaveAttribute('data-expanded', 'true')
+	await expect(live).toHaveAttribute('role', 'dialog')
+	// It covers the whole topic page.
+	const pageBox = await view.page.boundingBox()
+	const liveBox = await live.boundingBox()
+	expect(pageBox && liveBox && Math.abs(liveBox.width - pageBox.width) <= 1).toBe(true)
+	expect(pageBox && liveBox && liveBox.height >= pageBox.height - 1).toBe(true)
+	await expect(live.getByRole('button', { name: 'Collapse' })).toBeVisible()
+	await expect(live.getByRole('button', { name: 'Open in browser' })).toBeVisible()
+	await expect(live.getByRole('button', { name: /^Hide: / })).toBeVisible()
+	expect(await sameFrame()).toBe(true)
+	// Focus goes to Collapse; Tab cycles inside the expanded page and never reaches the page under it.
+	await expect(live.getByRole('button', { name: 'Collapse' })).toBeFocused()
+	for (let i = 0; i < 8; i++) {
+		await page.keyboard.press('Tab')
+		expect(await live.evaluate(node => node.contains(document.activeElement))).toBe(true)
+	}
+	await live.getByRole('button', { name: 'Collapse' }).focus()
+	// The topic page re-renders every 30 s (its ages): focus stays, the page stays expanded.
+	await page.clock.fastForward(31_000)
+	await page.clock.fastForward(31_000)
+	await expect(live).toHaveAttribute('data-expanded', 'true')
+	await expect(live.getByRole('button', { name: 'Collapse' })).toBeFocused()
+	await page.screenshot({ path: test.info().outputPath('topic-visuals-expanded.png') })
+	await page.keyboard.press('Escape')
+	await expect(live).not.toHaveAttribute('data-expanded', 'true')
+	await expect(view.page).toBeVisible()
+	expect(await sameFrame()).toBe(true)
+	await expect(opener).toBeFocused()
+
+	await opener.click()
+	await expect(live).toHaveAttribute('data-expanded', 'true')
+	await live.getByRole('button', { name: 'Collapse' }).click()
+	await expect(live).not.toHaveAttribute('data-expanded', 'true')
+	expect(await sameFrame()).toBe(true)
+})
+
+test('an unreachable live page says so with Retry and Open in browser, never an empty frame (§9 ruling 147)', async ({
+	page,
+}) => {
+	const view = await open(page, 'views-topics--visuals-unreachable', 1600)
+	const live = view.page.locator('.topic-live[data-preview="true"]').first()
+	await expect(live).toHaveAttribute('data-state', 'unreachable')
+	await expect(live.locator('.topic-live-note')).toContainText('Not reachable: nothing answers at')
+	// The frame itself is not shown while nothing answers.
+	await expect(live.locator('.topic-live-frame')).toBeHidden()
+	await live.getByRole('button', { name: /^Open live page/ }).click()
+	await expect(live).toHaveAttribute('data-expanded', 'true')
+	await expect(live.locator('.topic-live-cover').getByRole('button', { name: 'Retry' })).toBeVisible()
+	await expect(live.locator('.topic-live-cover').getByRole('button', { name: 'Open in browser' })).toBeVisible()
+	await expect(live.locator('.topic-live-frame')).toBeHidden()
+	await page.screenshot({ path: test.info().outputPath('topic-visuals-unreachable.png') })
+	await page.keyboard.press('Escape')
+	// Images that could not be read say so and offer Retry.
+	await expect(view.page.locator('.topic-visual-img-problem').first()).toHaveText('Image not loaded')
+	await expect(view.page.locator('.topic-visual-retry').first()).toBeVisible()
+})
+
+test('Hide moves a visual into the "N hidden" fold; Show again brings it back (§9 ruling 147)', async ({ page }) => {
+	const view = await open(page, 'views-topics--visuals', 1600)
+	const list = view.page.getByRole('region', { name: 'Visuals' })
+	const fold = list.locator('.topic-visual-hidden-toggle')
+	await expect(fold).toHaveText('2 hidden')
+	await list.getByRole('button', { name: 'Hide: Kontrola na stavbě (telefon)' }).click()
+	await expect
+		.poll(() => page.evaluate(() => window.__topicsFixture?.hiddenChanges.map(change => change.hidden)))
+		.toEqual([true])
+	await expect(list.locator('.topic-visual-list-row').filter({ hasText: 'Kontrola na stavbě' })).toHaveCount(0)
+	await expect(fold).toHaveText('3 hidden')
+	await fold.click()
+	const row = list.locator('.topic-visual-hidden-row').filter({ hasText: 'Kontrola na stavbě (telefon)' })
+	await expect(row).toContainText('hidden')
+	await row.getByRole('button', { name: 'Show again: Kontrola na stavbě (telefon)' }).click()
+	await expect
+		.poll(() => page.evaluate(() => window.__topicsFixture?.hiddenChanges.map(change => change.hidden)))
+		.toEqual([true, false])
+	await expect(list.locator('.topic-visual-list-row').filter({ hasText: 'Kontrola na stavbě' })).toHaveCount(1)
+	await expect(fold).toHaveText('2 hidden')
 })
 
 /** Writes `line` on the first row of the active terminal's cleared screen; its first cell's point. */

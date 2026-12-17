@@ -490,7 +490,7 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 			id: 'topics',
 			title: 'Topics',
 			description:
-				'Helm writes one read-only Markdown file per topic into this folder (for example a folder in your Obsidian vault). Empty = no mirror. Files Helm did not write are never overwritten. Okena on the phone: the web address Helm Remote links when an agent waits for you (Okena’s web client); empty = no link.',
+				'Helm writes one read-only Markdown file per topic into this folder (for example a folder in your Obsidian vault). Empty = no mirror. Files Helm did not write are never overwritten. Okena on the phone: the web address Helm Remote links when an agent waits for you (Okena’s web client); empty = no link. Embed hosts: where the live pages agents attach to a topic may come from, besides localhost, 127.0.0.1, [::1] and *.ts.net (one host or *.domain per line).',
 			controls: [
 				{
 					type: 'field',
@@ -505,6 +505,14 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 					label: 'Okena on the phone',
 					input: 'text',
 					placeholder: 'https://your-mac.your-tailnet.ts.net:8443/',
+				},
+				{
+					type: 'field',
+					path: ['topics', 'embedHosts'],
+					label: 'Embed hosts',
+					input: 'textarea',
+					placeholder:
+						"One per line: host or *.domain. Built in: localhost, 127.0.0.1, [::1] and this Mac's own tailnet (*.<tailnet>.ts.net, from Tailscale). Pages elsewhere are links, not live.",
 				},
 			],
 		},

@@ -5,6 +5,7 @@ import type {
 	RemoteTopicDetail,
 	RemoteTopicResponse,
 	RemoteTopicSummary,
+	RemoteTopicVisual,
 	RemoteTopicsResponse,
 } from '../../../../src/remote/topics-protocol.js'
 import type { TopicDecision, TopicDetail, TopicEvent } from '../../shared-helm'
@@ -29,6 +30,14 @@ export interface TopicsFixtureOptions {
 	agentWaits?: 'message' | 'unread'
 	/** The host's `topics.okenaWebUrl`. */
 	okenaUrl?: string
+	/**
+	 * Údržba carries visuals (docs/plans/topics/visuals.md §7): stand-in screenshots drawn on a canvas (real PNG
+	 * bytes, served through `topicVisualImage`), one tied to its first question, a Storybook page the phone can
+	 * open and a dev-server page that stays on the Mac.
+	 */
+	visuals?: boolean
+	/** With `visuals`: image reads fail (the phone shows its Retry). */
+	visualsFail?: boolean
 }
 
 export interface TopicsFixtureAnswer {
@@ -63,7 +72,223 @@ function summary(detail: TopicDetail): RemoteTopicSummary {
 	}
 }
 
-function detailOf(detail: TopicDetail, okenaUrl?: string): RemoteTopicDetail {
+// ---------- visuals: stand-in screenshots ----------
+
+interface FixtureShot {
+	label: string
+	width: number
+	height: number
+	/** Tied to the topic's first open question for Jakub. */
+	question?: boolean
+	draw: (context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, width: number, height: number) => void
+}
+
+type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
+
+const MACHINES = [
+	['JCB 531-70', 'Hala B', 'ok'],
+	['Manitou MT 1840', 'Středisko Brno', 'warn'],
+	['Liebherr LTM 1050', 'Servis', 'bad'],
+	['Bobcat T590', 'Hala A', 'ok'],
+	['Genie S-65', 'Zakázka Kolín', 'warn'],
+	['Haulotte HA16', 'Hala B', 'ok'],
+	['Merlo P40.17', 'Středisko Praha', 'ok'],
+	['JLG 660SJ', 'Servis', 'bad'],
+	['Terex TA6', 'Hala A', 'ok'],
+] as const
+
+function rounded(context: Context, x: number, y: number, width: number, height: number, radius: number): void {
+	context.beginPath()
+	context.roundRect(x, y, width, height, radius)
+	context.fill()
+}
+
+/** A desktop admin screen: the machine list with its traffic-light state (`warn` in the given yellow). */
+function machineList(yellow: string, title: string) {
+	return (context: Context, width: number, height: number) => {
+		context.fillStyle = '#f6f7f9'
+		context.fillRect(0, 0, width, height)
+		context.fillStyle = '#1f2937'
+		context.fillRect(0, 0, 220, height)
+		context.fillStyle = '#ffffff'
+		context.font = '600 20px system-ui, sans-serif'
+		context.fillText('Crane Rental', 24, 44)
+		context.font = '15px system-ui, sans-serif'
+		for (const [index, item] of ['Přehled', 'Stroje', 'Servis', 'Zakázky', 'Sklad'].entries()) {
+			context.fillStyle = index === 1 ? '#ffffff' : '#9ca3af'
+			if (index === 1) {
+				context.fillStyle = '#374151'
+				rounded(context, 12, 84 + index * 40, 196, 32, 6)
+				context.fillStyle = '#ffffff'
+			}
+			context.fillText(item, 28, 105 + index * 40)
+		}
+		context.fillStyle = '#111827'
+		context.font = '600 26px system-ui, sans-serif'
+		context.fillText(title, 260, 60)
+		context.fillStyle = '#ffffff'
+		rounded(context, 260, 90, width - 300, height - 130, 10)
+		context.font = '600 14px system-ui, sans-serif'
+		context.fillStyle = '#6b7280'
+		for (const [x, text] of [
+			[290, 'Stav'],
+			[360, 'Stroj'],
+			[660, 'Umístění'],
+			[920, 'Poslední revize'],
+		] as const)
+			context.fillText(text, x, 128)
+		const colors = { ok: '#16a34a', warn: yellow, bad: '#dc2626' } as const
+		context.font = '15px system-ui, sans-serif'
+		const rows = Math.min(MACHINES.length, Math.floor((height - 190) / 52))
+		for (let index = 0; index < rows; index++) {
+			const [name, place, state] = MACHINES[index] as (typeof MACHINES)[number]
+			const y = 150 + index * 52
+			context.fillStyle = '#e5e7eb'
+			context.fillRect(280, y, width - 340, 1)
+			context.fillStyle = colors[state]
+			context.beginPath()
+			context.arc(306, y + 26, 9, 0, Math.PI * 2)
+			context.fill()
+			context.fillStyle = '#111827'
+			context.fillText(name, 360, y + 31)
+			context.fillStyle = '#4b5563'
+			context.fillText(place, 660, y + 31)
+			context.fillText(`${((index * 7) % 28) + 1}. 11. 2026`, 920, y + 31)
+		}
+	}
+}
+
+/** A phone screen: one service record with its checklist. */
+function serviceRecord(context: Context, width: number, height: number): void {
+	context.fillStyle = '#ffffff'
+	context.fillRect(0, 0, width, height)
+	context.fillStyle = '#111827'
+	context.font = '600 40px system-ui, sans-serif'
+	context.fillText('9:41', 48, 70)
+	context.font = '600 48px system-ui, sans-serif'
+	context.fillText('Servisní záznam', 48, 190)
+	context.fillStyle = '#6b7280'
+	context.font = '32px system-ui, sans-serif'
+	context.fillText('Manitou MT 1840 · Středisko Brno', 48, 245)
+	const items = ['Hydraulika', 'Brzdy', 'Pneumatiky', 'Osvětlení', 'Bezpečnostní pás', 'Výložník']
+	for (const [index, item] of items.entries()) {
+		const y = 310 + index * 130
+		context.fillStyle = '#f3f4f6'
+		rounded(context, 40, y, width - 80, 110, 20)
+		context.fillStyle = '#111827'
+		context.font = '34px system-ui, sans-serif'
+		context.fillText(item, 80, y + 66)
+		context.fillStyle = index === 2 ? '#f59e0b' : '#16a34a'
+		rounded(context, width - 250, y + 28, 170, 54, 27)
+		context.fillStyle = '#ffffff'
+		context.font = '600 28px system-ui, sans-serif'
+		context.fillText(index === 2 ? 'Ověřit' : 'V pořádku', width - 232, y + 65)
+	}
+	context.fillStyle = '#2563eb'
+	rounded(context, 40, height - 170, width - 80, 110, 24)
+	context.fillStyle = '#ffffff'
+	context.font = '600 36px system-ui, sans-serif'
+	context.fillText('Uložit záznam', width / 2 - 115, height - 103)
+}
+
+const SHOTS: readonly FixtureShot[] = [
+	{
+		label: 'Varianta A: nová žlutá jen pro semafor',
+		width: 1280,
+		height: 760,
+		question: true,
+		draw: machineList('#eab308', 'Stroje (varianta A)'),
+	},
+	{
+		label: 'Varianta B: posunutý warning',
+		width: 1280,
+		height: 760,
+		question: true,
+		draw: machineList('#f97316', 'Stroje (varianta B)'),
+	},
+	{ label: 'P6 přehled strojů po callu 4. 12.', width: 1280, height: 800, draw: machineList('#f59e0b', 'Stroje') },
+	{ label: 'Servisní záznam na telefonu', width: 750, height: 1500, draw: serviceRecord },
+]
+
+const PAGES: readonly { label: string; url?: string }[] = [
+	{
+		label: 'Storybook: P6 semafor',
+		url: 'https://storybook.crane-rental.example/?path=/story/proposals-p6-semafor--zluta',
+	},
+	{ label: 'Dev server: přehled strojů' },
+]
+
+/** A header-only PNG of the right size, where no canvas exists (Node tests): enough for every check but a decode. */
+function headerPng(width: number, height: number): Uint8Array<ArrayBuffer> {
+	const bytes = new Uint8Array(8 + 25 + 12 + 12)
+	bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+	const view = new DataView(bytes.buffer)
+	view.setUint32(8, 13)
+	bytes.set([0x49, 0x48, 0x44, 0x52], 12)
+	view.setUint32(16, width)
+	view.setUint32(20, height)
+	bytes.set([8, 6, 0, 0, 0], 24)
+	bytes.set([0x49, 0x44, 0x41, 0x54], 37)
+	bytes.set([0x49, 0x45, 0x4e, 0x44], 49)
+	return bytes
+}
+
+async function drawShot(shot: FixtureShot): Promise<Uint8Array<ArrayBuffer>> {
+	if (typeof OffscreenCanvas === 'function') {
+		const canvas = new OffscreenCanvas(shot.width, shot.height)
+		const context = canvas.getContext('2d')
+		if (context) {
+			shot.draw(context, shot.width, shot.height)
+			return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
+		}
+	}
+	return headerPng(shot.width, shot.height)
+}
+
+async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+	if (globalThis.crypto?.subtle) {
+		const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
+		return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+	}
+	// No hash in a non-secure context: any stable 64-hex value (the phone then compares only the length).
+	let hash = 0x811c9dc5
+	for (const byte of bytes) hash = Math.imul(hash ^ byte, 0x01000193) >>> 0
+	return hash.toString(16).padStart(8, '0').repeat(8)
+}
+
+interface FixtureVisuals {
+	visuals: RemoteTopicVisual[]
+	bytes: Map<number, Uint8Array<ArrayBuffer>>
+}
+
+async function fixtureVisuals(questionId: number | null): Promise<FixtureVisuals> {
+	const bytes = new Map<number, Uint8Array<ArrayBuffer>>()
+	const visuals: RemoteTopicVisual[] = []
+	let id = 9100
+	for (const shot of SHOTS) {
+		id++
+		const png = await drawShot(shot)
+		bytes.set(id, png)
+		visuals.push({
+			id,
+			kind: 'image',
+			label: shot.label,
+			...(shot.question && questionId !== null ? { question: questionId } : {}),
+			width: shot.width,
+			height: shot.height,
+			bytes: png.length,
+			sha256: await sha256(png),
+		})
+	}
+	for (const page of PAGES) {
+		id++
+		visuals.push({ id, kind: 'page', label: page.label, ...(page.url ? { url: page.url } : {}) })
+	}
+	// Newest first, as the daemon sends them.
+	return { visuals: visuals.reverse(), bytes }
+}
+
+function detailOf(detail: TopicDetail, okenaUrl?: string, visuals?: RemoteTopicVisual[]): RemoteTopicDetail {
 	const head = summary(detail)
 	return {
 		slug: head.slug,
@@ -136,6 +361,7 @@ function detailOf(detail: TopicDetail, okenaUrl?: string): RemoteTopicDetail {
 			.filter(link => link.kind === 'url' && WEB.test(link.ref))
 			.map(link => ({ url: link.ref, label: link.label })),
 		...(okenaUrl && detail.live.worktrees.some(worktree => worktree.message !== undefined) ? { okenaUrl } : {}),
+		...(visuals && visuals.length > 0 ? { visuals } : {}),
 	}
 }
 
@@ -166,7 +392,14 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	const timers = new Set<ReturnType<typeof setTimeout>>()
 
 	if (options.unsupported) {
-		for (const member of ['topics', 'topic', 'answerTopic', 'setTopicStatus', 'writeTopic'] as const)
+		for (const member of [
+			'topics',
+			'topic',
+			'answerTopic',
+			'setTopicStatus',
+			'writeTopic',
+			'topicVisualImage',
+		] as const)
 			Reflect.deleteProperty(transport, member)
 		return { answers, statusChanges, writes, next, dispose: () => {} }
 	}
@@ -190,6 +423,33 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 		return detail
 	}
 	const canAnswer = options.readOnly !== true
+	const firstQuestion =
+		details.find(detail => detail.slug === 'udrzba')?.questions.find(q => q.state === 'open' && q.for === 'jakub')
+			?.id ?? null
+	const shots: Promise<FixtureVisuals> = options.visuals
+		? fixtureVisuals(firstQuestion)
+		: Promise.resolve({ visuals: [], bytes: new Map() })
+	/** The page as the host would send it: Údržba's visuals (only the open question's ones keep `question`). */
+	const page = async (slug: string): Promise<RemoteTopicDetail> => {
+		const detail = find(slug)
+		if (slug !== 'udrzba') return detailOf(detail, options.okenaUrl)
+		const open = new Set(detail.questions.filter(q => q.state === 'open').map(q => q.id))
+		const visuals = (await shots).visuals.map(visual => {
+			if (visual.question === undefined || open.has(visual.question)) return visual
+			const { question: _question, ...rest } = visual
+			return rest
+		})
+		return detailOf(detail, options.okenaUrl, visuals)
+	}
+	transport.topicVisualImage = async (slug, id, signal) => {
+		await wait(signal)
+		find(slug)
+		const { visuals, bytes } = await shots
+		const png = slug === 'udrzba' && visuals.some(visual => visual.id === id) ? bytes.get(id) : undefined
+		if (!png) throw new RemoteTopicsError(404, 'not_found')
+		if (options.visualsFail) throw new RemoteTopicsError(503, 'unavailable')
+		return new Blob([png], { type: 'image/png' })
+	}
 
 	transport.topics = async signal => {
 		await wait(signal)
@@ -210,7 +470,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 	}
 	transport.topic = async (slug, signal) => {
 		await wait(signal)
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) } satisfies RemoteTopicResponse
+		return { hostEpoch, canAnswer, topic: await page(slug) } satisfies RemoteTopicResponse
 	}
 	transport.answerTopic = async (slug, questionId, request, signal) => {
 		answers.push({ slug, questionId, text: request.text, hostEpoch: request.hostEpoch })
@@ -260,7 +520,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			next.unknown = false
 			throw new RemoteTopicsError(504, 'unknown')
 		}
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
+		return { hostEpoch, canAnswer, topic: await page(slug) }
 	}
 	transport.setTopicStatus = async (slug, request, signal) => {
 		statusChanges.push({
@@ -340,7 +600,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			next.unknown = false
 			throw new RemoteTopicsError(504, 'unknown')
 		}
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
+		return { hostEpoch, canAnswer, topic: await page(slug) }
 	}
 	transport.writeTopic = async (slug, request, signal) => {
 		writes.push({ slug, text: request.text, as: request.as, hostEpoch: request.hostEpoch })
@@ -388,7 +648,7 @@ export function enableTopicsFixture(transport: RemoteTransport, options: TopicsF
 			next.unknown = false
 			throw new RemoteTopicsError(504, 'unknown')
 		}
-		return { hostEpoch, canAnswer, topic: detailOf(find(slug), options.okenaUrl) }
+		return { hostEpoch, canAnswer, topic: await page(slug) }
 	}
 	return {
 		answers,

@@ -96,3 +96,29 @@ export const BriefMeOff: Story = { args: { topics: { start: 'topics', dispatcher
  * fixture topics answers. Ids `JVS·1`, `HELM·2`, questions `Q101`: type them, or words without accents.
  */
 export const Search: Story = { args: { topics: { start: 'topics', query: 'faktur' } } }
+
+/**
+ * Visuals (§9 ruling 147): what agents attached to Údržba. The first question's visuals sit beside it (two
+ * screenshots and a small live preview of this Storybook, which a click expands); the topic's own follow For you
+ * as a compact list (thumbnails, live pages that open expanded, a page off the embed list), hidden or replaced
+ * ones under "N hidden".
+ */
+export const Visuals: Story = { args: { topics: { start: 'topics', open: 'udrzba', visuals: true } } }
+
+/** The image lightbox open: ← → step through every image of the page, Esc or a click beside it closes. */
+export const VisualsLightbox: Story = {
+	args: { topics: { start: 'topics', open: 'udrzba', visuals: true, visual: 'lightbox' } },
+}
+
+/** The live page expanded over the whole topic page (the same frame, never reloaded); Esc collapses it. */
+export const VisualsExpanded: Story = {
+	args: { topics: { start: 'topics', open: 'udrzba', visuals: true, visual: 'expanded' } },
+}
+
+/**
+ * Nothing answers at a live page's address: it says so with Retry and Open in browser, never an empty frame;
+ * image reads fail too (Image not loaded, Retry).
+ */
+export const VisualsUnreachable: Story = {
+	args: { topics: { start: 'topics', open: 'udrzba', visuals: true, unreachable: true, visualsFail: true } },
+}

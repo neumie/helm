@@ -33,7 +33,9 @@ Kinds:
   the return is author `helm`, text `Back from snooze…`, `detail` `{from: paused, to: active, reason:
   snooze | question, until}`), `topic.decision` (`text` = what holds; `question` = the topic question it
   settles or null; `detail` = `{decidedAt, source, questionText, decidedBy}`: what was decided, in words,
-  and who decided when not the author, each null when not said), `topic.link` (link/unlink),
+  and who decided when not the author, each null when not said), `topic.link` (link/unlink; also a
+  visual attached, hidden, shown or removed: `detail` `{visual, kind: image | page, question, hidden?,
+  removed?}`, docs/plans/topics/visuals.md),
   `topic.delivery` (how an answer reached the asking agent's terminal).
 - `signal.new`: a thread that needs Jakub (state `new`, owner `jakub`): created, new activity, a snooze
   ending. `signal.reply`: Jakub's reply to an agent ask (`terminal` = the ask's `--terminal`).

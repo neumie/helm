@@ -547,7 +547,28 @@ export const TOPICS_IPC = {
 	brief: 'topics:brief',
 	/** invoke(query) → topics found by id, a question's number or words (GET /api/topics/find). */
 	find: 'topics:find',
+	/**
+	 * invoke(slug, visualId) → an image visual's bytes, read by main from the daemon (bounded, type checked);
+	 * the renderer shows them through a `blob:` URL (docs/plans/topics/visuals.md §6).
+	 */
+	visualImage: 'topics:visual-image',
+	/** invoke(slug, visualId, hidden) → hides (or shows again) a visual as Jakub. */
+	visualHidden: 'topics:visual-hidden',
+	/** main → renderer push: Escape was pressed inside an embedded live page (the page takes the keys back). */
+	embedEscape: 'topics:embed-escape',
 } as const
+
+/**
+ * The partition every embedded live page (`<webview>`) of a topic runs in: in-memory, never `persist:`.
+ * Main refuses a webview with any other partition (app/src/topic-embed.ts).
+ */
+export const TOPIC_EMBED_PARTITION = 'topic-embed'
+
+/** An image visual's bytes as main read them from the daemon. */
+export interface TopicVisualBytes {
+	type: import('./shared-helm').TopicImageType
+	bytes: Uint8Array
+}
 
 /** Whether the Topics column offers "Brief me" (topic-brief.ts `dispatcherView`). */
 export interface TopicsDispatcherView {
@@ -616,6 +637,16 @@ export interface TopicsApi {
 	brief(slug: string): Promise<TopicBriefResult>
 	/** Finds topics by id (HELM·7), a question's number (Q187) or words; best first. */
 	find(query: string): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicFindResult>>
+	/** An image visual's bytes (main reads them from the daemon). */
+	visualImage(slug: string, visualId: number): Promise<import('./shared-helm').HelmResult<TopicVisualBytes>>
+	/** Hides (or shows again) a visual as Jakub. */
+	setVisualHidden(
+		slug: string,
+		visualId: number,
+		hidden: boolean,
+	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicVisual>>
+	/** Escape pressed inside an embedded live page. */
+	onEmbedEscape(listener: () => void): () => void
 }
 
 export interface SignalsBridgeState {

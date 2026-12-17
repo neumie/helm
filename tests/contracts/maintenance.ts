@@ -48,3 +48,7 @@ export type TopicsSnapshotDesktop = Assert<Compatible<Topics.TopicsSnapshot, Des
 export type TopicQuestionDesktop = Assert<Compatible<Topics.TopicQuestion, Desktop.TopicQuestion>>
 export type TopicDecisionDesktop = Assert<Compatible<Topics.TopicDecision, Desktop.TopicDecision>>
 export type TopicFindResultDesktop = Assert<Compatible<Topics.TopicFindResult, Desktop.TopicFindResult>>
+export type TopicVisualDesktop = Assert<Compatible<Topics.TopicVisual, Desktop.TopicVisual>>
+export type TopicVisualImageDesktop = Assert<Compatible<Topics.TopicVisualImage, Desktop.TopicVisualImage>>
+export type TopicVisualKindDesktop = Assert<Compatible<Topics.TopicVisualKind, Desktop.TopicVisualKind>>
+export type TopicImageTypeDesktop = Assert<Compatible<Topics.TopicImageType, Desktop.TopicImageType>>

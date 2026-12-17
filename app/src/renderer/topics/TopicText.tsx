@@ -1,6 +1,6 @@
 // Topic text on screen (design §3.31): every Markdown field of a topic through one component
-// (topic-markdown.ts), the state folded when it is long, and references (a question's `--link`, the
-// topic's web links and documents) as one list. Shared by the desktop topic page (Topics.tsx) and Helm
+// (topic-markdown.ts), the state folded when it is long, and a question's references (its `--link`s) as one
+// list. Shared by the desktop topic page (Topics.tsx) and Helm
 // Remote's topic page (remote/RemoteTopics.tsx); each surface passes its class and where links go.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Btn } from '../button'
@@ -82,7 +82,7 @@ export function TopicState({
 }
 
 /**
- * References as a list: a glyph, the label as a link (or text for a vault path or meeting title) with
+ * References as a list: a glyph, the label as a link (text when the address is not a safe web one) with
  * the whole address as its tooltip, and the dim detail (the host, the path). `{className}` styles it,
  * `{className}-…` its parts.
  */
@@ -95,7 +95,7 @@ export function TopicReferences({
 	items: readonly TopicReferenceItem[]
 	className: string
 	links: TopicLinks
-	/** The list's accessible name ("References", "Links for this question"). */
+	/** The list's accessible name ("Links for this question"). */
 	label: string
 }) {
 	if (items.length === 0) return null
@@ -106,11 +106,7 @@ export function TopicReferences({
 					<span className={`${className}-glyph`} aria-hidden="true">
 						{item.glyph}
 					</span>
-					{item.url ? (
-						topicReferenceLink(item.url, links, item.label, { className: `${className}-label`, title: item.url })
-					) : (
-						<span className={`${className}-label`}>{item.label}</span>
-					)}
+					{topicReferenceLink(item.url, links, item.label, { className: `${className}-label`, title: item.url })}
 					{item.detail ? <span className={`${className}-detail`}>{item.detail}</span> : null}
 				</li>
 			))}

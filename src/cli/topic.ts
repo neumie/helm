@@ -3,15 +3,19 @@
 // topic's state, next step, questions, decisions, links and history here; Jakub sees it in Helm.
 // Printed text is agent-written data: control/bidi stripped and bounded.
 
-import { readFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, readFile, stat } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
 import { oneLine } from '../agent-dock/text.js'
 import { SIGNAL_TERMINAL_ID } from '../signals/contract.js'
 import {
+	TOPIC_LIMITS,
 	TOPIC_LINK_KINDS,
 	TOPIC_LOG_KINDS,
 	TOPIC_QUESTION_FOR,
 	TOPIC_STATUSES,
 	TOPIC_TURNS,
+	TOPIC_VISUAL_KEY,
 	type TopicDecision,
 	type TopicDetail,
 	type TopicEvent,
@@ -20,11 +24,14 @@ import {
 	type TopicOpenQuestionsRefusal,
 	type TopicQuestion,
 	type TopicSummary,
+	type TopicVisual,
 	type TopicsSnapshot,
 	snoozeDay,
 } from '../topics/contract.js'
+import { embeddablePageUrl } from '../topics/embed-policy.js'
 import { parseQuestionIdLabel, questionIdLabel, topicIdLabel } from '../topics/topic-id.js'
 import { parseTopicLink, topicLink } from '../topics/topic-links.js'
+import { TopicVisualImageError, admitTopicImage } from '../topics/visual-files.js'
 import { DaemonHttpError, type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
@@ -67,7 +74,11 @@ Commands:
                            that one. Or wait with helm events wait.
                            --link URL [--link-label T] (repeatable, up to 8):
                            what to look at first (a Storybook story, a spec),
-                           shown under the question and on its Signals ask
+                           shown under the question and on its Signals ask.
+                           --image FILE [--image-label T], --embed URL
+                           [--embed-label T] (repeatable, up to 4 each): a
+                           screenshot or live page Jakub sees with the
+                           question (as attach --question)
   answer SLUG QID "TEXT"   Answer an open question (closes its Signals ask);
                            --decide also records the answer as a decision.
                            QID: Q187, #187 or 187. SLUG may be left out
@@ -89,6 +100,20 @@ Commands:
                            GitHub PR URL), task (ClientCare task id), meeting,
                            doc (a vault path), url; --label "P6"
   unlink SLUG LINK_ID      Remove a link (ids in helm topic show)
+  attach SLUG FILE|URL     Show Jakub something to SEE on the topic page: a
+                           screenshot (PNG, JPEG or WebP, up to 10 MB; Helm
+                           keeps its own copy) or a live page the desktop
+                           embeds, clickable (http(s) on localhost, 127.0.0.1,
+                           this Mac's tailnet *.<tailnet>.ts.net or Settings →
+                           Topics → Embed hosts; for a Storybook story its
+                           iframe.html?id=…&viewMode=story). Running it again
+                           with the same file or URL attaches nothing new.
+                           --label T; --question Q197: shown with that
+                           question; --key K: replaces the older visual with
+                           key K (hidden, not lost)
+  visuals SLUG             The topic's visuals (--all: hidden ones too)
+  hide SLUG ID             Hide a visual (--show: show it again)
+  detach SLUG ID           Remove a visual (its image goes with it)
   log SLUG "TEXT"          History entry: --kind note|meeting|agent (or
                            --meeting), --at TIME
   help                     Show this help
@@ -100,7 +125,7 @@ Options:
   --by NAME          Who writes (default: this Okena terminal's name when
                      $OKENA_TERMINAL_ID is set, else "agent")
   --json             Machine-readable output
-  --all              ls: include done topics
+  --all              ls: include done topics; visuals: hidden ones too
   --turn T           set: jakub, agent, others or idle by hand; auto derives
                      it again (open questions, Okena columns, working agents)
   --until WHEN       set: snooze (pauses the topic); none keeps it paused
@@ -114,6 +139,10 @@ Examples:
   helm topic ask udrzba "Žlutá v semaforu: nová barva, nebo jen pro semafor?" --source P6
   helm topic ask udrzba "Která varianta semaforu?" \
     --link "https://neubook.example.ts.net:6131/?path=/story/x" --link-label "Storybook: semafor"
+  helm topic attach udrzba ./semafor.png --label "Semafor: varianta B"
+  helm topic attach udrzba "http://localhost:6006/iframe.html?id=semafor--b&viewMode=story" \
+    --label "Storybook: semafor" --key semafor
+  helm topic ask udrzba "Která varianta?" --image ./a.png --image-label A --image ./b.png --image-label B
   helm topic snooze udrzba 1w
   helm topic decide udrzba "Notifikace pryč z MVP" --at 2026-12-04 --source "call s JVS"
   helm topic decide jvs-casova-osa "Osa pro všechny role" \
@@ -132,6 +161,16 @@ export interface TopicCliDeps {
 	/** `okena term ls --json` output (checks `--terminal`); null when Okena cannot be asked. */
 	okenaTerminalList?(): Promise<string | null>
 	readStdin?(): Promise<string>
+	/** Local image files for attach / ask --image; tests inject them. `read` runs only after `stat` allowed it. */
+	files?: TopicImageFiles
+}
+
+/** How the CLI reads an image it uploads (the daemon never reads a path a caller names). */
+export interface TopicImageFiles {
+	/** Follows a symlink (the agent's own file); `regular`: a plain file, not a folder, FIFO or device. */
+	stat(path: string): Promise<{ regular: boolean; size: number }>
+	/** At most `max + 1` bytes (one more tells a file that grew since `stat`). */
+	read(path: string, max: number): Promise<Uint8Array>
 }
 
 class UsageError extends Error {}
@@ -193,10 +232,31 @@ const VALUE_OPTIONS = new Set([
 	'--kind',
 	'--terminal',
 	'--until',
+	'--key',
 ])
-const FLAG_OPTIONS = new Set(['--json', '--all', '--meeting', '--deliver', '--decide', '--drop-open', '--help', '-h'])
-/** Repeatable: `--link URL` opens a reference, `--link-label T` names the one before it. */
-const LINK_OPTIONS = new Set(['--link', '--link-label'])
+const FLAG_OPTIONS = new Set([
+	'--json',
+	'--all',
+	'--meeting',
+	'--deliver',
+	'--decide',
+	'--drop-open',
+	'--show',
+	'--help',
+	'-h',
+])
+/**
+ * Repeatable pairs: `--link URL` opens a reference, `--image FILE` / `--embed URL` attach a visual; the label
+ * option (`--link-label T`, …) names the one of its kind before it.
+ */
+const PAIRS = { '--link': '--link-label', '--image': '--image-label', '--embed': '--embed-label' } as const
+type PairHead = keyof typeof PAIRS
+const PAIR_HEAD_OF = new Map<string, PairHead>(
+	(Object.entries(PAIRS) as [PairHead, string][]).map(([head, label]) => [label, head]),
+)
+const PAIR_OPTIONS = new Set<string>([...Object.keys(PAIRS), ...Object.values(PAIRS)])
+/** `ask --image` / `--embed`: at most this many of each per question. */
+const ASK_VISUALS_MAX = 4
 
 const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	ls: new Set(['--json', '--all']),
@@ -220,12 +280,29 @@ const COMMAND_OPTIONS: Record<string, ReadonlySet<string>> = {
 	]),
 	next: new Set(['--json', '--by']),
 	snooze: new Set(['--json', '--by']),
-	ask: new Set(['--json', '--by', '--for', '--source', '--terminal', '--deliver', '--link', '--link-label']),
+	ask: new Set([
+		'--json',
+		'--by',
+		'--for',
+		'--source',
+		'--terminal',
+		'--deliver',
+		'--link',
+		'--link-label',
+		'--image',
+		'--image-label',
+		'--embed',
+		'--embed-label',
+	]),
 	answer: new Set(['--json', '--by', '--decide', '--decided-by']),
 	drop: new Set(['--json', '--by', '--reason']),
 	decide: new Set(['--json', '--by', '--at', '--source', '--question', '--decided-by']),
 	link: new Set(['--json', '--by', '--label']),
 	unlink: new Set(['--json', '--by']),
+	attach: new Set(['--json', '--by', '--label', '--question', '--key']),
+	visuals: new Set(['--json', '--all']),
+	hide: new Set(['--json', '--by', '--show']),
+	detach: new Set(['--json', '--by']),
 	log: new Set(['--json', '--by', '--kind', '--meeting', '--at']),
 }
 
@@ -233,8 +310,8 @@ interface ParsedArgs {
 	values: Map<string, string>
 	flags: Set<string>
 	positional: string[]
-	/** `--link URL [--link-label T]` pairs in the order given. */
-	links: { url: string; label?: string }[]
+	/** `--link URL [--link-label T]` (and `--image`, `--embed`) pairs in the order given. */
+	pairs: Record<PairHead, { value: string; label?: string }[]>
 	/** Options seen, for the per-command check (repeatable ones are not in `values`). */
 	seen: Set<string>
 }
@@ -248,7 +325,7 @@ function parseArgs(args: string[]): ParsedArgs {
 	const values = new Map<string, string>()
 	const flags = new Set<string>()
 	const positional: string[] = []
-	const links: { url: string; label?: string }[] = []
+	const pairs: ParsedArgs['pairs'] = { '--link': [], '--image': [], '--embed': [] }
 	const seen = new Set<string>()
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index] as string
@@ -257,15 +334,16 @@ function parseArgs(args: string[]): ParsedArgs {
 			break
 		}
 		if (arg.startsWith('--')) seen.add(arg)
-		if (LINK_OPTIONS.has(arg)) {
+		if (PAIR_OPTIONS.has(arg)) {
 			const value = args[++index]
 			if (value === undefined || (value.startsWith('--') && value !== '--'))
 				throw new UsageError(`Expected a value for ${arg}`)
-			if (arg === '--link') links.push({ url: value })
+			const head = PAIR_HEAD_OF.get(arg)
+			if (head === undefined) pairs[arg as PairHead].push({ value })
 			else {
-				const last = links.at(-1)
-				if (!last) throw new UsageError('--link-label names the --link before it')
-				if (last.label !== undefined) throw new UsageError('--link-label given twice for one --link')
+				const last = pairs[head].at(-1)
+				if (!last) throw new UsageError(`${arg} names the ${head} before it`)
+				if (last.label !== undefined) throw new UsageError(`${arg} given twice for one ${head}`)
 				last.label = value
 			}
 		} else if (FLAG_OPTIONS.has(arg)) flags.add(arg)
@@ -278,7 +356,7 @@ function parseArgs(args: string[]): ParsedArgs {
 		} else if (arg.startsWith('--')) throw new UsageError(`Unknown topic option: ${arg}`)
 		else positional.push(arg)
 	}
-	return { values, flags, positional, links, seen }
+	return { values, flags, positional, pairs, seen }
 }
 
 function oneOfOption<T extends string>(name: string, value: string | undefined, allowed: readonly T[]): T | undefined {
@@ -330,8 +408,53 @@ function lsLines(snapshot: TopicsSnapshot): string[] {
 	return lines
 }
 
+/** `245 KB`, `1.4 MB`. */
+function sizeText(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`
+	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+	return `${(bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '')} MB`
+}
+
+function urlHost(url: string): string {
+	try {
+		return new URL(url).host
+	} catch {
+		return url
+	}
+}
+
+/** What the UI calls a visual: its label, else a page's host, else `Image`. */
+function visualName(v: TopicVisual): string {
+	return v.label || (v.kind === 'page' ? urlHost(v.url ?? '') : 'Image')
+}
+
+/** `  #12 image  Semafor B (Q197)  1280×800 · 245 KB · key semafor`; `url`: a page's whole URL, else its host. */
+function visualLine(v: TopicVisual, url: boolean): string {
+	const facts =
+		v.kind === 'image' && v.image
+			? `${v.image.width}×${v.image.height} · ${sizeText(v.image.bytes)}`
+			: `${safe(url ? v.url : urlHost(v.url ?? ''), url ? 300 : 80)}${v.embeddable ? '' : ' · not embeddable now (link only)'}`
+	const hidden = v.hiddenAt === null ? '' : v.replacedBy !== null ? ` · replaced by #${v.replacedBy}` : ' · hidden'
+	const name = [v.label ? safe(v.label, 80) : '', v.questionId !== null ? `(${questionIdLabel(v.questionId)})` : '']
+		.filter(Boolean)
+		.join(' ')
+	return `  #${v.id} ${v.kind.padEnd(5)}  ${name ? `${name}  ` : ''}${facts}${v.key ? ` · key ${safe(v.key, 64)}` : ''}${hidden}`
+}
+
+/** `  3 hidden: helm topic visuals SLUG --all`, or nothing. */
+function hiddenVisualsLine(visuals: readonly TopicVisual[], slug: string, more: boolean): string[] {
+	const hidden = visuals.filter(v => v.hiddenAt !== null).length
+	if (hidden === 0) return []
+	return [`  ${hidden}${more ? '+' : ''} hidden: helm topic visuals ${slug} --all`]
+}
+
+/** Shell-safe argument for a printed command line. */
+function shellArg(value: string): string {
+	return /^[A-Za-z0-9_@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`
+}
+
 /** `slug`: the topic's, for an open question's clickable link (helm://topic/<slug>/q/<n>). */
-function questionLines(q: TopicQuestion, slug?: string): string[] {
+function questionLines(q: TopicQuestion, visuals: readonly TopicVisual[] = [], slug?: string): string[] {
 	const tail = q.state === 'open' ? '' : q.state === 'answered' ? ` → ${safe(q.answer, 160)}` : ' (dropped)'
 	const delivery = q.delivery
 		? ` · to terminal: ${q.delivery.state}${q.delivery.detail ? ` (${safe(q.delivery.detail, 120)})` : ''}`
@@ -343,8 +466,11 @@ function questionLines(q: TopicQuestion, slug?: string): string[] {
 	const links = (q.links ?? []).map(
 		link => `      ↗ ${safe(link.url, 300)}${link.label ? ` (${safe(link.label, 80)})` : ''}`,
 	)
+	const shown = visuals
+		.filter(v => v.questionId === q.id && v.hiddenAt === null)
+		.map(v => `      ▣ ${safe(visualName(v), 120)} (#${v.id})`)
 	const open = slug && q.state === 'open' ? [`      link: ${topicLink(slug, q.id)}`] : []
-	return [line, ...open, ...links]
+	return [line, ...open, ...links, ...shown]
 }
 
 /** `  2026-12-10  what holds (source) · Jakub via dispecer`, the question under it. Older daemons send no question. */
@@ -371,7 +497,10 @@ function showLines(topic: TopicDetail): string[] {
 	if (topic.state) lines.push('', 'STATE', ...block(topic.state, '  '))
 	const open = topic.questions.filter(q => q.state === 'open')
 	const resolved = topic.questions.filter(q => q.state !== 'open')
-	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(q => questionLines(q, topic.slug)))
+	// Older daemons send no visuals.
+	const visuals = topic.visuals ?? []
+	const forQuestions = (q: TopicQuestion) => questionLines(q, visuals, topic.slug)
+	if (open.length) lines.push('', 'OPEN QUESTIONS', ...open.flatMap(forQuestions))
 	if (topic.decisions.length) lines.push('', 'DECISIONS', ...topic.decisions.slice(0, 20).flatMap(decisionLines))
 	if (topic.links.length)
 		lines.push(
@@ -382,6 +511,14 @@ function showLines(topic: TopicDetail): string[] {
 					`  #${l.id} ${l.kind.padEnd(7)} ${safe(l.ref, 160)}${l.label ? ` (${safe(l.label, 60)})` : ''}`,
 			),
 		)
+	const shownVisuals = visuals.filter(v => v.hiddenAt === null)
+	const hiddenVisuals = hiddenVisualsLine(
+		visuals,
+		topic.slug,
+		visuals.length - shownVisuals.length >= TOPIC_LIMITS.hiddenVisualsShown,
+	)
+	if (shownVisuals.length || hiddenVisuals.length)
+		lines.push('', 'VISUALS', ...shownVisuals.map(v => visualLine(v, false)), ...hiddenVisuals)
 	const live = topic.live
 	if (live.worktrees.length || live.pullRequests.length || live.tasks.length || live.unavailable.length) {
 		lines.push('', 'LIVE')
@@ -397,7 +534,7 @@ function showLines(topic: TopicDetail): string[] {
 			lines.push(`  task ${safe(task.id, 20)} ${safe(task.status, 30)} ${safe(task.title, 100)}`)
 		if (live.unavailable.length) lines.push(`  unavailable: ${live.unavailable.map(s => safe(s, 40)).join(', ')}`)
 	}
-	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).flatMap(q => questionLines(q)))
+	if (resolved.length) lines.push('', 'RESOLVED QUESTIONS', ...resolved.slice(0, 10).flatMap(forQuestions))
 	if (topic.events.length)
 		lines.push(
 			'',
@@ -551,6 +688,103 @@ function compact<T extends Record<string, unknown>>(value: T): Partial<T> {
 	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>
 }
 
+/** A local file read for upload: refused (stat) before any byte is read when it is too big or not a file. */
+class ImageFileError extends Error {}
+
+/** Node's files: `stat` follows a symlink; `read` opens without blocking (a FIFO swapped in), at most `max + 1` bytes. */
+const NODE_IMAGE_FILES: TopicImageFiles = {
+	async stat(path) {
+		const info = await stat(path)
+		return { regular: info.isFile(), size: info.size }
+	},
+	async read(path, max) {
+		const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+		try {
+			const info = await handle.stat()
+			if (!info.isFile()) throw new ImageFileError(`${path} is not a regular file`)
+			const buffer = Buffer.alloc(Math.min(info.size, max) + 1)
+			let offset = 0
+			while (offset < buffer.length) {
+				const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset)
+				if (bytesRead === 0) break
+				offset += bytesRead
+			}
+			return buffer.subarray(0, offset)
+		} finally {
+			await handle.close()
+		}
+	},
+}
+
+interface LocalImage {
+	/** As typed (messages). */
+	given: string
+	/** Absolute (the retry command). */
+	path: string
+	bytes: Uint8Array
+}
+
+/** Reads a screenshot to upload: a regular file of 1 B to `TOPIC_LIMITS.imageBytes`, checked before reading. */
+async function readImage(given: string, deps: TopicCliDeps): Promise<LocalImage> {
+	const files = deps.files ?? NODE_IMAGE_FILES
+	const path = resolve(given)
+	const max = TOPIC_LIMITS.imageBytes
+	let info: { regular: boolean; size: number }
+	try {
+		info = await files.stat(path)
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException).code
+		throw new ImageFileError(
+			code === 'ENOENT' ? `No such file: ${safe(given, 300)}` : `Cannot read ${safe(given, 300)}: ${code ?? error}`,
+		)
+	}
+	if (!info.regular) throw new ImageFileError(`${safe(given, 300)} is not a regular file`)
+	if (info.size === 0) throw new ImageFileError(`${safe(given, 300)} is empty`)
+	const tooBig = (size: number) =>
+		new ImageFileError(
+			`${safe(given, 300)} is ${sizeText(size)} (${size} bytes); topics keep images up to ${sizeText(max)}. Crop it, or save it as JPEG or WebP.`,
+		)
+	if (info.size > max) throw tooBig(info.size)
+	const bytes = await files.read(path, max)
+	if (bytes.length > max) throw tooBig(bytes.length)
+	if (bytes.length === 0) throw new ImageFileError(`${safe(given, 300)} is empty`)
+	// The daemon's own check of the bytes (type, header, pixels), here before anything is written: a file Helm would
+	// refuse never leaves a question without its image.
+	try {
+		admitTopicImage(bytes)
+	} catch (error) {
+		if (error instanceof TopicVisualImageError) throw new ImageFileError(`${safe(given, 300)}: ${error.message}`)
+		throw error
+	}
+	return { given, path, bytes }
+}
+
+/** The JSON body of an image visual. */
+function imageBody(image: LocalImage, extra: { label?: string; question?: number; key?: string; by?: string }) {
+	return compact({
+		kind: 'image' as const,
+		dataBase64: Buffer.from(image.bytes).toString('base64'),
+		// The file's name for the history line only: one line, never the path.
+		name:
+			basename(image.path)
+				.replace(/[\r\n]+/g, ' ')
+				.slice(0, 255) || undefined,
+		...extra,
+	})
+}
+
+/** A visual's label (one line) as the daemon takes it; the daemon would only answer "Validation failed". */
+function visualLabel(option: string, value: string | undefined): string | undefined {
+	if (value === undefined) return undefined
+	if (/[\r\n]/.test(value)) throw new UsageError(`${option}: one line`)
+	if (value.trim().length > TOPIC_LIMITS.visualLabel)
+		throw new UsageError(`${option}: at most ${TOPIC_LIMITS.visualLabel} characters`)
+	return value
+}
+
+/** `http://` or `https://`: a live page; anything else is a local file. */
+const isPageUrl = (value: string) => /^https?:\/\//i.test(value.trim())
+
 export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<number> {
 	try {
 		const parsed = parseArgs(args)
@@ -561,7 +795,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 		}
 		const allowed = COMMAND_OPTIONS[command]
 		if (!allowed) throw new UsageError(`Unknown topic command: ${command}`)
-		for (const name of [...parsed.values.keys(), ...parsed.flags, ...[...parsed.seen].filter(n => LINK_OPTIONS.has(n))])
+		for (const name of [...parsed.values.keys(), ...parsed.flags, ...[...parsed.seen].filter(n => PAIR_OPTIONS.has(n))])
 			if (name !== '--url' && !allowed.has(name))
 				throw new UsageError(`${name} does not apply to helm topic ${command}`)
 		const base = daemonBaseUrl(parsed.values.get('--url'), deps.env ?? process.env)
@@ -684,30 +918,115 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 			}
 			case 'ask': {
 				const slug = slugArg(parsed, 'ask')
+				const text = textArg(parsed, 2, 'question text')
+				const imageArgs = parsed.pairs['--image']
+				const embedArgs = parsed.pairs['--embed']
+				for (const [option, list] of [
+					['--image', imageArgs],
+					['--embed', embedArgs],
+				] as const)
+					if (list.length > ASK_VISUALS_MAX)
+						throw new UsageError(
+							`At most ${ASK_VISUALS_MAX} ${option} per question (got ${list.length}); attach more with helm topic attach ${slug} … --question QID`,
+						)
+				for (const item of [...imageArgs, ...embedArgs]) visualLabel('--image-label / --embed-label', item.label)
+				for (const embed of embedArgs)
+					if (!isPageUrl(embed.value))
+						throw new UsageError(`--embed takes a page URL (http:// or https://), not ${safe(embed.value, 120)}`)
+				// Every file is read and checked before the question exists: a bad path or a file Helm would refuse never
+				// leaves a question without its image.
+				const images: { image: LocalImage; label?: string }[] = []
+				for (const item of imageArgs) images.push({ image: await readImage(item.value, deps), label: item.label })
+				// So is every page against the embed allowlist (an older daemon without the route checks at attach).
+				if (embedArgs.length > 0) {
+					const policy = await call<{ hosts?: unknown }>('GET', '/embed-policy').catch(error => {
+						if (error instanceof DaemonHttpError && error.status === 404) return null
+						throw error
+					})
+					const hosts = Array.isArray(policy?.hosts)
+						? policy.hosts.filter((host): host is string => typeof host === 'string')
+						: null
+					if (hosts !== null)
+						for (const embed of embedArgs)
+							if (embeddablePageUrl(embed.value.trim(), hosts) === null)
+								throw new UsageError(
+									`--embed ${safe(embed.value, 200)}: not an embeddable page. Topics embed pages on ${hosts.join(', ')} only (Settings → Topics → Embed hosts adds more); give any other page with --link instead.`,
+								)
+				}
+				const by = await byValue(parsed, deps)
 				const question = await call<TopicQuestion>(
 					'POST',
 					`${path(slug)}/questions`,
 					compact({
-						text: textArg(parsed, 2, 'question text'),
+						text,
 						for: oneOfOption('--for', parsed.values.get('--for'), TOPIC_QUESTION_FOR) ?? 'jakub',
 						source: parsed.values.get('--source'),
-						links: parsed.links.length > 0 ? parsed.links : undefined,
+						links:
+							parsed.pairs['--link'].length > 0
+								? parsed.pairs['--link'].map(link => compact({ url: link.value, label: link.label }))
+								: undefined,
 						...(await deliveryTerminal(parsed, deps)),
-						by: await byValue(parsed, deps),
+						by,
 					}),
 				)
 				// The topic as live events name it (its slug), also when it was asked by id (HELM·7).
 				const topicSlug = await questionTopic(questionIdLabel(question)).catch(() => slug)
+				// The question stands; each visual goes to it on its own, a failed one is reported with its retry.
+				const attached: TopicVisual[] = []
+				const failures: string[] = []
+				const qid = questionIdLabel(question)
+				const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300)
+				// A refusal (400: the daemon will say the same again) gets no Retry line; anything else may pass next time.
+				const retryable = (error: unknown) => !(error instanceof DaemonHttpError && error.status === 400)
+				for (const { image, label } of images) {
+					try {
+						attached.push(
+							await call<TopicVisual>(
+								'POST',
+								`${path(slug)}/visuals`,
+								imageBody(image, { label, question: question.id, by }),
+							),
+						)
+					} catch (error) {
+						failures.push(
+							`Image ${safe(image.given, 300)} not attached: ${failure(error)}.${retryable(error) ? ` Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(image.path)} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}` : ''}`,
+						)
+					}
+				}
+				for (const { value, label } of embedArgs) {
+					try {
+						attached.push(
+							await call<TopicVisual>(
+								'POST',
+								`${path(slug)}/visuals`,
+								compact({ kind: 'page', url: value.trim(), label, question: question.id, by }),
+							),
+						)
+					} catch (error) {
+						failures.push(
+							`Live page ${safe(value, 300)} not attached: ${failure(error)}.${retryable(error) ? ` Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(value.trim())} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}` : ''}`,
+						)
+					}
+				}
+				const imageCount = attached.filter(v => v.kind === 'image').length
+				const pageCount = attached.length - imageCount
+				const visualCount = [
+					imageCount ? (imageCount === 1 ? '1 image' : `${imageCount} images`) : '',
+					pageCount ? (pageCount === 1 ? '1 live page' : `${pageCount} live pages`) : '',
+				]
+					.filter(Boolean)
+					.join(', ')
 				// Left out when the lookup failed and the topic was given as `#12`: no link Helm can open.
 				const link = topicLink(topicSlug, question.id)
-				await print(question, [
-					`Question ${questionIdLabel(question)} open in ${topicSlug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}.`,
+				await print(images.length || embedArgs.length ? { ...question, visuals: attached } : question, [
+					`Question ${qid} open in ${topicSlug}${question.signalId ? ` (Signals #${question.signalId})` : ''}${linkCount(question.links?.length ?? 0)}${visualCount ? `${linkCount(question.links?.length ?? 0) ? ',' : ' with'} ${visualCount}` : ''}.`,
 					...(parseTopicLink(link) ? [`Link: ${link}`] : []),
 					question.terminal
 						? `The answer will be typed into Okena terminal ${question.terminal}.`
 						: `Wait for the answer: helm events wait --kinds topic.answer,topic.drop --topic ${topicSlug} --question ${question.id}`,
 				])
-				return 0
+				for (const line of failures) deps.err(line)
+				return failures.length ? 1 : 0
 			}
 			case 'answer': {
 				if (questionFirst(parsed)) parsed.positional.splice(1, 0, await questionTopic(parsed.positional[1] as string))
@@ -802,6 +1121,77 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 					`${path(slug)}/links/${id}${by ? `?by=${encodeURIComponent(by)}` : ''}`,
 				)
 				await print(result, [`Removed link #${id} from ${slug}.`])
+				return 0
+			}
+			case 'attach': {
+				const slug = slugArg(parsed, 'attach')
+				const target = textArg(parsed, 2, 'FILE or URL to attach')
+				if (parsed.positional.length > 3)
+					throw new UsageError('attach takes one FILE or URL (run it again for the next one)')
+				const questionRaw = parsed.values.get('--question')
+				const question = questionRaw === undefined ? undefined : parseQuestionIdLabel(questionRaw)
+				if (question === null)
+					throw new UsageError('--question: a question id (Q197, #197 or 197; helm topic show lists them)')
+				const key = parsed.values.get('--key')
+				if (key !== undefined && !TOPIC_VISUAL_KEY.test(key.trim()))
+					throw new UsageError(
+						`--key: letters, digits, dots, dashes and underscores, at most ${TOPIC_LIMITS.visualKey} (not ${safe(key, 80)})`,
+					)
+				const extra = {
+					label: visualLabel('--label', parsed.values.get('--label')),
+					question,
+					key,
+					by: await byValue(parsed, deps),
+				}
+				const page = isPageUrl(target)
+				const body = page
+					? compact({ kind: 'page' as const, url: target.trim(), ...extra })
+					: imageBody(await readImage(target, deps), extra)
+				const visual = await call<TopicVisual>('POST', `${path(slug)}/visuals`, body)
+				const where = `${slug}${visual.questionId !== null ? ` (${questionIdLabel(visual.questionId)})` : ''}`
+				const what =
+					visual.kind === 'image' && visual.image
+						? `image #${visual.id} to ${where}: ${visual.image.width}×${visual.image.height}, ${sizeText(visual.image.bytes)}`
+						: `live page #${visual.id} to ${where}: ${safe(visual.url, 300)}`
+				await print(visual, [
+					`Attached ${what}${visual.key ? ` (key ${safe(visual.key, 64)}: replaces an older one with that key)` : ''}.`,
+				])
+				return 0
+			}
+			case 'visuals': {
+				const slug = slugArg(parsed, 'visuals')
+				const all = parsed.flags.has('--all')
+				// Older daemons have no visuals route (404).
+				const visuals = await call<TopicVisual[]>('GET', `${path(slug)}/visuals`)
+				const listed = all ? visuals : visuals.filter(v => v.hiddenAt === null)
+				const lines = listed.length
+					? listed.map(v => visualLine(v, true))
+					: [`No ${all ? '' : 'shown '}visuals in ${slug}. Attach one with helm topic attach ${slug} FILE|URL.`]
+				if (!all) lines.push(...hiddenVisualsLine(visuals, slug, false))
+				await print(listed, lines)
+				return 0
+			}
+			case 'hide': {
+				const slug = slugArg(parsed, 'hide')
+				const id = idArg(parsed, 2, 'visual id')
+				const show = parsed.flags.has('--show')
+				const visual = await call<TopicVisual>(
+					'POST',
+					`${path(slug)}/visuals/${id}/hidden`,
+					compact({ hidden: !show, by: await byValue(parsed, deps) }),
+				)
+				await print(visual, [show ? `Visual #${id} shown again in ${slug}.` : `Visual #${id} hidden in ${slug}.`])
+				return 0
+			}
+			case 'detach': {
+				const slug = slugArg(parsed, 'detach')
+				const id = idArg(parsed, 2, 'visual id')
+				const by = await byValue(parsed, deps)
+				const result = await call<{ removed: number }>(
+					'DELETE',
+					`${path(slug)}/visuals/${id}${by ? `?by=${encodeURIComponent(by)}` : ''}`,
+				)
+				await print(result, [`Removed visual #${id} from ${slug}.`])
 				return 0
 			}
 			default: {

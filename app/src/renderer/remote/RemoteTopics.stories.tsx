@@ -28,7 +28,13 @@ function Harness({
 	production = false,
 	agentWaits,
 	okenaUrl,
+	visuals = false,
+	visualsFail = false,
 }: {
+	/** Údržba carries visuals (stand-in screenshots, a Storybook page, a page on the Mac). */
+	visuals?: boolean
+	/** With `visuals`: every image read fails (Retry). */
+	visualsFail?: boolean
 	agentWaits?: TopicsFixtureOptions['agentWaits']
 	okenaUrl?: string
 	/** Mount as production does, with no destination: Remote opens on Topics when the host offers it. */
@@ -51,6 +57,7 @@ function Harness({
 			unknown,
 			...(agentWaits ? { agentWaits } : {}),
 			...(okenaUrl ? { okenaUrl } : {}),
+			...(visuals ? { visuals, visualsFail } : {}),
 		}
 		const topics = fixture.enableTopics(options)
 		window.__remoteTopicsFixture = topics
@@ -125,5 +132,20 @@ export const AgentWaiting: Story = {
 /** Okena could not give the message, and no Okena address is set: the page still says the agent waits. */
 export const AgentWaitingUnread: Story = {
 	args: { topic: 'udrzba', agentWaits: 'unread' },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}
+
+/**
+ * Údržba with visuals (docs/plans/topics/visuals.md §7): its own screenshots after For you, the semafor variants
+ * under the question they illustrate, a Storybook page the phone can open and a dev-server page that stays on the
+ * Mac, as a two-column grid (§9 ruling 147). A tap opens the image full screen.
+ */
+export const Visuals: Story = {
+	args: { topic: 'udrzba', visuals: true },
+	globals: { viewport: { value: 'mobile2', isRotated: false } },
+}
+/** The images could not be read: each thumbnail offers Retry. */
+export const VisualsFailed: Story = {
+	args: { topic: 'udrzba', visuals: true, visualsFail: true },
 	globals: { viewport: { value: 'mobile2', isRotated: false } },
 }

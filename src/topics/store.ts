@@ -10,8 +10,10 @@ import { signalAskLinkUrl } from '../signals/contract.js'
 import {
 	TOPIC_CLOSED_DROP_REASON,
 	TOPIC_EVENT_KINDS,
+	TOPIC_IMAGE_TYPES,
 	TOPIC_LIMITS,
 	TOPIC_SLUG,
+	TOPIC_VISUAL_KEY,
 	type Topic,
 	type TopicAsk,
 	type TopicCounts,
@@ -32,11 +34,15 @@ import {
 	type TopicStatus,
 	type TopicTurn,
 	type TopicUpdate,
+	type TopicVisual,
+	type TopicVisualImage,
+	type TopicVisualKind,
 	cleanTopicLinkRef,
 	snoozeDay,
 	snoozeRefusal,
 	topicStatusChange,
 } from './contract.js'
+import { embeddablePageUrl } from './embed-policy.js'
 import type { TopicSearchQuestion, TopicSearchTopic } from './search.js'
 import { areaCode, parseTopicIdLabel, questionIdLabel, reservedTopicSlug, topicIdLabel, topicRefs } from './topic-id.js'
 import { topicKeptLines } from './write-rules.js'
@@ -165,6 +171,27 @@ interface EventRow {
 	/** Migration 53; '' for older rows. */
 	context: string
 	source: string
+	created_at: string
+}
+
+interface VisualRow {
+	id: number
+	topic_id: number
+	question_id: number | null
+	kind: string
+	label: string
+	url: string | null
+	image_type: string | null
+	image_width: number | null
+	image_height: number | null
+	image_bytes: number | null
+	image_sha256: string | null
+	key: string
+	hidden_at: string | null
+	/** Who hid it by hand ('' = shown, or hidden because a key replaced it). */
+	hidden_by: string
+	replaced_by: number | null
+	added_by: string
 	created_at: string
 }
 
@@ -324,6 +351,77 @@ function toLink(row: LinkRow): TopicLink {
 		createdAt: row.created_at,
 	}
 }
+
+function toVisual(row: VisualRow, embedHosts: readonly string[]): TopicVisual {
+	const kind: TopicVisualKind = row.kind === 'page' ? 'page' : 'image'
+	const image: TopicVisualImage | null =
+		kind === 'image' &&
+		oneOf(TOPIC_IMAGE_TYPES, row.image_type) &&
+		row.image_sha256 !== null &&
+		row.image_width !== null &&
+		row.image_height !== null &&
+		row.image_bytes !== null
+			? {
+					type: row.image_type,
+					width: row.image_width,
+					height: row.image_height,
+					bytes: row.image_bytes,
+					sha256: row.image_sha256,
+				}
+			: null
+	const url = kind === 'page' ? (row.url ?? null) : null
+	return {
+		id: row.id,
+		topicId: row.topic_id,
+		questionId: row.question_id ?? null,
+		kind,
+		label: row.label,
+		url,
+		image,
+		key: row.key,
+		hiddenAt: row.hidden_at ?? null,
+		replacedBy: row.replaced_by ?? null,
+		embeddable: url !== null && embeddablePageUrl(url, embedHosts) !== null,
+		by: row.added_by,
+		createdAt: row.created_at,
+	}
+}
+
+/** What `TopicStore.addVisual` records: the route admitted the image bytes (visual-files.ts) or checked the page. */
+export type TopicVisualAdd = {
+	label?: string | undefined
+	/** The topic question it belongs to. */
+	question?: number | undefined
+	key?: string | undefined
+	by?: string | undefined
+	/** For the history line when there is no label (an image's file name). */
+	name?: string | undefined
+} & ({ kind: 'image'; image: TopicVisualImage } | { kind: 'page'; url: string })
+
+/** A visual write: the visual, the visuals it replaced (same key), and stored images no row references any more. */
+export interface TopicVisualWrite {
+	visual: TopicVisual
+	replaced: number[]
+	/** Image files the caller may delete now (after the commit, best effort). */
+	orphans: TopicVisualImage[]
+	/**
+	 * The same visual was already shown (same question, key and image bytes or page URL): nothing was written and
+	 * `visual` is that one. A re-run `helm topic ask --image` or `attach` never doubles a visual.
+	 */
+	existing?: boolean
+}
+
+/** How a visual reads in a history line: `Image: label`, `Live page: label or URL`. */
+function visualWords(
+	row: Pick<VisualRow, 'kind' | 'label' | 'url' | 'id'>,
+	name = '',
+): { what: string; title: string } {
+	const what = row.kind === 'page' ? 'live page' : 'image'
+	const title = row.label || (row.kind === 'page' ? (row.url ?? '') : name) || `#${row.id}`
+	return { what, title }
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 /** How close in time an Answer row and its Decision row were written by one `answer --decide`. */
 const SAME_WRITE_MS = 5_000
@@ -1166,6 +1264,321 @@ export class TopicStore {
 				)
 				.all() as LinkRow[]
 		).map(toLink)
+	}
+
+	// ---------- visuals (docs/plans/topics/visuals.md) ----------
+
+	/**
+	 * Attach a visual. Image bytes are already stored (the route wrote the file first); this only records them.
+	 * A key hides the topic's older shown visuals with that key (`replaced_by`). Refused (429) when the topic
+	 * would show more than `TOPIC_LIMITS.visuals`, or the question more than `TOPIC_LIMITS.questionVisuals`.
+	 * Hidden rows beyond `TOPIC_LIMITS.visualsKept` are deleted, oldest first; their unreferenced images come
+	 * back as `orphans`. The same visual already shown (same question, key, and image bytes or page URL) is
+	 * returned as it is (`existing`), so a re-run command never doubles it. A question must be open (400).
+	 */
+	addVisual(
+		ref: string | number,
+		input: TopicVisualAdd,
+		now: Date,
+		embedHosts: readonly string[] = [],
+	): TopicVisualWrite {
+		const at = now.toISOString()
+		const label = clean(input.label, TOPIC_LIMITS.visualLabel)
+		const by = byOf(input.by)
+		const rawKey = (input.key ?? '').trim()
+		if (rawKey !== '' && !TOPIC_VISUAL_KEY.test(rawKey))
+			throw new TopicInvalidError('Key: letters, digits, dots, dashes and underscores (at most 64)')
+		const key = rawKey.toLowerCase()
+		let url: string | null = null
+		let image: TopicVisualImage | null = null
+		if (input.kind === 'page') {
+			// The route checked the embed allowlist; the store keeps only a credential-free http(s) link either way.
+			url = signalAskLinkUrl(input.url.trim())
+			if (url === null)
+				throw new TopicInvalidError(`Not a web page (credential-free http or https): ${oneLine(input.url, 80)}`)
+		} else {
+			image = input.image
+			if (
+				!oneOf(TOPIC_IMAGE_TYPES, image.type) ||
+				!/^[0-9a-f]{64}$/.test(image.sha256) ||
+				![image.width, image.height, image.bytes].every(n => Number.isSafeInteger(n) && n > 0)
+			)
+				throw new TopicInvalidError('Not a stored image')
+		}
+		// A file name only, never the folder it came from (the history line reaches the phone and the vault).
+		const name = clean((input.name ?? '').split(/[\\/]/).pop(), 120)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			if (input.question !== undefined) {
+				const question = this.requireQuestion(input.question)
+				if (question.topic_id !== topic.id)
+					throw new TopicInvalidError(`Question ${questionIdLabel(input.question)} is not in ${topic.slug}`)
+				// Only an open question shows its visuals beside it; one that is answered or dropped is history.
+				if (question.state !== 'open')
+					throw new TopicInvalidError(
+						`Question ${questionIdLabel(input.question)} is ${question.state}; attach to the topic instead (leave out --question)`,
+					)
+			}
+			const same = this.db
+				.prepare(
+					`SELECT * FROM topic_visuals WHERE topic_id = ? AND question_id IS ? AND kind = ? AND key = ?
+					   AND hidden_at IS NULL AND ${input.kind === 'page' ? 'url = ?' : 'image_sha256 = ?'}
+					 ORDER BY id DESC LIMIT 1`,
+				)
+				.get(topic.id, input.question ?? null, input.kind, key, input.kind === 'page' ? url : image?.sha256) as
+				| VisualRow
+				| undefined
+			if (same) return { visual: toVisual(same, embedHosts), replaced: [], orphans: [], existing: true }
+			const replacing =
+				key === ''
+					? []
+					: (
+							this.db
+								.prepare('SELECT * FROM topic_visuals WHERE topic_id = ? AND key = ? AND hidden_at IS NULL')
+								.all(topic.id, key) as VisualRow[]
+						).map(row => row.id)
+			const shown = (
+				this.db
+					.prepare('SELECT COUNT(*) AS n FROM topic_visuals WHERE topic_id = ? AND hidden_at IS NULL')
+					.get(topic.id) as { n: number }
+			).n
+			if (shown - replacing.length >= TOPIC_LIMITS.visuals)
+				throw new TopicLimitError(
+					`${topic.slug} shows ${TOPIC_LIMITS.visuals} visuals already; hide one (helm topic hide) or replace one with --key`,
+				)
+			if (input.question !== undefined) {
+				const onQuestion = (
+					this.db
+						.prepare('SELECT id FROM topic_visuals WHERE topic_id = ? AND question_id = ? AND hidden_at IS NULL')
+						.all(topic.id, input.question) as { id: number }[]
+				).filter(row => !replacing.includes(row.id)).length
+				if (onQuestion >= TOPIC_LIMITS.questionVisuals)
+					throw new TopicLimitError(
+						`${questionIdLabel(input.question)} shows ${TOPIC_LIMITS.questionVisuals} visuals already; hide one or replace one with --key`,
+					)
+			}
+			const info = this.db
+				.prepare(
+					`INSERT INTO topic_visuals (topic_id, question_id, kind, label, url, image_type, image_width, image_height,
+					   image_bytes, image_sha256, key, added_by, created_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				)
+				.run(
+					topic.id,
+					input.question ?? null,
+					input.kind,
+					label,
+					url,
+					image?.type ?? null,
+					image?.width ?? null,
+					image?.height ?? null,
+					image?.bytes ?? null,
+					image?.sha256 ?? null,
+					key,
+					by,
+					at,
+				)
+			const id = Number(info.lastInsertRowid)
+			if (replacing.length > 0)
+				this.db
+					.prepare(
+						`UPDATE topic_visuals SET hidden_at = ?, replaced_by = ? WHERE id IN (${replacing.map(() => '?').join(',')})`,
+					)
+					.run(at, id, ...replacing)
+			const row = this.requireVisualRow(topic.id, id)
+			const { what, title } = visualWords(row, name)
+			const question = input.question === undefined ? '' : ` (${questionIdLabel(input.question)})`
+			const replaces = replacing.length > 0 ? ` replaces ${replacing.map(n => `#${n}`).join(', ')}` : ''
+			const text = `${capital(what)}: ${title}${question}${replaces}`
+			this.insertEvent(topic.id, 'link', text, by, at)
+			this.emit('topic.link', topic, {
+				at,
+				author: by,
+				text,
+				detail: { visual: id, kind: input.kind, question: input.question ?? null },
+			})
+			this.touch(topic.id, at)
+			const orphans = this.pruneVisuals(topic.id)
+			return { visual: toVisual(row, embedHosts), replaced: replacing, orphans }
+		})
+	}
+
+	/**
+	 * Hide a visual or show it again. Showing a replaced one clears `replacedBy`. One Jakub hid (`hidden_by`) is shown
+	 * again only by Jakub (409 for anyone else).
+	 */
+	setVisualHidden(
+		ref: string | number,
+		visualId: number,
+		hidden: boolean,
+		by: string | undefined,
+		now: Date,
+		embedHosts: readonly string[] = [],
+	): TopicVisual {
+		const at = now.toISOString()
+		const who = byOf(by)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const row = this.requireVisualRow(topic.id, visualId)
+			if ((row.hidden_at !== null) === hidden) return toVisual(row, embedHosts)
+			// What Jakub hid stays hidden until he shows it again: an agent never undoes his choice.
+			if (!hidden && row.hidden_by === LIVE_EVENT_JAKUB && who !== LIVE_EVENT_JAKUB)
+				throw new TopicConflictError(`Jakub hid visual #${row.id}; only he shows it again`)
+			if (!hidden) {
+				const shown = (
+					this.db
+						.prepare('SELECT COUNT(*) AS n FROM topic_visuals WHERE topic_id = ? AND hidden_at IS NULL')
+						.get(topic.id) as { n: number }
+				).n
+				if (shown >= TOPIC_LIMITS.visuals)
+					throw new TopicLimitError(`${topic.slug} shows ${TOPIC_LIMITS.visuals} visuals already; hide one first`)
+				if (row.question_id !== null) {
+					const onQuestion = (
+						this.db
+							.prepare(
+								'SELECT COUNT(*) AS n FROM topic_visuals WHERE topic_id = ? AND question_id = ? AND hidden_at IS NULL',
+							)
+							.get(topic.id, row.question_id) as { n: number }
+					).n
+					if (onQuestion >= TOPIC_LIMITS.questionVisuals)
+						throw new TopicLimitError(
+							`${questionIdLabel(row.question_id)} shows ${TOPIC_LIMITS.questionVisuals} visuals already; hide one first`,
+						)
+				}
+			}
+			this.db
+				.prepare(
+					`UPDATE topic_visuals SET hidden_at = ?, hidden_by = ?${hidden ? '' : ', replaced_by = NULL'} WHERE id = ?`,
+				)
+				.run(hidden ? at : null, hidden ? who : '', row.id)
+			const { what, title } = visualWords(row)
+			const question = row.question_id === null ? '' : ` (${questionIdLabel(row.question_id)})`
+			const text = `${hidden ? 'Hid' : 'Showed'} ${what}: ${title}${question}`
+			this.insertEvent(topic.id, 'link', text, who, at)
+			this.emit('topic.link', topic, {
+				at,
+				author: who,
+				text,
+				detail: { visual: row.id, kind: row.kind, question: row.question_id, hidden },
+			})
+			this.touch(topic.id, at)
+			return toVisual(this.requireVisualRow(topic.id, row.id), embedHosts)
+		})
+	}
+
+	/**
+	 * Delete a visual. Its image comes back in `orphans` when no other row uses the same bytes. One Jakub hid is
+	 * removed only by Jakub (409 for anyone else).
+	 */
+	removeVisual(
+		ref: string | number,
+		visualId: number,
+		by: string | undefined,
+		now: Date,
+	): { removed: TopicVisual; orphans: TopicVisualImage[] } {
+		const at = now.toISOString()
+		const who = byOf(by)
+		return this.transaction(() => {
+			const topic = this.requireRow(ref)
+			const row = this.requireVisualRow(topic.id, visualId)
+			if (row.hidden_by === LIVE_EVENT_JAKUB && who !== LIVE_EVENT_JAKUB)
+				throw new TopicConflictError(`Jakub hid visual #${row.id}; only he removes it`)
+			this.db.prepare('DELETE FROM topic_visuals WHERE id = ?').run(row.id)
+			// Visuals it had replaced no longer name it.
+			this.db.prepare('UPDATE topic_visuals SET replaced_by = NULL WHERE replaced_by = ?').run(row.id)
+			const { what, title } = visualWords(row)
+			const question = row.question_id === null ? '' : ` (${questionIdLabel(row.question_id)})`
+			const text = `Removed ${what}: ${title}${question}`
+			this.insertEvent(topic.id, 'link', text, who, at)
+			this.emit('topic.link', topic, {
+				at,
+				author: who,
+				text,
+				detail: { visual: row.id, kind: row.kind, question: row.question_id, removed: true },
+			})
+			this.touch(topic.id, at)
+			const removed = toVisual(row, [])
+			return { removed, orphans: this.unreferenced([removed.image]) }
+		})
+	}
+
+	/**
+	 * A topic's visuals, newest first: every shown one and the newest `TOPIC_LIMITS.hiddenVisualsShown` hidden ones
+	 * (all of them with `all`). `embedHosts` are Settings' extra embed hosts (a page's `embeddable`).
+	 */
+	visuals(topicId: number, embedHosts: readonly string[] = [], options: { all?: boolean } = {}): TopicVisual[] {
+		const rows = this.db
+			.prepare('SELECT * FROM topic_visuals WHERE topic_id = ? ORDER BY created_at DESC, id DESC')
+			.all(topicId) as VisualRow[]
+		let hidden = 0
+		return rows
+			.filter(row => {
+				if (options.all || row.hidden_at === null) return true
+				hidden += 1
+				return hidden <= TOPIC_LIMITS.hiddenVisualsShown
+			})
+			.map(row => toVisual(row, embedHosts))
+	}
+
+	/** One visual of this topic; null when it is not one of its visuals. */
+	visual(topicId: number, visualId: number, embedHosts: readonly string[] = []): TopicVisual | null {
+		const row = this.db.prepare('SELECT * FROM topic_visuals WHERE id = ? AND topic_id = ?').get(visualId, topicId) as
+			| VisualRow
+			| undefined
+		return row ? toVisual(row, embedHosts) : null
+	}
+
+	/** Whether any visual (of any topic, hidden or not) still uses these image bytes. */
+	visualShaInUse(sha256: string): boolean {
+		return this.db.prepare('SELECT 1 FROM topic_visuals WHERE image_sha256 = ? LIMIT 1').get(sha256) !== undefined
+	}
+
+	/** Every image a visual uses (the startup sweep keeps these files). */
+	allVisualShas(): Set<string> {
+		const rows = this.db
+			.prepare('SELECT DISTINCT image_sha256 AS sha FROM topic_visuals WHERE image_sha256 IS NOT NULL')
+			.all() as { sha: string }[]
+		return new Set(rows.map(row => row.sha))
+	}
+
+	private requireVisualRow(topicId: number, visualId: number): VisualRow {
+		const row = this.db.prepare('SELECT * FROM topic_visuals WHERE id = ? AND topic_id = ?').get(visualId, topicId) as
+			| VisualRow
+			| undefined
+		if (!row) throw new TopicNotFoundError(`Visual ${visualId}`)
+		return row
+	}
+
+	/** Of these images, the ones no visual uses any more (each once). */
+	private unreferenced(images: readonly (TopicVisualImage | null)[]): TopicVisualImage[] {
+		const out: TopicVisualImage[] = []
+		for (const image of images) {
+			if (!image || out.some(seen => seen.sha256 === image.sha256)) continue
+			if (!this.visualShaInUse(image.sha256)) out.push(image)
+		}
+		return out
+	}
+
+	/** Delete the oldest hidden visuals beyond `TOPIC_LIMITS.visualsKept`; returns their unreferenced images. */
+	private pruneVisuals(topicId: number): TopicVisualImage[] {
+		const total = (
+			this.db.prepare('SELECT COUNT(*) AS n FROM topic_visuals WHERE topic_id = ?').get(topicId) as {
+				n: number
+			}
+		).n
+		const excess = total - TOPIC_LIMITS.visualsKept
+		if (excess <= 0) return []
+		const rows = this.db
+			.prepare(
+				'SELECT * FROM topic_visuals WHERE topic_id = ? AND hidden_at IS NOT NULL ORDER BY created_at, id LIMIT ?',
+			)
+			.all(topicId, excess) as VisualRow[]
+		if (rows.length === 0) return []
+		const ids = rows.map(row => row.id)
+		const marks = ids.map(() => '?').join(',')
+		this.db.prepare(`DELETE FROM topic_visuals WHERE id IN (${marks})`).run(...ids)
+		this.db.prepare(`UPDATE topic_visuals SET replaced_by = NULL WHERE replaced_by IN (${marks})`).run(...ids)
+		return this.unreferenced(rows.map(row => toVisual(row, []).image))
 	}
 
 	/**

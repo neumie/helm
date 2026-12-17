@@ -17,6 +17,8 @@ logs/
 # Solve run results (profiles/<id>/runs/ in production; daemon cwd without a profile runtime)
 /runs/
 /attachments/
+# Topic visual images (src/topics/visual-files.ts), next to helm.db
+/topic-visuals/
 /profiles/
 /profiles.json
 .almanac/

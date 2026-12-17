@@ -10,6 +10,7 @@ import {
 	type Ref,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -39,6 +40,8 @@ import { TopicComposer } from './TopicComposer'
 import { TopicQA } from './TopicQA'
 import { TopicStatusControls } from './TopicStatusActions'
 import { TopicReferences, TopicState, TopicText } from './TopicText'
+import { TopicVisualsContext, useTopicVisuals } from './TopicVisuals'
+import { readDecisionsOpen, writeDecisionsOpen } from './fold-memory'
 import {
 	EVENT_GLYPH,
 	EVENT_WORD,
@@ -62,7 +65,6 @@ import {
 	splitWaiting,
 	tileCounts,
 	timeLabel,
-	topicReferenceItems,
 	topicsByArea,
 	waitingWords,
 } from './model'
@@ -86,6 +88,10 @@ export interface TopicsColumnProps {
 	initialQuery?: string
 	/** mountTopics: hands the column's "go to search" to the window's ⌘K (left-column.ts). */
 	registerSearch?(focusSearch: (() => void) | null): void
+	/** Review fixtures only: the open topic page shows its first image in the lightbox, or a live page expanded. */
+	initialVisual?: 'lightbox' | 'expanded'
+	/** Review fixtures only: every live page shows its unreachable state at once. */
+	unreachablePages?: boolean
 	/** mountTopics: hands the column's "open this topic link" to terminal links and helm://topic/… (renderer.ts). */
 	registerOpenLink?(openLink: ((target: TopicLinkTarget) => void) | null): void
 }
@@ -217,6 +223,41 @@ function Heading({ children, count }: { children: ReactNode; count?: number }) {
 	)
 }
 
+/**
+ * A section heading that folds its section (History, §9 ruling 141; Decisions, §9 ruling 136): a quiet dim row,
+ * `› Decisions 16`, the heading as a button with `aria-expanded`, controlling the body region it names.
+ */
+function FoldHeading({
+	title,
+	count,
+	open,
+	controls,
+	onToggle,
+}: {
+	title: string
+	count: number
+	open: boolean
+	controls?: string
+	onToggle(): void
+}) {
+	return (
+		<h3 className="topics-heading">
+			<button
+				type="button"
+				className="topics-fold-entry"
+				aria-expanded={open}
+				aria-controls={controls}
+				onClick={onToggle}
+			>
+				<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+					{GLYPH.chevronRight}
+				</span>
+				<span>{title}</span> <span className="topics-heading-count">{count}</span>
+			</button>
+		</h3>
+	)
+}
+
 function Section({
 	title,
 	count,
@@ -322,6 +363,7 @@ function QuestionList({
 	onAnswerOpen,
 	links,
 	found,
+	visualsFor,
 }: {
 	questions: readonly TopicQuestion[]
 	now: number
@@ -331,49 +373,57 @@ function QuestionList({
 	onAnswerOpen?(open: boolean): void
 	/** The question a search opened the page for: marked and scrolled to. */
 	found?: number | null
+	/** A question's visuals (TopicVisuals.tsx), beside it on a wide page, under it on a narrow one (§9 ruling 147). */
+	visualsFor?(questionId: number): ReactNode
 }) {
 	return (
 		<ol className="topics-questions">
-			{questions.map(question => (
-				<li
-					key={question.id}
-					className="topics-question"
-					data-for={question.for}
-					data-question={question.id}
-					data-found={found === question.id ? 'true' : undefined}
-				>
-					<span className="topics-question-mark" aria-hidden="true">
-						?
-					</span>
-					<div className="topics-question-text">
-						<TopicText text={question.text} className={MD} links={links} />
-					</div>
-					<TopicReferences
-						items={questionReferenceItems(question.links)}
-						className="topics-question-links"
-						links={links}
-						label="Links for this question"
-					/>
-					<span className="topics-question-meta">
-						<span className="topics-id">{questionIdLabel(question)}</span>
-						{[question.source, question.askedBy, age(question.askedAt, now)]
-							.filter(Boolean)
-							.map(part => ` · ${part}`)
-							.join('')}
-						{onAnswer ? (
-							<>
-								{' · '}
-								<AnswerField
-									question={question}
-									mod={mod}
-									onAnswer={text => onAnswer(question, text)}
-									onOpenChange={onAnswerOpen}
-								/>
-							</>
-						) : null}
-					</span>
-				</li>
-			))}
+			{questions.map(question => {
+				const visuals = visualsFor?.(question.id) ?? null
+				return (
+					<li
+						key={question.id}
+						className="topics-question"
+						data-for={question.for}
+						data-question={question.id}
+						data-found={found === question.id ? 'true' : undefined}
+						data-visuals={visuals ? 'beside' : undefined}
+					>
+						<span className="topics-question-mark" aria-hidden="true">
+							?
+						</span>
+						<div className="topics-question-text">
+							<TopicText text={question.text} className={MD} links={links} />
+						</div>
+						<TopicReferences
+							items={questionReferenceItems(question.links)}
+							className="topics-question-links"
+							links={links}
+							label="Links for this question"
+						/>
+						<span className="topics-question-meta">
+							<span className="topics-id">{questionIdLabel(question)}</span>
+							{[question.source, question.askedBy, age(question.askedAt, now)]
+								.filter(Boolean)
+								.map(part => ` · ${part}`)
+								.join('')}
+							{onAnswer ? (
+								<>
+									{' · '}
+									<AnswerField
+										question={question}
+										mod={mod}
+										onAnswer={text => onAnswer(question, text)}
+										onOpenChange={onAnswerOpen}
+									/>
+								</>
+							) : null}
+						</span>
+						{/* After its meta (and Answer): the question reads whole before what it shows. */}
+						{visuals}
+					</li>
+				)
+			})}
 		</ol>
 	)
 }
@@ -592,6 +642,7 @@ function History({
 	onToggle(): void
 }) {
 	const [filter, setFilter] = useState(0)
+	const bodyId = useId()
 	if (events.length === 0) return null
 	const body = open ? (
 		<>
@@ -613,24 +664,25 @@ function History({
 		</>
 	) : null
 	return (
-		<section className="topics-section topics-history" data-open={open ? 'true' : undefined} aria-label="History">
-			<h3 className="topics-heading">
-				<button
-					type="button"
-					className="topics-history-entry"
-					aria-expanded={open}
-					onClick={() => {
-						onToggle()
-						setFilter(0)
-					}}
-				>
-					<span className="topics-closed-chevron" aria-hidden="true" data-open={open || undefined}>
-						{GLYPH.chevronRight}
-					</span>
-					<span>History</span> <span className="topics-heading-count">{events.length}</span>
-				</button>
-			</h3>
-			{body}
+		<section
+			className="topics-section topics-history topics-fold"
+			data-open={open ? 'true' : undefined}
+			aria-label="History"
+		>
+			<FoldHeading
+				title="History"
+				count={events.length}
+				open={open}
+				controls={bodyId}
+				onToggle={() => {
+					onToggle()
+					setFilter(0)
+				}}
+			/>
+			{/* Mounted while folded so the heading's aria-controls always names an element; the rows are not. */}
+			<div id={bodyId} hidden={!open}>
+				{body}
+			</div>
 		</section>
 	)
 }
@@ -643,12 +695,16 @@ function TopicPage({
 	onClose,
 	id,
 	found,
+	initialVisual,
+	unreachablePages,
 }: {
 	summary: TopicSummary
 	service: TopicsService
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
+	initialVisual?: 'lightbox' | 'expanded' | undefined
+	unreachablePages: boolean
 	/** Its readable id `HELM·7` (§9 ruling 145), first in the header's meta line. */
 	id: string
 	/** The question a search opened it for: marked where it is, or shown first when it is no longer open. */
@@ -658,8 +714,19 @@ function TopicPage({
 	const [problem, setProblem] = useState<string | null>(null)
 	const [scrolled, setScrolled] = useState(false)
 	const [historyOpen, setHistoryOpen] = useState(false)
+	// Decisions start folded; an unfolded topic stays so (remembered per topic in localStorage, fold-memory.ts).
+	const [decisionsFold, setDecisionsFold] = useState(() => ({
+		slug: summary.slug,
+		open: readDecisionsOpen(summary.slug),
+	}))
+	const decisionsId = useId()
 	const pageRef = useRef<HTMLElement>(null)
 	const slug = summary.slug
+	const decisionsOpen = decisionsFold.slug === slug ? decisionsFold.open : readDecisionsOpen(slug)
+	const toggleDecisions = () => {
+		writeDecisionsOpen(slug, !decisionsOpen)
+		setDecisionsFold({ slug, open: !decisionsOpen })
+	}
 	const updatedAt = summary.updatedAt
 	const observedAt = summary.live.observedAt
 	const load = useCallback(async () => {
@@ -728,7 +795,8 @@ function TopicPage({
 		await load()
 		return null
 	}
-	// Jakub's own note or decision; the page re-reads so a decision shows under Decisions at once.
+	// Jakub's own note or decision; the page re-reads, so the note joins History and the decision Decisions (its
+	// count; the rows show once he unfolds it: a folded section stays folded, Jakub 2026-12-17).
 	const write = async (text: string, as: TopicWriteAs): Promise<string | null> => {
 		const result = await service.write(slug, text, as)
 		if (result.error !== undefined) return result.error
@@ -745,12 +813,27 @@ function TopicPage({
 	const links = useMemo<TopicLinks>(() => ({ open }), [open])
 	const reveal = useCallback((terminal: TopicWorktreeTerminal) => service.reveal(terminal), [service])
 	// What waits on Jakub and what is live is the page (§9 ruling 136): a section only when it has something. The
-	// topic's references (web links, meetings, vault documents) follow For you, as on the phone.
+	// topic's own links (web links, meetings, vault documents) are not on the page (Jakub 2026-12-17, §9 ruling
+	// 132): a question's links stay under it, branches and pull requests are Live.
 	const forYou = shown ? openQuestions(shown, 'jakub') : []
 	const forOthers = shown ? openQuestions(shown, 'others') : []
-	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
+	// Visuals (§9 ruling 147): a question's sit beside it while it is on the page, the rest are the topic's.
+	const onPageKey = [...forYou, ...forOthers].map(question => question.id).join(',')
+	const onPage = useMemo(() => new Set(onPageKey === '' ? [] : onPageKey.split(',').map(Number)), [onPageKey])
+	const visuals = useTopicVisuals({
+		detail: shown,
+		slug,
+		service,
+		now,
+		pageRef,
+		open,
+		reload: load,
+		onPage,
+		unreachablePages,
+		...(initialVisual ? { initialVisual } : {}),
+	})
 	// A found question no longer open (answered or dropped) is nowhere else on the page: it leads it.
 	const foundQuestion = found === null ? null : (shown?.questions.find(question => question.id === found) ?? null)
 	const foundSection =
@@ -789,19 +872,21 @@ function TopicPage({
 					onAnswerOpen={answerOpen}
 					links={links}
 					found={found}
+					visualsFor={visuals.forQuestion}
 				/>
-			</Section>
-		) : null
-	const referencesSection =
-		references.length > 0 ? (
-			<Section key="references" title="References" count={references.length}>
-				<TopicReferences items={references} className="topics-references-list" links={links} label="References" />
 			</Section>
 		) : null
 	const othersSection =
 		forOthers.length > 0 ? (
 			<Section key="others" title="Waiting on others" count={forOthers.length}>
-				<QuestionList questions={forOthers} now={now} mod={mod} links={links} found={found} />
+				<QuestionList
+					questions={forOthers}
+					now={now}
+					mod={mod}
+					links={links}
+					found={found}
+					visualsFor={visuals.forQuestion}
+				/>
 			</Section>
 		) : null
 	const liveSection =
@@ -810,26 +895,43 @@ function TopicPage({
 				<LiveList detail={shown} onOpen={open} links={links} onReveal={reveal} />
 			</Section>
 		) : null
+	// Decisions fold like History (§9 ruling 136, Jakub 2026-12-17): the heading with its count, the rows on a click.
 	const decisionsSection =
 		decisions.length > 0 ? (
-			<Section key="decisions" title="Decisions" count={decisions.length}>
-				<ul className="topics-decisions">
-					{decisions.map(decision => (
-						<li key={decision.id} className="topics-decision">
-							<TopicQA
-								question={decision.question ?? ''}
-								label="Decision"
-								mark="✓"
-								footer={decisionMeta(decision, dayLabel(decision.at, now))}
-							>
-								<TopicText text={decision.text} className={MD} links={links} />
-							</TopicQA>
-						</li>
-					))}
-				</ul>
-			</Section>
+			<section
+				key="decisions"
+				className="topics-section topics-fold"
+				data-open={decisionsOpen ? 'true' : undefined}
+				aria-label="Decisions"
+			>
+				<FoldHeading
+					title="Decisions"
+					count={decisions.length}
+					open={decisionsOpen}
+					controls={decisionsId}
+					onToggle={toggleDecisions}
+				/>
+				<div id={decisionsId} hidden={!decisionsOpen}>
+					{decisionsOpen ? (
+						<ul className="topics-decisions">
+							{decisions.map(decision => (
+								<li key={decision.id} className="topics-decision">
+									<TopicQA
+										question={decision.question ?? ''}
+										label="Decision"
+										mark="✓"
+										footer={decisionMeta(decision, dayLabel(decision.at, now))}
+									>
+										<TopicText text={decision.text} className={MD} links={links} />
+									</TopicQA>
+								</li>
+							))}
+						</ul>
+					) : null}
+				</div>
+			</section>
 		) : null
-	const empty = [foundSection, forYouSection, referencesSection, othersSection, liveSection, decisionsSection].every(
+	const empty = [foundSection, forYouSection, othersSection, liveSection, decisionsSection, visuals.section].every(
 		section => section === null,
 	)
 	return (
@@ -925,11 +1027,11 @@ function TopicPage({
 					</p>
 				) : null}
 				{shown ? (
-					<>
+					<TopicVisualsContext.Provider value={visuals.context}>
 						<div className="topics-page-body">
 							{foundSection}
 							{forYouSection}
-							{referencesSection}
+							{visuals.section}
 							{othersSection}
 							{liveSection}
 							{decisionsSection}
@@ -944,7 +1046,8 @@ function TopicPage({
 							open={historyOpen}
 							onToggle={() => setHistoryOpen(value => !value)}
 						/>
-					</>
+						{visuals.overlays}
+					</TopicVisualsContext.Provider>
 				) : problem ? null : (
 					<p className="topics-page-problem topics-dim">Reading…</p>
 				)}
@@ -963,6 +1066,8 @@ export function TopicsColumn({
 	initialOpen,
 	initialQuery = '',
 	registerSearch,
+	initialVisual,
+	unreachablePages = false,
 	registerOpenLink,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
@@ -1331,6 +1436,8 @@ export function TopicsColumn({
 					onClose={close}
 					id={topicIdLabel(openSummary)}
 					found={found?.slug === openSummary.slug ? found.question : null}
+					initialVisual={openSummary.slug === initialOpen ? initialVisual : undefined}
+					unreachablePages={unreachablePages}
 				/>
 			) : null}
 		</section>

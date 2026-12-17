@@ -18,6 +18,7 @@ import {
 import {
 	EMPTY_TOPIC_LIVE,
 	TOPIC_FIND_QUESTION_TEXT,
+	TOPIC_IMAGE_BASE64_MAX,
 	TOPIC_SLUG,
 	type Topic,
 	type TopicDetail,
@@ -28,6 +29,8 @@ import {
 	type TopicOpenQuestionsRefusal,
 	type TopicSummary,
 	type TopicUpdate,
+	type TopicVisual,
+	type TopicVisualImage,
 	type TopicsSnapshot,
 	toTopicSummary,
 	topicAnswerSchema,
@@ -38,7 +41,10 @@ import {
 	topicLinkSchema,
 	topicLogSchema,
 	topicUpdateSchema,
+	topicVisualHiddenSchema,
+	topicVisualSchema,
 } from '../../topics/contract.js'
+import { embedHostList, embeddablePageUrl, pagePort } from '../../topics/embed-policy.js'
 import { projectRemoteTopicDetail, projectRemoteTopicList } from '../../topics/remote-projection.js'
 import { TOPIC_QUERY_MAX, searchTopics } from '../../topics/search.js'
 import { closeQuestionAsk, fileQuestionAsk, refreshQuestionAskLinks } from '../../topics/signals-bridge.js'
@@ -51,6 +57,7 @@ import {
 	type TopicStore,
 } from '../../topics/store.js'
 import { reservedTopicSlug } from '../../topics/topic-id.js'
+import { TOPIC_IMAGE_MIME, type TopicVisualFiles, TopicVisualImageError } from '../../topics/visual-files.js'
 
 /** What Helm sees around topics right now (TopicsObserver); the routes add the Signals asks. */
 export interface TopicsLiveSource {
@@ -76,12 +83,56 @@ export interface TopicRouteDependencies {
 	remoteAuthorized?: (c: Context) => boolean
 	/** `topics.okenaWebUrl`: where Helm Remote links an agent that waits for Jakub ('' = no link). Read per request. */
 	okenaWebUrl?: () => string
+	/**
+	 * Where topic images are kept (`<daemon root>/topic-visuals/`, visual-files.ts). Absent = images are refused
+	 * (503); live pages still work.
+	 */
+	visualFiles?: TopicVisualFiles
+	/**
+	 * Settings → Topics → Embed hosts, parsed (`parseEmbedHosts`), plus Jakub's tailnet when Tailscale answered
+	 * (tailnet.ts); the built-in hosts always count. Read per request.
+	 */
+	embedHosts?: () => string[]
+	/** The daemon's own port: a page there is never embeddable (refused at attach, `embeddable: false` on read). */
+	daemonPort?: number
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 }
 
 // An 8000-unit question (TOPIC_LIMITS.question) escaped in JSON plus eight references.
 const MAX_TOPIC_BODY_BYTES = 96 * 1024
+// An image of TOPIC_LIMITS.imageBytes as base64 plus the rest of its JSON body.
+const MAX_TOPIC_VISUAL_BODY_BYTES = TOPIC_IMAGE_BASE64_MAX + 512 * 1024
+
+/**
+ * The standard base64 alphabet with at most two padding characters at the end. Deliberately no repeated group:
+ * `^(?:[A-Za-z0-9+/]{4})*…$` overflows V8's regex stack on a few megabytes (a 4 MB screenshot answered 500).
+ */
+const BASE64_CHARACTERS = /^[A-Za-z0-9+/]*={0,2}$/
+
+/**
+ * The bytes of strict base64 (standard alphabet, padded), or null when it is not exactly that: `Buffer.from` would
+ * skip anything else without a word, so the text must re-encode to itself.
+ */
+export function decodeBase64(text: string): Buffer | null {
+	if (text.length % 4 !== 0 || !BASE64_CHARACTERS.test(text)) return null
+	const bytes = Buffer.from(text, 'base64')
+	return bytes.toString('base64') === text ? bytes : null
+}
+
+/** Headers of a served topic image: the stored (sniffed) type, never sniffed again by a browser, inert. */
+function imageHeaders(image: TopicVisualImage, cache: string): Record<string, string> {
+	return {
+		'Content-Type': TOPIC_IMAGE_MIME[image.type],
+		'Content-Length': String(image.bytes),
+		'Content-Disposition': 'inline',
+		'X-Content-Type-Options': 'nosniff',
+		'Content-Security-Policy': "default-src 'none'; sandbox",
+		// Another site open in Jakub's browser may not show it (the Remote host sends the same).
+		'Cross-Origin-Resource-Policy': 'same-origin',
+		'Cache-Control': cache,
+	}
+}
 
 function numericId(raw: string): number | null {
 	if (!/^[1-9]\d{0,15}$/.test(raw)) return null
@@ -185,6 +236,22 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		return toTopicSummary(topic, store().counts(topic.id), { ...observed, asks })
 	}
 
+	const embedHosts = (): string[] => {
+		try {
+			return deps?.embedHosts?.() ?? []
+		} catch {
+			return []
+		}
+	}
+
+	/** A page on the daemon's own port is never embeddable (Electron's embed session would refuse every load). */
+	const onDaemonPort = (url: string | null): boolean =>
+		deps?.daemonPort !== undefined && url !== null && pagePort(url) === deps.daemonPort
+	const served = (visual: TopicVisual): TopicVisual =>
+		visual.kind === 'page' && visual.embeddable && onDaemonPort(visual.url) ? { ...visual, embeddable: false } : visual
+	const visualsOf = (topicId: number, options: { all?: boolean } = {}): TopicVisual[] =>
+		store().visuals(topicId, embedHosts(), options).map(served)
+
 	const detail = (topic: Topic): TopicDetail => {
 		const asks = store().openAskCounts().get(topic.slug) ?? 0
 		return {
@@ -193,6 +260,18 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			decisions: store().decisions(topic.id),
 			links: store().links(topic.id),
 			events: store().events(topic.id),
+			visuals: visualsOf(topic.id),
+		}
+	}
+
+	/** Delete image files no visual uses any more (after the commit; a failure only leaves a file for the sweep). */
+	const dropFiles = (images: readonly TopicVisualImage[]) => {
+		for (const image of images) {
+			try {
+				if (!store().visualShaInUse(image.sha256)) deps?.visualFiles?.remove(image.sha256, image.type)
+			} catch {
+				// The startup sweep takes it.
+			}
 		}
 	}
 
@@ -208,7 +287,7 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	routes.post('/', body, async c => {
 		const parsed = await parseBody(c, topicCreateSchema)
 		if ('error' in parsed) return parsed.error
-		// `remote` and `find` are routes, `t46`/`q187` read like ids (D45): never a slug.
+		// `remote`, `find` and `embed-policy` are routes, `t46`/`q187` read like ids (D45): never a slug.
 		if (reservedTopicSlug(parsed.data.slug))
 			return c.json({ error: `The slug ${parsed.data.slug} is reserved; choose another` }, 400)
 		try {
@@ -255,6 +334,25 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		const topic = remoteTopic(c.req.param('slug'))
 		const projected = topic ? remoteDetail(topic, now()) : null
 		return projected ? c.json({ data: projected }) : c.json({ error: 'Topic not found' }, 404)
+	})
+
+	// An image visual's bytes for the phone (docs/plans/topics/visuals.md §7): a shown image of this exact topic only.
+	routes.get('/remote/:slug/visuals/:id/image', c => {
+		const refused = remoteRefused(c)
+		if (refused) return refused
+		const topic = remoteTopic(c.req.param('slug'))
+		if (!topic) return c.json({ error: 'Topic not found' }, 404)
+		const id = numericId(c.req.param('id'))
+		const visual = id === null ? null : store().visual(topic.id, id)
+		if (!visual || visual.kind !== 'image' || !visual.image || visual.hiddenAt !== null || !deps?.visualFiles)
+			return c.json({ error: 'Image not found' }, 404)
+		try {
+			const bytes = deps.visualFiles.read(visual.image.sha256, visual.image.type)
+			if (!bytes || bytes.length !== visual.image.bytes) return c.json({ error: 'Image not found' }, 404)
+			return c.body(new Uint8Array(bytes), 200, imageHeaders(visual.image, 'no-store'))
+		} catch {
+			return c.json({ error: 'Image unavailable' }, 404)
+		}
 	})
 
 	// The phone is Jakub: the answer is recorded as his and closes the question's Signals ask as his.
@@ -335,6 +433,10 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			return failure(c, err)
 		}
 	})
+
+	// The hosts whose pages a topic embeds (embed-policy.ts): built in plus Settings → Topics → Embed hosts. Electron
+	// main reads it before it lets a topic page attach a webview.
+	routes.get('/embed-policy', c => c.json({ data: { hosts: embedHostList(embedHosts()) } }))
 
 	// Find a topic by its id, a question's number or words (search.ts): the sidebar's search and `helm topic find`.
 	routes.get('/find', c => {
@@ -476,6 +578,114 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			store().unlink(topic.id, id, writer(c, c.req.query('by') || undefined), now())
 			changed(topic.slug)
 			deps?.live?.refresh?.()
+			return c.json({ data: { removed: id } })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	// ---------- visuals: images and live pages (docs/plans/topics/visuals.md) ----------
+
+	routes.post('/:ref/visuals', bodyLimit({ maxSize: MAX_TOPIC_VISUAL_BODY_BYTES }), async c => {
+		const parsed = await parseBody(c, topicVisualSchema)
+		if ('error' in parsed) return parsed.error
+		const input = parsed.data
+		let stored: TopicVisualImage | null = null
+		try {
+			const by = writer(c, input.by)
+			const topic = store().require(c.req.param('ref'))
+			const hosts = embedHosts()
+			const common = { label: input.label, question: input.question, key: input.key, by }
+			let write: ReturnType<TopicStore['addVisual']>
+			if (input.kind === 'page') {
+				const url = embeddablePageUrl(input.url, hosts)
+				if (url !== null && onDaemonPort(url))
+					return c.json(
+						{
+							error: `Not an embeddable page: ${input.url.slice(0, 200)} is Helm's own daemon port (${deps?.daemonPort}); no topic embeds it.`,
+						},
+						400,
+					)
+				if (url === null)
+					return c.json(
+						{
+							error: `Not an embeddable page: ${input.url.slice(0, 200)}. Topics embed pages on ${embedHostList(hosts).join(', ')} only (Settings → Topics → Embed hosts adds more); link any other page with --link instead (helm topic link SLUG url URL, or helm topic ask … --link URL).`,
+						},
+						400,
+					)
+				write = store().addVisual(topic.id, { ...common, kind: 'page', url }, now(), hosts)
+			} else {
+				const files = deps?.visualFiles
+				if (!files) return c.json({ error: 'Topic images are not configured in this daemon' }, 503)
+				const bytes = decodeBase64(input.dataBase64)
+				if (!bytes) return c.json({ error: 'The image data is not valid base64' }, 400)
+				stored = files.save(bytes)
+				write = store().addVisual(topic.id, { ...common, kind: 'image', image: stored, name: input.name }, now(), hosts)
+			}
+			stored = null
+			dropFiles(write.orphans)
+			if (!write.existing) changed(topic.slug)
+			return c.json({ data: served(write.visual) }, write.existing ? 200 : 201)
+		} catch (err) {
+			// The file went in before the row: when the row did not, the file goes too (unless another row uses it).
+			if (stored) dropFiles([stored])
+			if (err instanceof TopicVisualImageError) return c.json({ error: err.message }, 400)
+			return failure(c, err)
+		}
+	})
+
+	routes.get('/:ref/visuals', c => {
+		const topic = store().get(c.req.param('ref'))
+		if (!topic) return c.json({ error: `Topic ${c.req.param('ref')} not found` }, 404)
+		return c.json({ data: visualsOf(topic.id, { all: true }) })
+	})
+
+	routes.get('/:ref/visuals/:id/image', c => {
+		const topic = store().get(c.req.param('ref'))
+		const id = numericId(c.req.param('id'))
+		const visual = topic && id !== null ? store().visual(topic.id, id) : null
+		if (!visual || visual.kind !== 'image' || !visual.image) return c.json({ error: 'Image not found' }, 404)
+		if (!deps?.visualFiles) return c.json({ error: 'Topic images are not configured in this daemon' }, 503)
+		try {
+			const bytes = deps.visualFiles.read(visual.image.sha256, visual.image.type)
+			if (!bytes || bytes.length !== visual.image.bytes) return c.json({ error: 'Image file missing' }, 404)
+			// Content-addressed: the bytes behind this visual never change.
+			return c.body(new Uint8Array(bytes), 200, imageHeaders(visual.image, 'private, max-age=86400'))
+		} catch {
+			return c.json({ error: 'Image unavailable' }, 404)
+		}
+	})
+
+	routes.post('/:ref/visuals/:id/hidden', body, async c => {
+		const parsed = await parseBody(c, topicVisualHiddenSchema)
+		if ('error' in parsed) return parsed.error
+		const id = numericId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid visual id' }, 400)
+		try {
+			const topic = store().require(c.req.param('ref'))
+			const visual = store().setVisualHidden(
+				topic.id,
+				id,
+				parsed.data.hidden,
+				writer(c, parsed.data.by),
+				now(),
+				embedHosts(),
+			)
+			changed(topic.slug)
+			return c.json({ data: served(visual) })
+		} catch (err) {
+			return failure(c, err)
+		}
+	})
+
+	routes.delete('/:ref/visuals/:id', c => {
+		const id = numericId(c.req.param('id'))
+		if (id === null) return c.json({ error: 'Invalid visual id' }, 400)
+		try {
+			const topic = store().require(c.req.param('ref'))
+			const { orphans } = store().removeVisual(topic.id, id, writer(c, c.req.query('by') || undefined), now())
+			dropFiles(orphans)
+			changed(topic.slug)
 			return c.json({ data: { removed: id } })
 		} catch (err) {
 			return failure(c, err)

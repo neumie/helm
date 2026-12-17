@@ -6,7 +6,16 @@
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+	type MutableRefObject,
+	type Ref,
+	useCallback,
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import {
 	TOPIC_WRITE_COUNT_FROM,
@@ -21,6 +30,7 @@ import { AGENTS_UNKNOWN_WORD, TopicAgentLabel, agentsUnknown } from '../topics/T
 import { TopicQA } from '../topics/TopicQA.js'
 import { TopicStatusControls } from '../topics/TopicStatusActions.js'
 import { TopicReferences, TopicState, TopicText } from '../topics/TopicText.js'
+import { withDecisionsOpen } from '../topics/fold-memory.js'
 import {
 	STATUS_WORD,
 	closedLabel,
@@ -35,6 +45,14 @@ import {
 } from '../topics/model.js'
 import { topicPlainText } from '../topics/topic-markdown.js'
 import { RemoteNavigationTrigger } from './RemoteNavigationMenu.js'
+import {
+	type OpenVisual,
+	type RemoteImageVisual,
+	RemoteQuestionVisuals,
+	RemoteTopicLightbox,
+	RemoteTopicVisuals,
+	splitRemoteTopicVisuals,
+} from './RemoteTopicVisuals.js'
 import {
 	type RemoteTopicsController,
 	type RemoteTopicsState,
@@ -600,11 +618,29 @@ function Overview({
 	now: number
 }) {
 	const forYou = topic.questions.filter(question => question.for === 'jakub')
+	// Visuals (docs/plans/topics/visuals.md §7): the topic's own after For you, a question's under its text.
+	const visuals = splitRemoteTopicVisuals(topic)
+	const [viewer, setViewer] = useState<{ items: RemoteImageVisual[]; index: number; opener: HTMLElement } | null>(null)
+	const openVisual: OpenVisual = useCallback((items, index, opener) => setViewer({ items, index, opener }), [])
+	const retryImage = useCallback((key: string) => controller.retryImage(key), [controller])
+	const closeViewer = () => {
+		const opener = viewer?.opener
+		setViewer(null)
+		if (opener?.isConnected) opener.focus({ preventScroll: true })
+	}
+	const questionVisuals = (id: number) => (
+		<RemoteQuestionVisuals
+			slug={topic.slug}
+			visuals={visuals.byQuestion.get(id)}
+			images={state.images}
+			onOpen={openVisual}
+			onRetry={retryImage}
+		/>
+	)
 	const forOthers = topic.questions.filter(question => question.for === 'others')
 	const live = topic.worktrees.length + topic.pullRequests.length + topic.tasks.length
-	// The topic's web references (older daemons send none): material to read before answering, the
-	// section after For you on the phone (D33 C, §9 ruling 132; the desktop puts it first beside the history).
-	const references = questionReferenceItems(topic.references)
+	// The host still sends the topic's web references (`topic.references`); the page shows none (Jakub
+	// 2026-12-17, §9 ruling 132): a question's links stay under it.
 	// An open answer field holds the page's one primary action; Jakub's own field's Send is quiet meanwhile.
 	const [openAnswers, setOpenAnswers] = useState(0)
 	const answerOpen = useCallback((open: boolean) => setOpenAnswers(count => Math.max(0, count + (open ? 1 : -1))), [])
@@ -650,6 +686,7 @@ function Overview({
 									links="anchor"
 									label="Links for this question"
 								/>
+								{questionVisuals(question.id)}
 								<p className="remote-topic-dim">
 									{question.askedBy} · {topicAge(question.askedAt, now)}
 									{question.source ? ` · ${question.source}` : ''}
@@ -666,13 +703,23 @@ function Overview({
 					</ul>
 				</section>
 			)}
-			{references.length > 0 && (
-				<section className="remote-topic-block" aria-label="References">
-					<h3 className="remote-section-heading">
-						References <span className="remote-topic-count">{references.length}</span>
-					</h3>
-					<TopicReferences items={references} className="remote-topic-references" links="anchor" label="References" />
-				</section>
+			<RemoteTopicVisuals
+				slug={topic.slug}
+				visuals={visuals.topic}
+				images={state.images}
+				onOpen={openVisual}
+				onRetry={retryImage}
+			/>
+			{viewer && (
+				<RemoteTopicLightbox
+					slug={topic.slug}
+					items={viewer.items}
+					index={viewer.index}
+					images={state.images}
+					onIndex={index => setViewer(current => (current ? { ...current, index } : current))}
+					onClose={closeViewer}
+					onRetry={retryImage}
+				/>
 			)}
 			{forOthers.length > 0 && (
 				<section className="remote-topic-block" aria-label="Waiting on others">
@@ -694,6 +741,7 @@ function Overview({
 									links="anchor"
 									label="Links for this question"
 								/>
+								{questionVisuals(question.id)}
 								<p className="remote-topic-dim">
 									{question.source || question.askedBy} · {topicAge(question.askedAt, now)}
 								</p>
@@ -760,11 +808,46 @@ function Overview({
 					</ul>
 				</section>
 			)}
-			{topic.decisions.length > 0 && (
-				<section className="remote-topic-block" aria-label="Decisions">
-					<h3 className="remote-section-heading">
-						Decisions <span className="remote-topic-count">{topic.decisions.length}</span>
-					</h3>
+			{topic.decisions.length > 0 && <RemoteDecisions key={topic.slug} topic={topic} now={now} />}
+		</>
+	)
+}
+
+/**
+ * Topics whose Decisions Jakub unfolded, kept while the app stays open: memory only, never stored (a PWA keeps
+ * no private data). Bounded like the desktop's list (fold-memory.ts).
+ */
+let decisionsOpenSlugs: string[] = []
+
+/**
+ * Decisions, folded on load (§9 ruling 136, Jakub 2026-12-17): the 44px `› Decisions 16` row, like History's,
+ * unfolds the rows; a topic once unfolded stays so while the app is open.
+ */
+function RemoteDecisions({ topic, now }: { topic: RemoteTopicDetail; now: number }) {
+	const [open, setOpen] = useState(() => decisionsOpenSlugs.includes(topic.slug))
+	const id = useId()
+	const toggle = () => {
+		decisionsOpenSlugs = withDecisionsOpen(decisionsOpenSlugs, topic.slug, !open)
+		setOpen(!open)
+	}
+	return (
+		<section className="remote-topic-block remote-topic-fold" data-open={open || undefined} aria-label="Decisions">
+			<h3 className="remote-section-heading">
+				<button
+					type="button"
+					className="remote-topic-fold-entry"
+					aria-expanded={open}
+					aria-controls={id}
+					onClick={toggle}
+				>
+					<span className="remote-topic-closed-chevron" aria-hidden="true" data-open={open || undefined}>
+						{GLYPH.chevronRight}
+					</span>
+					Decisions <span className="remote-topic-count">{topic.decisions.length}</span>
+				</button>
+			</h3>
+			<div id={id} hidden={!open}>
+				{open && (
 					<ul className="remote-topic-decisions">
 						{topic.decisions.map((decision, index) => (
 							<li key={`${decision.at}:${index}`} className="remote-topic-decision">
@@ -779,9 +862,9 @@ function Overview({
 							</li>
 						))}
 					</ul>
-				</section>
-			)}
-		</>
+				)}
+			</div>
+		</section>
 	)
 }
 
@@ -822,15 +905,21 @@ function History({
 	onToggle: () => void
 }) {
 	const [filter, setFilter] = useState(0)
+	const bodyId = useId()
 	if (topic.events.length === 0) return null
 	const days = open ? remoteTopicHistory(topic.events, filter, now) : []
 	return (
-		<section className="remote-topic-block remote-topic-history" data-open={open || undefined} aria-label="History">
+		<section
+			className="remote-topic-block remote-topic-history remote-topic-fold"
+			data-open={open || undefined}
+			aria-label="History"
+		>
 			<h3 className="remote-section-heading">
 				<button
 					type="button"
-					className="remote-topic-history-entry"
+					className="remote-topic-fold-entry"
 					aria-expanded={open}
+					aria-controls={bodyId}
 					onClick={() => {
 						onToggle()
 						setFilter(0)
@@ -842,34 +931,36 @@ function History({
 					History <span className="remote-topic-count">{topic.events.length}</span>
 				</button>
 			</h3>
-			{open && (
-				<>
-					<fieldset className="remote-topic-filters" aria-label="Show">
-						{TOPIC_HISTORY_FILTERS.map((item, index) => (
-							<button
-								key={item.label}
-								type="button"
-								className="remote-topic-filter"
-								aria-pressed={filter === index}
-								onClick={() => setFilter(index)}
-							>
-								{item.label}
-							</button>
+			<div id={bodyId} hidden={!open}>
+				{open && (
+					<>
+						<fieldset className="remote-topic-filters" aria-label="Show">
+							{TOPIC_HISTORY_FILTERS.map((item, index) => (
+								<button
+									key={item.label}
+									type="button"
+									className="remote-topic-filter"
+									aria-pressed={filter === index}
+									onClick={() => setFilter(index)}
+								>
+									{item.label}
+								</button>
+							))}
+						</fieldset>
+						{days.length === 0 && <p className="remote-note">Nothing here yet.</p>}
+						{days.map(day => (
+							<section key={day.day} className="remote-topic-day" aria-label={day.day}>
+								<h4 className="remote-topic-day-heading">{day.day}</h4>
+								<ul className="remote-topic-events">
+									{day.events.map(event => (
+										<EventItem key={event.id} event={event} when={topicClock(event.at)} />
+									))}
+								</ul>
+							</section>
 						))}
-					</fieldset>
-					{days.length === 0 && <p className="remote-note">Nothing here yet.</p>}
-					{days.map(day => (
-						<section key={day.day} className="remote-topic-day" aria-label={day.day}>
-							<h4 className="remote-topic-day-heading">{day.day}</h4>
-							<ul className="remote-topic-events">
-								{day.events.map(event => (
-									<EventItem key={event.id} event={event} when={topicClock(event.at)} />
-								))}
-							</ul>
-						</section>
-					))}
-				</>
-			)}
+					</>
+				)}
+			</div>
 		</section>
 	)
 }

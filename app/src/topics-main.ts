@@ -4,7 +4,16 @@
 // recorded as Jakub's and closes the question's Signals ask), writes his own note or decision on a topic (what should
 // happen; the dispatcher wakes on its live event), closes/pauses/reopens a topic as his, and opens a topic's links in the
 // browser: its pull requests and the http(s)/mailto links written in its Markdown text. No Okena, no process, no file access. A side-by-side (read-only) Helm refuses every write.
+//
+// Visuals (docs/plans/topics/visuals.md §6): an image visual's bytes are read from the daemon here (bounded, the
+// declared type must be PNG/JPEG/WebP and the magic bytes must agree) and handed to the renderer, which shows them
+// through a `blob:` URL; Jakub hides or shows a visual as his. Live pages: every detail read records the page
+// URLs it carried that pass the embed allowlist (GET /api/topics/embed-policy); topic-embed.ts lets a `<webview>`
+// attach only to such a URL, and only to hosts on the current allowlist.
 
+import { TOPIC_LIMITS } from '../../src/topics/contract'
+import { embedHostAllowed, embedHostEntry, embeddablePageUrl } from '../../src/topics/embed-policy'
+import { sniffTopicImage } from '../../src/topics/visual-files'
 import {
 	TOPIC_WRITE_UNCONFIRMED,
 	isTopicWriteKind,
@@ -15,6 +24,7 @@ import { parseExternalHttpUrl } from './external-url'
 import {
 	TOPICS_IPC,
 	type TopicBriefResult,
+	type TopicVisualBytes,
 	type TopicWriteAs,
 	type TopicWriteResult,
 	type TopicsBridgeState,
@@ -25,8 +35,10 @@ import type {
 	TopicDetail,
 	TopicEvent,
 	TopicFindResult,
+	TopicImageType,
 	TopicQuestion,
 	TopicStatus,
+	TopicVisual,
 	TopicsSnapshot,
 } from './shared-helm'
 import { type TopicBriefDock, TopicBriefs } from './topic-brief'
@@ -48,6 +60,22 @@ const isQuestionIds = (value: unknown): value is number[] =>
 	value.every(id => typeof id === 'number' && Number.isSafeInteger(id) && id > 0)
 /** `mailto:` with one plain address and nothing else (no query: no prefilled subject, body or copies). */
 const MAILTO = /^mailto:[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$/
+/** How long an image read may take, and the most it may carry (the daemon keeps nothing larger). */
+export const TOPIC_IMAGE_TIMEOUT_MS = 10_000
+export const TOPIC_IMAGE_MAX_BYTES = TOPIC_LIMITS.imageBytes
+/** The embed allowlist is read again on every detail read, and by the poll when it is older than this. */
+export const TOPIC_EMBED_POLICY_MS = 10_000
+/** Page URLs main handed out in topic details; a `<webview>` may attach only to one of them. Oldest go first. */
+export const TOPIC_ISSUED_EMBEDS_MAX = 200
+/** Hosts kept from the daemon's embed policy (built-in plus Settings, which keeps at most 50). */
+const EMBED_POLICY_HOSTS_MAX = 100
+const IMAGE_TYPES: Readonly<Record<string, TopicImageType>> = {
+	'image/png': 'png',
+	'image/jpeg': 'jpeg',
+	'image/webp': 'webp',
+}
+const isVisualId = (value: unknown): value is number =>
+	typeof value === 'number' && Number.isSafeInteger(value) && value > 0
 
 function mapResult<T, U>(result: HelmResult<T>, map: (data: T) => U): HelmResult<U> {
 	if (result.data !== undefined) return { data: map(result.data) }
@@ -55,6 +83,93 @@ function mapResult<T, U>(result: HelmResult<T>, map: (data: T) => U): HelmResult
 }
 
 export type TopicsRequest = <T>(method: 'GET' | 'POST', path: string, body?: unknown) => Promise<HelmResult<T>>
+
+/** A daemon binary GET's answer: the body (at most the limit) with its status and content type, or why not. */
+export type TopicsBytesResponse =
+	| { status: number; contentType: string | null; bytes: Uint8Array }
+	| { error: string; status?: number }
+
+/** Daemon `/api` binary GET (createDaemonBytesRequest): never a rejection. */
+export type TopicsBytesRequest = (
+	path: string,
+	limits: { maxBytes: number; timeoutMs: number },
+) => Promise<TopicsBytesResponse>
+
+const ERROR_BODY_MAX = 4_096
+
+/**
+ * Daemon `/api` binary GETs for topic images: no redirects, a deadline, and a streamed byte cap (a body past the
+ * cap is refused, never cut). A non-2xx answer gives the daemon's `{ error }` text. Reads need no token.
+ */
+export function createDaemonBytesRequest(
+	daemonUrl: string,
+	options: { fetch?: typeof fetch } = {},
+): TopicsBytesRequest {
+	const baseUrl = daemonUrl.replace(/\/$/, '')
+	const doFetch = options.fetch ?? fetch
+	return async (path, limits) => {
+		try {
+			const res = await doFetch(`${baseUrl}/api${path}`, {
+				method: 'GET',
+				redirect: 'error',
+				signal: AbortSignal.timeout(limits.timeoutMs),
+			})
+			if (!res.ok) {
+				const text = new TextDecoder().decode(await readCapped(res, ERROR_BODY_MAX, true))
+				let error = `API error: ${res.status}`
+				try {
+					const json = JSON.parse(text) as { error?: unknown }
+					if (typeof json.error === 'string') error = json.error
+				} catch {}
+				return { error, status: res.status }
+			}
+			const declared = Number(res.headers.get('content-length'))
+			if (Number.isFinite(declared) && declared > limits.maxBytes) {
+				await res.body?.cancel().catch(() => {})
+				return { error: 'The image is larger than Helm shows.', status: 413 }
+			}
+			const bytes = await readCapped(res, limits.maxBytes, false)
+			if (bytes === null) return { error: 'The image is larger than Helm shows.', status: 413 }
+			return { status: res.status, contentType: res.headers.get('content-type'), bytes }
+		} catch (error) {
+			return { error: error instanceof Error ? error.message : String(error) }
+		}
+	}
+}
+
+/** The body, at most `max` bytes: past it null (or, with `cut`, the first `max` bytes). */
+async function readCapped(res: Response, max: number, cut: true): Promise<Uint8Array>
+async function readCapped(res: Response, max: number, cut: false): Promise<Uint8Array | null>
+async function readCapped(res: Response, max: number, cut: boolean): Promise<Uint8Array | null> {
+	const reader = res.body?.getReader()
+	if (!reader) return new Uint8Array(0)
+	const chunks: Uint8Array[] = []
+	let total = 0
+	try {
+		for (;;) {
+			const { done, value } = await reader.read()
+			if (done) break
+			if (total + value.byteLength > max) {
+				await reader.cancel().catch(() => {})
+				if (!cut) return null
+				chunks.push(value.subarray(0, max - total))
+				total = max
+				break
+			}
+			chunks.push(value)
+			total += value.byteLength
+		}
+	} finally {
+		reader.releaseLock()
+	}
+	const out = new Uint8Array(total)
+	let at = 0
+	for (const chunk of chunks) {
+		out.set(chunk, at)
+		at += chunk.byteLength
+	}
+	return out
+}
 
 export interface TopicsTimers {
 	setTimeout(callback: () => void, ms: number): unknown
@@ -64,6 +179,8 @@ export interface TopicsTimers {
 export interface TopicsMainOptions {
 	/** Daemon `/api` request (createSignalsDaemonRequest: control token on writes, read-only refusal). */
 	request: TopicsRequest
+	/** Daemon `/api` binary GET for image visuals (createDaemonBytesRequest). Absent: images are not shown. */
+	requestBytes?: TopicsBytesRequest
 	/** Current profile token AND the main window's renderer. */
 	acceptsIpc(sender: unknown, profileToken: unknown): boolean
 	publish(state: TopicsBridgeState): void
@@ -116,6 +233,12 @@ export class TopicsMain {
 	private again = false
 	private stopped = false
 	private readonly briefs: TopicBriefs
+	/** The daemon's embed allowlist as last read (null: never read; then only the built-in hosts count). */
+	private embedHosts: string[] | null = null
+	private embedHostsAt = Number.NEGATIVE_INFINITY
+	private embedPolicyRead: Promise<void> | null = null
+	/** Page URLs (normalized) handed out in topic details, oldest first. */
+	private readonly issuedEmbeds = new Set<string>()
 
 	constructor(options: TopicsMainOptions) {
 		this.options = options
@@ -176,7 +299,80 @@ export class TopicsMain {
 
 	async detail(slug: unknown): Promise<HelmResult<TopicDetail>> {
 		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
-		return this.call<TopicDetail>('GET', `/topics/${slug}`)
+		// The allowlist is read with every detail, so a page just allowed in Settings embeds at once.
+		const [result] = await Promise.all([this.call<TopicDetail>('GET', `/topics/${slug}`), this.readEmbedPolicy(true)])
+		if (result.data !== undefined) this.issueEmbeds(result.data)
+		return result
+	}
+
+	/**
+	 * An image visual's bytes, read from the daemon: at most `TOPIC_IMAGE_MAX_BYTES` in `TOPIC_IMAGE_TIMEOUT_MS`,
+	 * the declared type PNG, JPEG or WebP, and the bytes' own signature the same type. A read: allowed in a
+	 * read-only Helm too.
+	 */
+	async visualImage(slug: unknown, visualId: unknown): Promise<HelmResult<TopicVisualBytes>> {
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (!isVisualId(visualId)) return { error: 'Not a visual.', status: 400 }
+		const requestBytes = this.options.requestBytes
+		if (!requestBytes) return { error: 'This Helm cannot show topic images.', status: 503 }
+		let response: TopicsBytesResponse
+		try {
+			response = await requestBytes(`/topics/${slug}/visuals/${visualId}/image`, {
+				maxBytes: TOPIC_IMAGE_MAX_BYTES,
+				timeoutMs: TOPIC_IMAGE_TIMEOUT_MS,
+			})
+		} catch (error) {
+			return { error: plain(error instanceof Error ? error.message : String(error)) }
+		}
+		if ('error' in response) {
+			if (response.status === undefined) return { error: TOPICS_UNREACHABLE }
+			return { error: plain(response.error), status: response.status }
+		}
+		if (response.status < 200 || response.status > 299)
+			return { error: `API error: ${response.status}`, status: response.status }
+		const mime = (response.contentType ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? ''
+		const type = IMAGE_TYPES[mime]
+		if (type === undefined) return { error: 'The daemon sent something that is not an image Helm shows.', status: 502 }
+		const bytes = response.bytes
+		if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > TOPIC_IMAGE_MAX_BYTES)
+			return { error: 'The daemon sent an unreadable image.', status: 502 }
+		if (sniffTopicImage(bytes) !== type)
+			return { error: 'The image bytes do not match the type the daemon declared.', status: 502 }
+		return { data: { type, bytes } }
+	}
+
+	/** Hides (or shows again) a visual as Jakub (the control token; `by: 'Jakub'` is refused without it). */
+	async setVisualHidden(slug: unknown, visualId: unknown, hidden: unknown): Promise<HelmResult<TopicVisual>> {
+		if (this.options.readOnly)
+			return { error: this.options.readOnlyError ?? 'This Helm cannot change topics.', status: 403 }
+		if (typeof slug !== 'string' || !SLUG.test(slug)) return { error: 'Not a topic.', status: 400 }
+		if (!isVisualId(visualId)) return { error: 'Not a visual.', status: 400 }
+		if (typeof hidden !== 'boolean') return { error: 'Not a hide or show.', status: 400 }
+		const result = await this.call<TopicVisual>('POST', `/topics/${slug}/visuals/${visualId}/hidden`, {
+			hidden,
+			by: 'Jakub',
+		})
+		void this.refresh()
+		return result
+	}
+
+	/**
+	 * Whether a `<webview>` may load this page: a URL main handed out in a topic detail that is still on the
+	 * current embed allowlist (compared normalized, as the daemon stores it).
+	 */
+	isIssuedEmbed(url: unknown): boolean {
+		const page = embeddablePageUrl(url, this.currentEmbedHosts())
+		return page !== null && this.issuedEmbeds.has(page)
+	}
+
+	/** Whether a frame of an embedded page may load from this host (the current allowlist). */
+	isEmbedHost(host: string): boolean {
+		return embedHostAllowed(host, this.currentEmbedHosts())
+	}
+
+	/** The embed allowlist as last read from the daemon (the built-in hosts only before the first read). */
+	currentEmbedHosts(): string[] {
+		return this.embedHosts ?? []
 	}
 
 	async answer(slug: unknown, questionId: unknown, text: unknown): Promise<HelmResult<TopicQuestion>> {
@@ -346,6 +542,12 @@ export class TopicsMain {
 		ipc.handle(TOPICS_IPC.find, (event, query, profileToken) =>
 			this.options.acceptsIpc(event.sender, profileToken) ? this.find(query) : refused,
 		)
+		ipc.handle(TOPICS_IPC.visualImage, (event, slug, visualId, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.visualImage(slug, visualId) : refused,
+		)
+		ipc.handle(TOPICS_IPC.visualHidden, (event, slug, visualId, hidden, profileToken) =>
+			this.options.acceptsIpc(event.sender, profileToken) ? this.setVisualHidden(slug, visualId, hidden) : refused,
+		)
 	}
 
 	stop(): void {
@@ -373,7 +575,11 @@ export class TopicsMain {
 			this.again = false
 			const previous = this.state
 			// Closed topics too: the column folds them under "N closed" at the end of the list.
-			const [result] = await Promise.all([this.call<TopicsSnapshot>('GET', '/topics?all=1'), this.briefs.readTarget()])
+			const [result] = await Promise.all([
+				this.call<TopicsSnapshot>('GET', '/topics?all=1'),
+				this.briefs.readTarget(),
+				this.readEmbedPolicy(false),
+			])
 			if (this.stopped) return
 			const dispatcher = this.briefs.view()
 			if (result.data !== undefined && isSnapshot(result.data))
@@ -386,6 +592,54 @@ export class TopicsMain {
 					dispatcher,
 				})
 		} while (this.again && !this.stopped)
+	}
+
+	/**
+	 * Reads the embed allowlist (`GET /topics/embed-policy`) when forced (a detail read) or, from the poll, when
+	 * older than `TOPIC_EMBED_POLICY_MS`; one read at a time. A failed read keeps the last list: it was the configuration a moment ago.
+	 */
+	private readEmbedPolicy(force: boolean): Promise<void> {
+		if (this.embedPolicyRead) return this.embedPolicyRead
+		// The poll keeps it fresh only while some page was handed out (nothing else asks the list).
+		if (!force && (this.issuedEmbeds.size === 0 || this.now() - this.embedHostsAt < TOPIC_EMBED_POLICY_MS))
+			return Promise.resolve()
+		this.embedPolicyRead = this.call<{ hosts?: unknown }>('GET', '/topics/embed-policy')
+			.then(result => {
+				const hosts = result.data?.hosts
+				if (!Array.isArray(hosts)) return
+				const kept: string[] = []
+				for (const raw of hosts) {
+					if (kept.length >= EMBED_POLICY_HOSTS_MAX) break
+					const entry = typeof raw === 'string' ? embedHostEntry(raw) : null
+					if (entry !== null && !kept.includes(entry)) kept.push(entry)
+				}
+				this.embedHosts = kept
+				this.embedHostsAt = this.now()
+			})
+			.finally(() => {
+				this.embedPolicyRead = null
+			})
+		return this.embedPolicyRead
+	}
+
+	/** Records the page URLs of a detail read that pass the current allowlist (bounded; newest kept). */
+	private issueEmbeds(detail: TopicDetail): void {
+		const visuals: unknown = (detail as { visuals?: unknown }).visuals
+		if (!Array.isArray(visuals)) return
+		const hosts = this.currentEmbedHosts()
+		for (const visual of visuals as Partial<TopicVisual>[]) {
+			// The daemon's verdict counts too (it refuses its own port; topics/visuals.md §3).
+			if (visual?.kind !== 'page' || visual.embeddable !== true) continue
+			const page = embeddablePageUrl(visual.url, hosts)
+			if (page === null) continue
+			this.issuedEmbeds.delete(page)
+			this.issuedEmbeds.add(page)
+		}
+		while (this.issuedEmbeds.size > TOPIC_ISSUED_EMBEDS_MAX) {
+			const oldest = this.issuedEmbeds.values().next().value
+			if (oldest === undefined) break
+			this.issuedEmbeds.delete(oldest)
+		}
 	}
 
 	/** The dispatcher view changed outside a poll (after a brief request): publish it now. */

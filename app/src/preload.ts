@@ -38,6 +38,7 @@ import type {
 	TerminalTransferPreflight,
 	ThemeListEntry,
 	TopicBriefResult,
+	TopicVisualBytes,
 	TopicWriteAs,
 	TopicWriteResult,
 	TopicsApi,
@@ -62,6 +63,7 @@ import type {
 	TopicFindResult,
 	TopicQuestion,
 	TopicStatus,
+	TopicVisual,
 } from './shared-helm'
 
 // Captured synchronously at preload time so the renderer gets the URL without an async hop.
@@ -152,6 +154,9 @@ const TOPICS_CHANNELS: typeof TOPICS_IPC = {
 	write: 'topics:write',
 	brief: 'topics:brief',
 	find: 'topics:find',
+	visualImage: 'topics:visual-image',
+	visualHidden: 'topics:visual-hidden',
+	embedEscape: 'topics:embed-escape',
 }
 const SIGNALS_CHANNELS: typeof SIGNALS_IPC = {
 	snapshot: 'signals:snapshot',
@@ -474,6 +479,14 @@ const api: HelmApi = {
 		brief: (slug: string) =>
 			ipcRenderer.invoke(TOPICS_CHANNELS.brief, slug, sessionProfileToken) as Promise<TopicBriefResult>,
 		find: (query: string) => invokeHelm<TopicFindResult>(TOPICS_CHANNELS.find, query),
+		visualImage: (slug: string, visualId: number) =>
+			invokeHelm<TopicVisualBytes>(TOPICS_CHANNELS.visualImage, slug, visualId),
+		setVisualHidden: (slug: string, visualId: number, hidden: boolean) =>
+			invokeHelm<TopicVisual>(TOPICS_CHANNELS.visualHidden, slug, visualId, hidden === true),
+		onEmbedEscape: listener =>
+			subscribe<[string]>(TOPICS_CHANNELS.embedEscape, profileToken => {
+				if (profileToken === sessionProfileToken) listener()
+			}),
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),
