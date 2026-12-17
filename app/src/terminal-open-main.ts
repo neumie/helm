@@ -9,8 +9,9 @@ import type { TerminalEntry, TerminalList, TerminalOpenCommand, TerminalOpened }
  * `helm term open` in the desktop. The CLI's command never reaches the renderer: main keeps a one-shot launch for
  * a fresh session id, registers that id as an ordinary terminal (title pinned like a manual rename) and asks the
  * current renderer to restore it. The renderer's ordinary `pty:spawn` for that id is the one place the launch is
- * used: `dtach -A` then creates the session with the shell running the command, at the renderer's real size. So the
- * terminal is an ordinary Helm terminal from the first byte: same registry row, socket, buffers, close and restore.
+ * used: `dtach -A` (or, with terminal host routing, the host's `dtach -n` before main's `dtach -a` client) then creates
+ * the session with the shell running the command, at the renderer's real size. So the terminal is an ordinary Helm
+ * terminal from the first byte: same registry row, socket, buffers, close and restore.
  */
 
 /** What `pty:spawn` runs for a launched session instead of a plain login shell. */
@@ -121,6 +122,9 @@ const hasControl = (text: string) => {
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\u2028\u2029]/gu
 export const printableTitle = (title: string) => title.replace(UNPRINTABLE, '').trim().slice(0, 200)
 
+/** The settle value of an open whose terminal-host create got no answer (TerminalOpener.uncertain). */
+const UNCERTAIN = 'terminal-host-uncertain'
+
 /** At most this many withdrawn ids are remembered; each id is fresh, so an old one never comes back. */
 const WITHDRAWN_MAX = 256
 
@@ -198,6 +202,15 @@ export class TerminalOpener {
 				this.#withdraw(sessionId, registry, profile.id)
 				throw refuse('The Helm window did not open the terminal in time. Nothing was started; try again.')
 			}
+			if (result.message === UNCERTAIN) {
+				// The terminal host was asked to start it but never answered and the socket gave no clear answer: it MAY
+				// run for a moment (main kills it by its path now and again later). Its row goes and the id is withdrawn,
+				// so it never comes back as a plain shell; the caller is told to look before opening it again.
+				this.#withdraw(sessionId, registry, profile.id)
+				throw refuse(
+					`Helm asked the terminal host to start terminal ${sessionId} but got no answer, so it may be running. Check helm term ls before opening it again.`,
+				)
+			}
 			if (result.message === 'timeout') {
 				this.#pending.delete(sessionId)
 				throw refuse(
@@ -233,6 +246,17 @@ export class TerminalOpener {
 			return
 		}
 		pending.settle({ pid: await this.#shellPid(this.#deps.socketPath(sessionId)) })
+	}
+
+	/**
+	 * pty:spawn asked the terminal host to start the launch, the answer never came and its socket's state is unclear:
+	 * the terminal may be running. main kills whatever starts for it by its path; the row goes and the id is
+	 * withdrawn as for a failed start, only the caller's wording differs (it is told to check, not that nothing ran).
+	 */
+	uncertain(sessionId: string): void {
+		const pending = this.#pending.get(sessionId)
+		if (!pending?.taken) return
+		pending.settle(new Error(UNCERTAIN))
 	}
 
 	/** A restore of this id must not run (main refuses it in pty:spawn): its open was given up. */

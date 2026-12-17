@@ -186,10 +186,10 @@ test('attach: PNG, JPEG and WebP files and a live page; show lists them', async 
 		assert.match(r.out, new RegExp(`#\\d+ image {2}A \\(Q${qid}\\) {2}640×480`))
 		assert.match(r.out, /#\d+ page {3}Storybook: semafor \(Q\d+\) {2}localhost:6006/)
 		assert.match(r.out, /key shot-b/)
-		// Under the question: its visuals, shown with ▣.
+		// Under the question: its link, then its visuals, shown with ▣.
 		assert.match(
 			r.out,
-			/OPEN QUESTIONS\n.*Která varianta\?\n {6}▣ Storybook: semafor \(#\d+\)\n {6}▣ Image \(#\d+\)\n {6}▣ A \(#\d+\)\n/,
+			/OPEN QUESTIONS\n.*Která varianta\?\n {6}link: helm:\/\/topic\/udrzba\/q\/\d+\n {6}▣ Storybook: semafor \(#\d+\)\n {6}▣ Image \(#\d+\)\n {6}▣ A \(#\d+\)\n/,
 		)
 	})
 })

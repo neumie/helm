@@ -47,4 +47,45 @@ export interface DecisionGroup {
 
 export const questionKey = (question: Question): string => (question.kind === 'text' ? question.key : question.title)
 
-export const DECISIONS: readonly DecisionGroup[] = []
+export const DECISIONS: readonly DecisionGroup[] = [
+	{
+		decision: 'D48',
+		name: 'Terminal host nedostupný',
+		intro:
+			'Nové terminály bude vytvářet terminal host s vlastním Full Disk Access. Když neběží nebo přístup nemá, nový terminál nevznikne a Helm to musí jasně říct: vždy s Retry a odkazem na helm doctor, bez tlačítka „otevřít terminál bez přístupu“. Varianty jsou A · karta v panelu, B · lišta nahoře, C · toast a stav u tabu; u každého stavu můžeš vybrat jinou. U „neběží“ a „bez přístupu“ zkus kliknout na „+“ v liště tabů.',
+		questions: [
+			{
+				kind: 'stories',
+				title: 'Proposals/D48 Terminal host/Not running',
+				decision: 'D48',
+				topic: 'Host neběží a ty chceš nový terminál',
+				question: 'Kde má být hláška „Terminal host is not running“ s Retry?',
+				height: 620,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D48 Terminal host/No disk access',
+				decision: 'D48',
+				topic: 'Host běží, ale nemá Full Disk Access',
+				question: 'Stejné místo jako u „neběží“, nebo jinak (tady je delší návod)?',
+				height: 620,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D48 Terminal host/After reboot',
+				decision: 'D48',
+				topic: 'Po restartu Macu: obnovené taby čekají, až host naběhne',
+				question: 'Jak má čekající tab ukázat, že se připojí sám (obsah zůstává)?',
+				height: 620,
+			},
+			{
+				kind: 'stories',
+				title: 'Proposals/D48 Terminal host/Not installed',
+				decision: 'D48',
+				topic: 'Host ještě není nainstalovaný (dnešní stav)',
+				question: 'Nic (jen Settings a helm doctor), jednou tichý řádek nahoře, nebo jednou toast?',
+				height: 620,
+			},
+		],
+	},
+]

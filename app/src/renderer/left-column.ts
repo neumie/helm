@@ -5,6 +5,8 @@
 // process authority, and switching never resizes the column (so no terminal refit).
 // sidebar-layout.ts owns the column's width/visibility.
 
+import type { TopicLinkTarget } from '../../../src/topics/topic-links.js'
+
 export type LeftColumnMode = 'signals' | 'topics' | 'settings'
 
 /** The retired "Left column" Appearance preference (Signals or Tasks); removed on startup. */
@@ -55,6 +57,11 @@ export interface MountedLeftColumn {
 	focusSignals(): void
 	/** Topics' search field takes the keys (⌘K); false without a Topics surface. */
 	focusTopicsSearch(): boolean
+	/**
+	 * A topic link (helm://topic/…, `Q205` or `JVS·16` in a terminal): the column shows Topics and opens the topic at
+	 * the question. False without a Topics surface.
+	 */
+	openTopicLink(target: TopicLinkTarget): boolean
 	signalsHost: HTMLElement
 	/** Absent when no Topics surface was mounted (fixtures). */
 	topicsHost: HTMLElement | null
@@ -77,7 +84,12 @@ export function mountLeftColumn({
 }: {
 	left: HTMLElement
 	mountSignals(host: HTMLElement): { focus(): void; dispose(): void }
-	mountTopics?(host: HTMLElement): { focus(): void; focusSearch?(): void; dispose(): void }
+	mountTopics?(host: HTMLElement): {
+		focus(): void
+		focusSearch?(): void
+		openLink?(target: TopicLinkTarget): void
+		dispose(): void
+	}
 	mountSettings(host: HTMLElement): { dispose(): void } | undefined
 	mode?: LeftColumnModeSource
 }): MountedLeftColumn {
@@ -138,6 +150,12 @@ export function mountLeftColumn({
 		focusTopicsSearch() {
 			if (!topics?.focusSearch) return false
 			topics.focusSearch()
+			return true
+		},
+		openTopicLink(target) {
+			if (!topics?.openLink) return false
+			source.set('topics')
+			topics.openLink(target)
 			return true
 		},
 		signalsHost,

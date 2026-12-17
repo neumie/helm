@@ -15,6 +15,7 @@ import type {
 	ExternalTerminalOpen,
 	GraceClose,
 	HelmApi,
+	PtyExitDetail,
 	PtyForeground,
 	PtySpawnResult,
 	RestoredSession,
@@ -28,6 +29,8 @@ import type {
 	TOPICS_IPC,
 	TabGroup,
 	TabGroupActionAuthorization,
+	TerminalHostApi,
+	TerminalHostStatus,
 	TerminalPlacementCommitResult,
 	TerminalPreferencesSnapshot,
 	TerminalTransferEvent,
@@ -205,8 +208,10 @@ const api: HelmApi = {
 				if (profileToken === sessionProfileToken) listener(id, data)
 			}),
 		onExit: listener =>
-			subscribe<[number, number, string]>('pty:exit', (id, exitCode, profileToken) => {
-				if (profileToken === sessionProfileToken) listener(id, exitCode)
+			subscribe<[number, number, string, PtyExitDetail?]>('pty:exit', (id, exitCode, profileToken, detail) => {
+				if (profileToken !== sessionProfileToken) return
+				if (detail?.attachFailed === true) listener(id, exitCode, { attachFailed: true })
+				else listener(id, exitCode)
 			}),
 	},
 	sessions: {
@@ -296,6 +301,13 @@ const api: HelmApi = {
 		ack: (event, result) =>
 			ipcRenderer.invoke('terminal-transfer:ack', event, result, sessionProfileToken) as Promise<boolean>,
 	},
+	terminalHost: {
+		status: () => ipcRenderer.invoke('terminal-host:status', sessionProfileToken) as Promise<TerminalHostStatus | null>,
+		onChange: listener =>
+			subscribe<[TerminalHostStatus, string]>('terminal-host:changed', (status, profileToken) => {
+				if (profileToken === sessionProfileToken) listener(status)
+			}),
+	} satisfies TerminalHostApi,
 	buffers: {
 		read: sessionId => ipcRenderer.invoke('buffer:read', sessionId, sessionProfileToken) as Promise<string | null>,
 		save: (sessionId, data) => ipcRenderer.send('buffer:save', sessionId, data, sessionProfileToken),
@@ -478,6 +490,10 @@ const api: HelmApi = {
 	} satisfies TopicsApi,
 	nav: {
 		onOpenItem: listener => subscribe('nav:open-item', listener),
+		onOpenTopic: listener =>
+			subscribe<[unknown]>('nav:open-topic', url => {
+				if (typeof url === 'string') listener(url)
+			}),
 		onGo: listener =>
 			subscribe<[string]>('nav:go', direction => {
 				if (direction === 'back' || direction === 'forward') listener(direction)

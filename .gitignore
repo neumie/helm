@@ -33,3 +33,6 @@ app/src/build-id.generated.ts
 /app/src/renderer/document-review/canvas-runtime.generated.ts
 # Leftovers from tests/hold-knowledge-provider.test.ts before it moved to the OS temp dir
 /.hold-provider-test-*/
+
+# Native terminal host build output (scripts/build-terminal-host.mjs)
+/native/terminal-host/build/

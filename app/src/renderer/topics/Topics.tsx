@@ -18,6 +18,7 @@ import {
 } from 'react'
 import { createRoot } from 'react-dom/client'
 import { questionIdLabel, topicIdLabel } from '../../../../src/topics/topic-id.js'
+import type { TopicLinkTarget } from '../../../../src/topics/topic-links.js'
 import type { TopicWriteAs } from '../../shared'
 import type {
 	TopicDetail,
@@ -68,6 +69,7 @@ import {
 	waitingWords,
 } from './model'
 import type { TopicRevealResult, TopicsService } from './services'
+import { resolveTopicLink } from './topic-link'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
 
 const AGE_TICK_MS = 30_000
@@ -90,6 +92,8 @@ export interface TopicsColumnProps {
 	initialVisual?: 'lightbox' | 'expanded'
 	/** Review fixtures only: every live page shows its unreachable state at once. */
 	unreachablePages?: boolean
+	/** mountTopics: hands the column's "open this topic link" to terminal links and helm://topic/… (renderer.ts). */
+	registerOpenLink?(openLink: ((target: TopicLinkTarget) => void) | null): void
 }
 
 /** How long typing settles before the daemon is asked (it answers in a few ms; this only spares keystrokes). */
@@ -1052,6 +1056,7 @@ export function TopicsColumn({
 	registerSearch,
 	initialVisual,
 	unreachablePages = false,
+	registerOpenLink,
 }: TopicsColumnProps) {
 	const state = useSyncExternalStore(service.subscribe, service.getState)
 	const briefs = useTopicBriefs(service)
@@ -1102,13 +1107,44 @@ export function TopicsColumn({
 	}, [registerSearch, focusSearch])
 	const current = searching && results?.query === query.trim()
 	const hits = current ? (results?.hits ?? null) : searching ? (results?.hits ?? null) : null
-	const openHit = useCallback((hit: TopicFindHit) => {
-		setFound(hit.question ? { slug: hit.slug, question: hit.question.id } : null)
-		setOpen(hit.slug)
-	}, [])
 	// Enter before the daemon answered for what is typed now waits for that answer: the list still showing
 	// belongs to the previous text, and its first hit may be another topic.
 	const [enterFor, setEnterFor] = useState<string | null>(null)
+	// A topic link that could not be opened (unknown topic or question): said at the top of the list.
+	const [linkProblem, setLinkProblem] = useState<string | null>(null)
+	// Only the latest link counts, and Jakub's own navigation (a tile, a hit, typing) supersedes a link still resolving.
+	const linkTicket = useRef(0)
+	const openHit = useCallback((hit: TopicFindHit) => {
+		linkTicket.current++
+		setLinkProblem(null)
+		setFound(hit.question ? { slug: hit.slug, question: hit.question.id } : null)
+		setOpen(hit.slug)
+	}, [])
+	// A link (helm://topic/…, `Q205` or `JVS·16` in a terminal): the topic page at the question, like a search hit.
+	// A topic the column does not list yet (made since the last poll) opens when the next poll brings it.
+	const openLink = useCallback(
+		(target: TopicLinkTarget) => {
+			const ticket = ++linkTicket.current
+			setEnterFor(null)
+			void resolveTopicLink(query => service.find(query), target).then(result => {
+				if (ticket !== linkTicket.current) return
+				if ('problem' in result) {
+					setOpen(null)
+					setQuery('')
+					setLinkProblem(result.problem)
+					return
+				}
+				setLinkProblem(null)
+				setFound(result.question === null ? null : { slug: result.slug, question: result.question })
+				setOpen(result.slug)
+			})
+		},
+		[service],
+	)
+	useEffect(() => {
+		registerOpenLink?.(openLink)
+		return () => registerOpenLink?.(null)
+	}, [registerOpenLink, openLink])
 	useEffect(() => {
 		if (enterFor === null) return
 		if (enterFor !== query.trim() || searchProblem) {
@@ -1160,7 +1196,9 @@ export function TopicsColumn({
 				id={topicIdLabel(topic)}
 				selected={open === topic.slug}
 				onOpen={() => {
+					linkTicket.current++
 					setFound(null)
+					setLinkProblem(null)
 					setOpen(current => (current === topic.slug ? null : topic.slug))
 				}}
 				brief={briefs.receipts.get(topic.slug)}
@@ -1257,7 +1295,11 @@ export function TopicsColumn({
 				aria-keyshortcuts="Meta+K /"
 				spellCheck={false}
 				autoComplete="off"
-				onChange={event => setQuery(event.target.value)}
+				onChange={event => {
+					linkTicket.current++
+					setLinkProblem(null)
+					setQuery(event.target.value)
+				}}
 				onKeyDown={onSearchKey}
 			/>
 			{query === '' ? (
@@ -1313,6 +1355,11 @@ export function TopicsColumn({
 				{searching ? searchList : null}
 				{searching ? null : (
 					<>
+						{linkProblem ? (
+							<p className="topics-problem" role="alert">
+								{linkProblem}
+							</p>
+						) : null}
 						{state.error ? (
 							<p className="topics-problem" aria-live="polite">
 								{state.error}
@@ -1389,23 +1436,40 @@ export interface MountedTopics {
 	focus(): void
 	/** ⌘K: the search field, with its text selected. */
 	focusSearch(): void
+	/** A topic link: the topic page at the question, or why it could not be opened. */
+	openLink(target: TopicLinkTarget): void
 	dispose(): void
 }
 
 export function mountTopics(host: HTMLElement, props: TopicsColumnProps): MountedTopics {
 	const root = createRoot(host)
 	let search: (() => void) | null = null
+	let link: ((target: TopicLinkTarget) => void) | null = null
+	// A link that arrives before the column rendered (a cold start from helm://topic/…) waits for it.
+	let pendingLink: TopicLinkTarget | null = null
 	root.render(
 		<TopicsColumn
 			{...props}
 			registerSearch={focus => {
 				search = focus
 			}}
+			registerOpenLink={open => {
+				link = open
+				if (open && pendingLink) {
+					const target = pendingLink
+					pendingLink = null
+					open(target)
+				}
+			}}
 		/>,
 	)
 	return {
 		focusSearch() {
 			search?.()
+		},
+		openLink(target) {
+			if (link) link(target)
+			else pendingLink = target
 		},
 		focus() {
 			;(

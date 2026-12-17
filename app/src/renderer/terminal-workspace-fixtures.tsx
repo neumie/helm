@@ -34,6 +34,7 @@ import type { AgentDockPosition, AgentsLayout } from './agent-dock/presentation'
 import { TERM_FONT_DEFAULT, type appearance as productionAppearance, termThemeFromTokens } from './appearance'
 import { ICONS, iconNode } from './icons/icons'
 import { mountSidebarLayout } from './sidebar-layout'
+import type { TerminalTopicLinks } from './terminal-topic-links'
 import { type MountedTerminalWorkspace, type TerminalWorkspaceHelm, mountTerminalWorkspace } from './terminal-workspace'
 
 export interface TerminalWorkspaceFixtureOptions {
@@ -97,6 +98,8 @@ export interface TerminalWorkspaceFixtureOptions {
 		/** Story only, with `open`: then press ⌘O in the pane, like Jakub's keys would (the pane takes focus first). */
 		reveal?: boolean
 	}
+	/** Topic links in the terminals (`Q205`, `JVS·16`, helm://topic/…), as production wires them to the Topics column. */
+	topicLinks?: TerminalTopicLinks
 }
 
 export type AgentDockOpenFixture = 'question' | 'permission' | 'plan' | 'turn' | 'orphaned' | 'agents'
@@ -621,6 +624,7 @@ export function TerminalWorkspaceFixtureView({ options = {} }: { options?: Termi
 			root,
 			helm: fixture.helm,
 			...(theme ? { appearance: theme.appearance } : {}),
+			...(options.topicLinks ? { topicLinks: options.topicLinks } : {}),
 		})
 		const sidebarLayout = options.sidebarVisibility
 			? mountSidebarLayout({ root, fitActive: () => workspace.fitActive() })

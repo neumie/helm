@@ -13,6 +13,9 @@ export function findConflictingHelmDesktopPids(processList, options) {
 	const anyDevElectronMain = /(?:^|\s)\S*node_modules\/electron\/dist\/Electron\.app\/Contents\/MacOS\/Electron(?:\s|$)/
 	const anyElectronAppHelper = /Electron Helper.*--app-path=/
 	const packagedHelm = /(?:^|\s)\S*Helm\.app\/Contents\/MacOS\/\S+(?:\s|$)/i
+	// The signed desktop (helm desktop install): ~/.helm/desktop/Helm.app, a clone of Electron.app whose main
+	// executable keeps Electron's name. packagedHelm already matches it; named here so it can never drift.
+	const signedHelmDesktop = /(?:^|\s)\S*\/\.helm\/desktop\/Helm\.app\/Contents\/MacOS\/Electron(?:\s|$)/
 	const pids = []
 	for (const line of processList.split('\n')) {
 		const match = /^\s*(\d+)\s+(.+)$/.exec(line)
@@ -27,7 +30,8 @@ export function findConflictingHelmDesktopPids(processList, options) {
 			anyDevElectronLauncher.test(command) ||
 			anyDevElectronMain.test(command) ||
 			anyElectronAppHelper.test(command) ||
-			packagedHelm.test(command)
+			packagedHelm.test(command) ||
+			signedHelmDesktop.test(command)
 		) {
 			pids.push(pid)
 		}

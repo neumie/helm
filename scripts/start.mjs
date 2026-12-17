@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { launchWorkspace } from './workspace-launcher.mjs'
 
@@ -30,9 +31,20 @@ try {
 	// The build above just compiled the shared rule (src/util/agent-session-env.ts).
 	const { withoutAgentSessionEnv } = await import('../dist/util/agent-session-env.js')
 	const env = withoutAgentSessionEnv(process.env)
+	// The signed Helm.app (helm desktop install) when it matches this checkout's Electron: a stable identity
+	// whose Full Disk Access grant survives rebuilds. Otherwise the plain node_modules Electron, as before.
+	// A plain child of this launcher would be the terminal's TCC responsibility, so Helm.app goes through the
+	// terminal host's `launch` mode, which disclaims it: macOS then judges Helm.app's own grant. The wrapper
+	// forwards SIGTERM/SIGINT/SIGHUP/SIGQUIT to Helm and exits with its code, so stopping the launcher (or
+	// SIGTERM to the Electron pid) still quits Helm gracefully.
+	const { chooseDesktopExecutable, desktopLaunchCommand } = await import('../dist/terminal-host/desktop-app.js')
+	const choice = chooseDesktopExecutable({ home: homedir(), repoRoot: root })
+	if (!choice.executable) console.log(`Launching plain Electron: ${choice.reason}.`)
+	else if (choice.note) console.log(`${choice.note}.`)
+	const desktop = desktopLaunchCommand(choice, [app, ...process.argv.slice(2)], requireApp('electron'))
 	const workspace = await launchWorkspace({
 		remote: { command: process.execPath, args: ['dist/remote/runtime.js'], cwd: root, env },
-		desktop: { command: requireApp('electron'), args: [app, ...process.argv.slice(2)], cwd: app, env },
+		desktop: { ...desktop, cwd: app, env },
 		signal: controller.signal,
 	})
 	const results = await workspace.finished

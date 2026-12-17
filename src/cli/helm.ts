@@ -6,6 +6,7 @@ import { basename } from 'node:path'
 import { postToDaemon, resolveBaseUrl } from './daemon-http.js'
 import { runDispatcherProcess } from './dispatcher.js'
 import { runDockProcess } from './dock.js'
+import { runDoctorCli } from './doctor.js'
 import { runEditCli } from './edit.js'
 import { runEventsProcess } from './events.js'
 import { STDERR_LOG, STDOUT_LOG, getPid, isLoaded, load, unload } from './launchd.js'
@@ -14,6 +15,7 @@ import { runReviewCli } from './review.js'
 import { runSignalProcess } from './signal.js'
 import { runSlackProcess } from './slack.js'
 import { runTermCli } from './term.js'
+import { runDesktopCli, runFdaCli, runSigningCli, runTerminalHostCli } from './terminal-host.js'
 import { runTopicProcess } from './topic.js'
 
 // Re-exported for existing callers/tests; the helpers live in the side-effect-free daemon-http.ts.
@@ -38,6 +40,11 @@ Commands:
   dispatcher  Where the dispatcher agent runs, for topic briefs from Helm (here/set/show/clear)
   events   Live events: block until a Topic answer, decision or Signals reply arrives (wait/tail)
   slack    Slack: connect, read, send and react (connect/status/user/read/send/react)
+  doctor   Where terminals get file access from: signing, terminal host, Helm.app, TCC (--probe, --json)
+  fda      Install the terminal host and Helm.app with their own Full Disk Access (fda install)
+  terminal-host  The LaunchAgent that starts terminals with its own Full Disk Access (install/enable/disable/status/uninstall)
+  desktop  Helm.app, the signed desktop app bun run start launches (install/status)
+  signing  Helm's own code-signing certificate, in its own keychain (setup [--force])
   help     Show this help message`
 
 const INGEST_HELP = `Usage: helm ingest --project <slug> --title <title> [options]
@@ -395,6 +402,33 @@ switch (command) {
 			process.exitCode = 1
 		})
 		break
+	case 'doctor':
+	case 'fda':
+	case 'terminal-host':
+	case 'desktop':
+	case 'signing': {
+		const args = process.argv.slice(3)
+		const run =
+			command === 'doctor'
+				? runDoctorCli(args)
+				: command === 'fda'
+					? runFdaCli(args)
+					: command === 'terminal-host'
+						? runTerminalHostCli(args)
+						: command === 'desktop'
+							? runDesktopCli(args)
+							: runSigningCli(args)
+		run.then(
+			code => {
+				process.exitCode = code
+			},
+			error => {
+				console.error(`Error: ${error instanceof Error ? error.message.slice(0, 400) : error}`)
+				process.exitCode = 1
+			},
+		)
+		break
+	}
 	case 'help':
 	case '--help':
 	case '-h':
