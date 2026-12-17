@@ -38,6 +38,7 @@ import { parseEmbedHosts } from './topics/embed-policy.js'
 import { TopicsMirror } from './topics/mirror.js'
 import { TopicsObserver, providerTaskReader } from './topics/observer.js'
 import { TopicSnoozeWaker } from './topics/snooze-waker.js'
+import { TailnetEmbedHosts } from './topics/tailnet.js'
 import { TopicTerminalAnswers } from './topics/terminal-answers.js'
 import { createTerminalPromptReader } from './topics/terminal-prompt-reader.js'
 import { TopicVisualFiles } from './topics/visual-files.js'
@@ -143,6 +144,9 @@ async function main() {
 	} catch (err) {
 		log.warn('topics', `Topic image sweep failed: ${err instanceof Error ? err.message : err}`)
 	}
+	// Jakub's own tailnet (`*.<tailnet>.ts.net`) for the topic embed allowlist, read from Tailscale in the background.
+	const tailnetEmbedHosts = new TailnetEmbedHosts()
+	void tailnetEmbedHosts.start()
 	const topicSnoozeWaker = new TopicSnoozeWaker(() => db.topics, { onWoken: () => topicsMirror.changed() })
 	// A question bound to an agent's terminal closes when Jakub answers that agent there (terminal-answers.ts).
 	const topicTerminalAnswers = new TopicTerminalAnswers(db, createTerminalPromptReader(), {
@@ -233,7 +237,9 @@ async function main() {
 				onChanged: () => topicsMirror.changed(),
 				okenaWebUrl: () => config.topics.okenaWebUrl,
 				visualFiles: topicVisualFiles,
-				embedHosts: () => parseEmbedHosts(config.topics.embedHosts),
+				embedHosts: () => [...parseEmbedHosts(config.topics.embedHosts), ...tailnetEmbedHosts.hosts()],
+				// No embedded page may be the daemon itself (Electron's embed session refuses its port anyway).
+				daemonPort: config.server.port,
 				live: {
 					live: topic => topicsObserver.liveFor(topic),
 					observedAt: () => topicsObserver.observedAt(),
@@ -285,6 +291,7 @@ async function main() {
 		shuttingDown ??= (async () => {
 			log.info('helm', 'Shutting down...')
 			topicSnoozeWaker.stop()
+			tailnetEmbedHosts.stop()
 			const pollingStopped = poller.stop()
 			enricher.stop()
 			queue.stop()

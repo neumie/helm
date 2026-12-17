@@ -156,12 +156,17 @@ export class RemoteTopics {
 	/**
 	 * A shown image visual's bytes (docs/plans/topics/visuals.md §7), at most `TOPICS_IMAGE_BYTES`, PNG, JPEG or WebP
 	 * as the bytes themselves say (magic and header, within the phone's pixel cap) and as the daemon declared. At
-	 * most `TOPICS_IMAGE_CONCURRENCY` bodies are read at once; the rest wait their turn. A read: never `unknown`.
+	 * most `TOPICS_IMAGE_CONCURRENCY` bodies are read at once; the rest wait their turn. `signal` is the phone's
+	 * request: a phone that went away stops waiting and never starts the read. A read: never `unknown`.
 	 */
-	async visualImage(slug: string, id: number): Promise<RemoteTopicsResult<RemoteTopicImage>> {
+	async visualImage(slug: string, id: number, signal?: AbortSignal): Promise<RemoteTopicsResult<RemoteTopicImage>> {
 		if (!validSlug(slug) || !validId(id)) return fail('invalid')
-		const release = await this.imageSlot()
+		const release = await this.imageSlot(signal)
 		if (!release) return fail('unavailable')
+		if (signal?.aborted) {
+			release()
+			return fail('unavailable')
+		}
 		try {
 			const result = await this.exchange(
 				'GET',
@@ -184,13 +189,33 @@ export class RemoteTopics {
 		}
 	}
 
-	/** One image slot, waiting for a free one (bounded); null when too many wait or the client is disposed. */
-	private async imageSlot(): Promise<(() => void) | null> {
-		if (this.lifetime.signal.aborted) return null
+	/**
+	 * One image slot, waiting for a free one (bounded); null when too many wait, the client is disposed or `signal`
+	 * aborts (the waiter leaves the queue at once, so a phone that navigated away holds no place in it).
+	 */
+	private async imageSlot(signal?: AbortSignal): Promise<(() => void) | null> {
+		if (this.lifetime.signal.aborted || signal?.aborted) return null
 		if (this.imagesActive >= TOPICS_IMAGE_CONCURRENCY) {
 			if (this.imageWaiters.length >= IMAGE_WAITERS_MAX) return null
-			await new Promise<void>(resolve => this.imageWaiters.push(resolve))
-			if (this.lifetime.signal.aborted) return null
+			const woken = await new Promise<boolean>(resolve => {
+				const onAbort = () => {
+					const at = this.imageWaiters.indexOf(wake)
+					if (at !== -1) this.imageWaiters.splice(at, 1)
+					resolve(false)
+				}
+				const wake = () => {
+					signal?.removeEventListener('abort', onAbort)
+					resolve(true)
+				}
+				this.imageWaiters.push(wake)
+				signal?.addEventListener('abort', onAbort, { once: true })
+			})
+			if (!woken || this.lifetime.signal.aborted) return null
+			if (signal?.aborted) {
+				// Woken for a slot it no longer wants: the next waiter takes it.
+				this.imageWaiters.shift()?.()
+				return null
+			}
 		}
 		this.imagesActive += 1
 		let released = false

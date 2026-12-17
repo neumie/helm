@@ -512,7 +512,7 @@ const editMetadata: ConfigEditMetadata = validateEditMetadata({
 					label: 'Embed hosts',
 					input: 'textarea',
 					placeholder:
-						'One per line: host or *.domain. Built in: localhost, 127.0.0.1, [::1], *.ts.net. Pages elsewhere are links, not live.',
+						"One per line: host or *.domain. Built in: localhost, 127.0.0.1, [::1] and this Mac's own tailnet (*.<tailnet>.ts.net, from Tailscale). Pages elsewhere are links, not live.",
 				},
 			],
 		},

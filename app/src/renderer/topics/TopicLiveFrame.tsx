@@ -2,9 +2,10 @@
 // app/src/topic-embed.ts: partition `topic-embed`, no preload, sandboxed, allowlisted URLs only), a plain <iframe> in
 // Storybook and browser tests (TopicsService.embedFrame). A quiet toolbar names it (label, host) with Expand, Open in
 // browser and Hide. Expanding covers the whole topic page by CSS alone: the frame node never moves, so it never
-// reloads. It says what it is doing instead of showing an empty frame: "Loading localhost:6006…", or "Not reachable:
-// nothing answers at localhost:6006. Is it running?" with Retry and Open in browser. A page off the embed list is a
-// link row, never a frame.
+// reloads; while expanded it is a modal over that page (Tab and Esc stay with it, the rest of Helm keeps its keys).
+// It says what it is doing instead of showing an empty frame: "Loading localhost:6006…", or "Not reachable: nothing
+// answers at localhost:6006. Is it running?" with Retry and Open in browser. Callers show only pages on the embed
+// list (`livePage`); a page off it is a chip or a list row that opens the browser.
 import { type Ref, useCallback, useEffect, useRef, useState } from 'react'
 import { TOPIC_EMBED_PARTITION } from '../../shared'
 import type { TopicVisual } from '../../shared-helm'
@@ -14,14 +15,7 @@ import { iconElement } from '../icons/Icon'
 import { ICONS } from '../icons/icons'
 import { usePageOverlay } from './page-overlay'
 import { useTopicVisualsContext } from './visuals-context'
-import {
-	loadingSentence,
-	notEmbeddedSentence,
-	openPageName,
-	unreachableSentence,
-	visualHost,
-	visualTitle,
-} from './visuals-model'
+import { loadingSentence, openPageName, unreachableSentence, visualHost, visualTitle } from './visuals-model'
 
 /** What the renderer uses of Electron's <webview> element. */
 interface WebviewElement extends HTMLElement {
@@ -42,6 +36,9 @@ const IFRAME_LOAD_TIMEOUT_MS = 8_000
 
 type FrameState = 'loading' | 'loaded' | 'unreachable'
 
+const FOCUSABLE =
+	'button:not([disabled]), [href], input, textarea, select, iframe, webview, [tabindex]:not([tabindex="-1"])'
+
 const glyph = {
 	globe: iconElement(ICONS.globe),
 	expand: iconElement(ICONS.expand),
@@ -50,44 +47,17 @@ const glyph = {
 	hide: iconElement(ICONS.hide),
 }
 
-/** A page Helm does not embed (off the embed list now): its name, why, and Open in browser. */
-export function TopicPageLink({ visual, onHide }: { visual: TopicVisual; onHide?(): void }) {
-	const { open } = useTopicVisualsContext()
-	const host = visualHost(visual.url)
-	return (
-		<div className="topic-page-link" data-visual={visual.id}>
-			<span className="topic-page-link-glyph" aria-hidden="true">
-				{glyph.globe}
-			</span>
-			<span className="topic-page-link-text">
-				<span className="topic-page-link-label">{visualTitle(visual)}</span>
-				<span className="topics-dim">{notEmbeddedSentence(host)}</span>
-			</span>
-			{visual.url ? (
-				<IconBtn label="Open in browser" onClick={() => open(visual.url ?? '')}>
-					{glyph.external}
-				</IconBtn>
-			) : null}
-			{onHide ? (
-				<IconBtn label={`Hide: ${visualTitle(visual)}`} onClick={onHide}>
-					{glyph.hide}
-				</IconBtn>
-			) : null}
-		</div>
-	)
-}
-
 export interface TopicLiveFrameProps {
 	visual: TopicVisual
 	/** Covers the whole topic page (the frame stays where it is). */
 	expanded: boolean
 	onExpandedChange(expanded: boolean): void
 	/**
-	 * A small live preview tile (D47 `beside`): the page drawn at desktop size and scaled down, inert; a click
+	 * A small live preview tile beside a question: the page drawn at twice its size and scaled down, inert; a click
 	 * expands it (the same frame, unscaled).
 	 */
 	preview?: boolean
-	/** Jakub hides it (the toolbar's Hide); absent = no Hide. */
+	/** Jakub hides it (Hide in the toolbar: a preview shows its toolbar only expanded); absent = no Hide. */
 	onHide?(): void
 	className?: string
 }
@@ -110,9 +80,18 @@ export function TopicLiveFrame({
 	const frameRef = useRef<HTMLElement>(null)
 	const failed = useRef(false)
 	const opener = useRef<HTMLElement | null>(null)
-	// The latest callback, so a parent's new function never re-runs the expanded effect (and its focus return).
+	// The latest callbacks, so a parent's new function (the page re-renders every 30 s) never re-runs the expanded
+	// effect, whose cleanup gives the focus back to the opener.
 	const change = useRef(onExpandedChange)
 	change.current = onExpandedChange
+	const escapes = useRef(onEmbedEscape)
+	escapes.current = onEmbedEscape
+	// What opened it, read on the render that expands it: never in the effect, which StrictMode runs twice (the second
+	// run would read the frame's own Collapse), and never cleared there for the same reason.
+	const wasExpanded = useRef(false)
+	if (expanded && !wasExpanded.current)
+		opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+	wasExpanded.current = expanded
 	usePageOverlay(pageRef, expanded)
 
 	// The webview reports its own loads (main frame only; an aborted navigation is a replaced one, not a failure).
@@ -192,36 +171,62 @@ export function TopicLiveFrame({
 		else setAttempt(value => value + 1)
 	}, [mode, unreachablePages])
 
-	const setExpanded = useCallback((next: boolean) => {
-		if (next) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-		change.current(next)
-	}, [])
+	const setExpanded = useCallback((next: boolean) => change.current(next), [])
 
-	// Expanded: Esc collapses (before the page's own Esc closes the page); so does Esc pressed inside the guest
-	// page (main tells the renderer). Focus moves into the frame's toolbar and back to the opener on collapse.
+	// Expanded: a modal over the topic page. Esc in it (or on the page it covers) collapses it before the page's own
+	// Esc closes the page; so does Esc pressed inside the guest page (main tells the renderer). Focus goes to Collapse,
+	// Tab cycles through the bar and the frame, focus that lands on the covered page comes back, and on collapse it
+	// returns to the opener. Keys and focus outside the topic page (the column's search field) are left alone.
 	useEffect(() => {
 		if (!expanded) return
-		if (!opener.current && document.activeElement instanceof HTMLElement) opener.current = document.activeElement
-		if (!rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true })
+		const root = rootRef.current
+		const collapse = () => root?.querySelector<HTMLElement>('.topic-live-collapse')?.focus({ preventScroll: true })
+		if (!root?.contains(document.activeElement)) collapse()
+		const covered = (node: EventTarget | Element | null): boolean =>
+			node === null || node === document.body || (node instanceof Node && (pageRef.current?.contains(node) ?? false))
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key !== 'Escape' || event.defaultPrevented) return
-			event.preventDefault()
-			event.stopPropagation()
-			change.current(false)
+			if (event.defaultPrevented || !covered(event.target)) return
+			if (event.key === 'Escape') {
+				event.preventDefault()
+				event.stopPropagation()
+				change.current(false)
+			} else if (event.key === 'Tab' && root) {
+				const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(item => !item.hidden)
+				const first = items[0]
+				const last = items[items.length - 1]
+				if (!first || !last) return
+				const active = document.activeElement
+				if (event.shiftKey && (active === first || !root.contains(active))) {
+					event.preventDefault()
+					last.focus()
+				} else if (!event.shiftKey && (active === last || !root.contains(active))) {
+					event.preventDefault()
+					first.focus()
+				}
+			}
+		}
+		const keep = () => {
+			const active = document.activeElement
+			if (!root || root.contains(active) || active === null || active === document.body) return
+			if (covered(active)) collapse()
 		}
 		window.addEventListener('keydown', onKey, true)
-		const unsubscribe = onEmbedEscape(() => change.current(false))
+		document.addEventListener('focusin', keep, true)
+		const unsubscribe = escapes.current(() => change.current(false))
 		return () => {
 			window.removeEventListener('keydown', onKey, true)
+			document.removeEventListener('focusin', keep, true)
 			unsubscribe()
 			const back = opener.current
-			opener.current = null
-			if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }))
+			const active = document.activeElement
+			const elsewhere = active !== null && active !== document.body && !covered(active)
+			if (back?.isConnected && !elsewhere) requestAnimationFrame(() => back.focus({ preventScroll: true }))
 		}
-	}, [expanded, onEmbedEscape])
+	}, [expanded, pageRef])
 
-	if (!visual.embeddable || url === '') return <TopicPageLink visual={visual} {...(onHide ? { onHide } : {})} />
-
+	// A preview is a picture of the page: no keys, no clicks, nothing a screen reader walks into (`inert`, which the
+	// frame keeps across expanding: toggling it never reloads the page).
+	const still = preview && !expanded
 	const frame =
 		mode === 'webview' ? (
 			<webview
@@ -230,6 +235,8 @@ export function TopicLiveFrame({
 				partition={TOPIC_EMBED_PARTITION}
 				src={url}
 				title={title}
+				inert={still}
+				aria-hidden={still || undefined}
 			/>
 		) : (
 			<iframe
@@ -238,6 +245,9 @@ export function TopicLiveFrame({
 				className="topic-live-frame"
 				src={url}
 				title={title}
+				inert={still}
+				aria-hidden={still || undefined}
+				tabIndex={still ? -1 : undefined}
 				sandbox="allow-scripts allow-same-origin allow-forms"
 				referrerPolicy="no-referrer"
 				onLoad={() => setIframeLoaded(true)}
@@ -266,13 +276,17 @@ export function TopicLiveFrame({
 				</span>
 				{host && host !== title ? <span className="topic-live-host">{host}</span> : null}
 				<span className="topic-live-fill" />
-				<IconBtn label={expanded ? 'Collapse' : 'Expand'} onClick={() => setExpanded(!expanded)}>
+				<IconBtn
+					label={expanded ? 'Collapse' : 'Expand'}
+					className="topic-live-collapse"
+					onClick={() => setExpanded(!expanded)}
+				>
 					{expanded ? glyph.collapse : glyph.expand}
 				</IconBtn>
 				<IconBtn label="Open in browser" onClick={() => open(url)}>
 					{glyph.external}
 				</IconBtn>
-				{onHide && !expanded ? (
+				{onHide ? (
 					<IconBtn label={`Hide: ${title}`} onClick={onHide}>
 						{glyph.hide}
 					</IconBtn>
@@ -301,11 +315,13 @@ export function TopicLiveFrame({
 						)}
 					</div>
 				)}
-				{preview && !expanded ? (
+				{/* Kept mounted while expanded (only hidden), so collapsing returns focus to this very button. */}
+				{preview ? (
 					<button
 						type="button"
 						className="topic-live-preview-hit"
 						aria-label={openPageName(visual)}
+						hidden={expanded}
 						onClick={() => setExpanded(true)}
 					/>
 				) : null}

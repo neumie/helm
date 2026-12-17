@@ -13,6 +13,7 @@ const {
 	embedNavigationAllowed,
 	mainWindowNavigationAllowed,
 	isEmbedEscape,
+	isEmbedGesture,
 	createEmbedOpenGate,
 	installTopicEmbedGuards,
 	EMBED_OPENS_PER_MINUTE,
@@ -93,7 +94,9 @@ test('an attached webview loses preload, Node and nested webviews whatever it as
 })
 
 test('the embed session lets through web schemes only, never the daemon port, never a frame off the list', () => {
-	const cancel = (url: string, resourceType = 'xhr') => embedRequestDecision({ url, resourceType }, context).cancel
+	const pageUrl = 'http://localhost:6006/'
+	const cancel = (url: string, resourceType = 'xhr') =>
+		embedRequestDecision({ url, resourceType, pageUrl }, context).cancel
 	// Subresources from any host (a page's CDN fonts) and its own frames.
 	assert.equal(cancel('https://fonts.example.com/a.woff2', 'font'), false)
 	assert.equal(cancel('http://localhost:6006/iframe.html', 'subFrame'), false)
@@ -133,7 +136,10 @@ test('the embed session lets through web schemes only, never the daemon port, ne
 		true,
 	)
 	assert.equal(
-		embedRequestDecision({ url: 'https://localhost/api', resourceType: 'xhr' }, { ...context, daemonPort: 80 }).cancel,
+		embedRequestDecision(
+			{ url: 'https://localhost/api', resourceType: 'xhr', pageUrl: 'https://localhost/' },
+			{ ...context, daemonPort: 80 },
+		).cancel,
 		false,
 	)
 	// Frames from hosts off the allowlist, a data: frame, a blob: frame from another origin.
@@ -157,6 +163,46 @@ test('the embed session lets through web schemes only, never the daemon port, ne
 		).cancel,
 		true,
 	)
+})
+
+test('a page never carries requests into this Mac or its local network unless it is there itself', () => {
+	const decide = (url: string, pageUrl: string, resourceType = 'xhr') =>
+		embedRequestDecision({ url, resourceType, pageUrl }, context)
+	const tailnetPage = 'https://storybook.example.ts.net/'
+	// From a page on the tailnet: nothing on this Mac (a local proxy, an agent, another dev server).
+	for (const url of [
+		'http://127.0.0.1:3456/v1/messages',
+		'http://localhost:6006/',
+		'http://[::]:6006/',
+		'http://0.0.0.0:5173/',
+		'ws://localhost:6006/storybook-server-channel',
+	])
+		assert.equal(decide(url, tailnetPage).reason, 'local-network', url)
+	// Its own host, other tailnet and LAN hosts, and the internet stay reachable.
+	assert.equal(decide('https://storybook.example.ts.net/x.js', tailnetPage).cancel, false)
+	assert.equal(decide('http://192.168.1.20/x', tailnetPage).cancel, false)
+	assert.equal(decide('https://fonts.example.com/a.woff2', tailnetPage, 'font').cancel, false)
+	// From a page on this Mac: other local ports over http, but a WebSocket only to its own host and port.
+	const macPage = 'http://localhost:6006/'
+	assert.equal(decide('http://127.0.0.1:5173/x', macPage).cancel, false)
+	assert.equal(decide('ws://localhost:6006/storybook-server-channel', macPage).cancel, false)
+	assert.equal(decide('ws://localhost:5173/', macPage).reason, 'local-network')
+	assert.equal(decide('ws://127.0.0.1:6006/', macPage).reason, 'local-network')
+	// From a page on the internet (an allowlisted Settings host): no local network at all.
+	const webPage = 'https://storybook.example.com/'
+	for (const url of ['http://localhost:6006/', 'http://10.0.0.1/', 'http://router.lan/', 'http://x.example.ts.net/'])
+		assert.equal(decide(url, webPage).reason, 'local-network', url)
+	assert.equal(decide('https://cdn.example.com/x.js', webPage).cancel, false)
+	// Unknown page: the first frame load passes (the allowlist decided it), a subresource to a local host does not.
+	assert.equal(
+		embedRequestDecision({ url: 'http://localhost:6006/', resourceType: 'mainFrame' }, context).cancel,
+		false,
+	)
+	assert.equal(embedRequestDecision({ url: 'http://localhost:3456/', resourceType: 'xhr' }, context).cancel, true)
+	assert.equal(embedRequestDecision({ url: 'https://cdn.example.com/', resourceType: 'xhr' }, context).cancel, false)
+	// Navigating a frame: from the tailnet page into this Mac is refused, within its own host it is not.
+	assert.equal(embedNavigationAllowed('http://localhost:6006/', context, tailnetPage), false)
+	assert.equal(embedNavigationAllowed('https://storybook.example.ts.net/y', context, tailnetPage), true)
 })
 
 test('a guest navigates only to http(s) on an allowed host, off the daemon port', () => {
@@ -190,19 +236,34 @@ test('only a plain Escape key press returns the keys', () => {
 	assert.equal(isEmbedEscape({ type: 'keyDown', key: 'Enter' }), false)
 })
 
-test('an embedded page hands at most one window a second, ten a minute, to the browser', () => {
+test('an embedded page opens a window only right after Jakub clicks or types in it: one per gesture, ten a minute', () => {
 	let now = 0
 	const gate = createEmbedOpenGate(() => now)
+	assert.equal(gate(), false, 'no gesture: a page on its own never opens a tab')
+	gate.gesture()
 	assert.equal(gate(), true)
+	assert.equal(gate(), false, 'one window per gesture')
+	gate.gesture()
 	assert.equal(gate(), false, 'within a second')
+	now += 1_000
+	gate.gesture()
+	now += 1_001
+	assert.equal(gate(), false, 'the gesture is more than a second old')
 	let opened = 1
 	for (let i = 0; i < 30; i++) {
 		now += 1_000
+		gate.gesture()
 		if (gate()) opened++
 	}
 	assert.equal(opened, EMBED_OPENS_PER_MINUTE)
 	now += 60_000
+	gate.gesture()
 	assert.equal(gate(), true, 'a minute later')
+	for (const type of ['mouseDown', 'mouseUp', 'keyDown', 'rawKeyDown', 'char', 'gestureTap', 'pointerDown'])
+		assert.equal(isEmbedGesture({ type }), true, type)
+	for (const type of ['mouseMove', 'mouseWheel', 'keyUp', 'mouseEnter', ''])
+		assert.equal(isEmbedGesture({ type }), false, type)
+	assert.equal(isEmbedGesture(null), false)
 })
 
 // ---------- wiring with a fake Electron ----------
@@ -335,7 +396,17 @@ test('the guards configure one in-memory topic-embed session that denies everyth
 	const answers: unknown[] = []
 	session.before?.({ url: 'http://localhost:7474/api/topics', resourceType: 'xhr' }, (r: unknown) => answers.push(r))
 	session.before?.({ url: 'http://localhost:6006/', resourceType: 'mainFrame' }, (r: unknown) => answers.push(r))
-	assert.deepEqual(answers, [{ cancel: true }, { cancel: false }])
+	// The page a request comes from is its webContents' URL: a tailnet page reaching a local proxy is refused.
+	const from = (url: string) => ({ isDestroyed: () => false, getURL: () => url })
+	session.before?.(
+		{ url: 'http://127.0.0.1:3456/v1', resourceType: 'xhr', webContents: from('https://storybook.example.ts.net/') },
+		(r: unknown) => answers.push(r),
+	)
+	session.before?.(
+		{ url: 'http://127.0.0.1:3456/v1', resourceType: 'xhr', webContents: from('http://localhost:6006/') },
+		(r: unknown) => answers.push(r),
+	)
+	assert.deepEqual(answers, [{ cancel: true }, { cancel: false }, { cancel: true }, { cancel: false }])
 })
 
 test('will-attach-webview refuses or hardens; the guest gets its navigation, window and Escape guards', () => {
@@ -386,8 +457,10 @@ test('will-attach-webview refuses or hardens; the guest gets its navigation, win
 	assert.equal(stray.closed, 1)
 
 	let openHandler: ((details: { url: string }) => unknown) | null = null
+	let guestUrl = ISSUED
 	const guest = Object.assign(new FakeEmitter(), {
 		session,
+		getURL: () => guestUrl,
 		setWindowOpenHandler(handler: (details: { url: string }) => unknown) {
 			openHandler = handler
 		},
@@ -395,12 +468,26 @@ test('will-attach-webview refuses or hardens; the guest gets its navigation, win
 	contents.emit('did-attach-webview', {}, guest)
 	assert.ok(openHandler)
 	const open = openHandler as (details: { url: string }) => unknown
+	assert.deepEqual(open({ url: 'https://github.com/w' }), { action: 'deny' })
+	assert.deepEqual(opened, [], 'no click: nothing opens')
+	const click = () => guest.emit('input-event', {}, { type: 'mouseDown' })
+	click()
 	assert.deepEqual(open({ url: 'https://github.com/x' }), { action: 'deny' })
+	click()
 	assert.deepEqual(open({ url: 'file:///etc/passwd' }), { action: 'deny' })
+	click()
 	assert.deepEqual(open({ url: 'https://github.com/y' }), { action: 'deny' })
-	tick(2_000)
+	tick(500)
+	guest.emit('before-input-event', preventable(), { type: 'keyDown', key: 'Enter' })
+	tick(1_600)
+	assert.deepEqual(open({ url: 'https://github.com/late' }), { action: 'deny' })
+	click()
 	assert.deepEqual(open({ url: 'https://user:pw@github.com/' }), { action: 'deny' })
-	assert.deepEqual(opened, ['https://github.com/x'], 'only http(s), not twice within a second, never credentials')
+	assert.deepEqual(
+		opened,
+		['https://github.com/x'],
+		'only after a click, http(s), not twice within a second, never long after the click, never credentials',
+	)
 
 	const navigate = (event: string, url: string) => {
 		const e = preventable({ url })
@@ -418,7 +505,11 @@ test('will-attach-webview refuses or hardens; the guest gets its navigation, win
 	assert.equal(frame('https://evil.example.com/', false), true)
 	assert.equal(frame('about:blank', false), false)
 	assert.equal(frame('about:blank', true), true)
+	// From the page on this Mac, a frame on the tailnet host is fine; from that tailnet page, back to this Mac not.
 	assert.equal(frame('https://storybook.example.ts.net/', true), false)
+	guestUrl = 'https://storybook.example.ts.net/'
+	assert.equal(frame('http://localhost:6006/', true), true)
+	assert.equal(navigate('will-navigate', 'http://localhost:6006/'), true)
 
 	const escapeKey = preventable()
 	guest.emit('before-input-event', escapeKey, { type: 'keyDown', key: 'Escape' })

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { focusActiveTerminal, memoryLeftColumnMode, mountLeftColumn, mountSignalsShortcut } from '../left-column'
 import { type TerminalWorkspaceFixtureOptions, TerminalWorkspaceFixtureView } from '../terminal-workspace-fixtures'
-import { type TopicsColumnProps, mountTopics } from '../topics/Topics'
+import { mountTopics } from '../topics/Topics'
 import { type TopicsFixture, type TopicsFixtureOptions, createTopicsFixture } from '../topics/topics-fixtures'
 import { type SignalsFlow, mountSignals } from './Signals'
 import type { DockService } from './services'
@@ -81,8 +81,6 @@ export interface SignalsWorkspaceProps {
 		open?: string
 		/** What the search holds on load (stories and browser tests). */
 		query?: string
-		/** Where the topic page shows its visuals (D47, open). */
-		visualsLayout?: TopicsColumnProps['visualsLayout']
 		/** The open topic shows its first image in the lightbox, or a live page expanded. */
 		visual?: 'lightbox' | 'expanded'
 		/** Every live page shows its unreachable state at once. */
@@ -254,7 +252,6 @@ export function SignalsWorkspace({
 								mod: 'cmd',
 								...(topics?.open ? { initialOpen: topics.open } : {}),
 								...(topics?.query ? { initialQuery: topics.query } : {}),
-								...(topics?.visualsLayout ? { visualsLayout: topics.visualsLayout } : {}),
 								...(topics?.visual ? { initialVisual: topics.visual } : {}),
 								...(topics?.unreachable ? { unreachablePages: true } : {}),
 							}),

@@ -259,7 +259,7 @@ const WEBP = Uint8Array.from([...Buffer.from('RIFF'), 0, 0, 0, 0, ...Buffer.from
 const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
 
 function page(id: number, url: string, extra: Record<string, unknown> = {}) {
-	return { id, kind: 'page', url, label: '', image: null, hiddenAt: null, ...extra }
+	return { id, kind: 'page', url, label: '', image: null, hiddenAt: null, embeddable: true, ...extra }
 }
 
 function visualsHarness(
@@ -433,6 +433,8 @@ test('a webview may load only a page main handed out in a detail and still on th
 			{ id: 5, kind: 'image', url: 'http://localhost:6006/x.png', image: {} },
 			page(6, 'http://intranet.example.com/'),
 			page(7, 'http://localhost:6006/hidden', { hiddenAt: '2026-12-17' }),
+			// The daemon's verdict counts: a page it marks not embeddable (its own port) is never handed out.
+			page(8, 'http://localhost:7474/api/items', { embeddable: false }),
 		],
 		hosts: ['localhost', '*.ts.net'],
 	})
@@ -451,6 +453,7 @@ test('a webview may load only a page main handed out in a detail and still on th
 	assert.equal(h.main.isIssuedEmbed('http://localhost:6006/x.png'), false, 'an image is not a page')
 	assert.equal(h.main.isIssuedEmbed('http://localhost:6006/other'), false, 'another page on an allowed host')
 	assert.equal(h.main.isIssuedEmbed('http://intranet.example.com/'), false)
+	assert.equal(h.main.isIssuedEmbed('http://localhost:7474/api/items'), false, 'the daemon said not embeddable')
 	assert.equal(h.main.isIssuedEmbed(42), false)
 	assert.equal(h.main.isEmbedHost('localhost'), true)
 	assert.equal(h.main.isEmbedHost('a.b.ts.net'), true)
@@ -483,7 +486,7 @@ test('the allowlist keeps the last good read, ignores junk entries and is never 
 	// Never read: the built-in hosts only.
 	assert.deepEqual(failing.main.currentEmbedHosts(), [])
 	assert.equal(failing.main.isIssuedEmbed('http://localhost:6006/'), true)
-	assert.equal(failing.main.isIssuedEmbed('https://a.ts.net/'), true)
+	assert.equal(failing.main.isIssuedEmbed('https://a.ts.net/'), false, 'the tailnet is never built in')
 
 	const junk = visualsHarness({
 		hosts: ['localhost', 'LOCALHOST', '*.com', 'http://x.com', 42, 'a b', '*.example.com'],

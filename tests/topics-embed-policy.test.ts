@@ -7,22 +7,30 @@ import {
 	embedHostEntry,
 	embedHostList,
 	embeddablePageUrl,
+	isLocalNetworkHost,
 	isLoopbackHost,
+	pagePort,
 	parseEmbedHosts,
+	reachesThisMac,
+	tailnetSuffix,
 } from '../src/topics/embed-policy.js'
 
-test('built-in hosts: the Mac itself and the tailnet', () => {
-	assert.deepEqual([...BUILTIN_EMBED_HOSTS], ['localhost', '127.0.0.1', '[::1]', '*.ts.net'])
+test('built-in hosts: the Mac itself only (the tailnet comes from Tailscale, never every *.ts.net)', () => {
+	assert.deepEqual([...BUILTIN_EMBED_HOSTS], ['localhost', '127.0.0.1', '[::1]'])
 	assert.equal(embedHostAllowed('localhost'), true)
 	assert.equal(embedHostAllowed('127.0.0.1'), true)
 	assert.equal(embedHostAllowed('[::1]'), true)
-	assert.equal(embedHostAllowed('my-mac.tail1234.ts.net'), true)
+	// Anyone's tailnet node (a Funnel host on the internet) is not this Mac's tailnet.
+	assert.equal(embedHostAllowed('my-mac.tail1234.ts.net'), false)
+	assert.equal(embedHostAllowed('my-mac.tail1234.ts.net', ['*.tail1234.ts.net']), true)
+	assert.equal(embedHostAllowed('my-mac.other.ts.net', ['*.tail1234.ts.net']), false)
 	// Never the bare suffix, never a look-alike, never with a trailing dot.
-	assert.equal(embedHostAllowed('ts.net'), false)
-	assert.equal(embedHostAllowed('evil.ts.net.attacker.com'), false)
+	assert.equal(embedHostAllowed('ts.net', ['*.tail1234.ts.net']), false)
+	assert.equal(embedHostAllowed('tail1234.ts.net', ['*.tail1234.ts.net']), false)
+	assert.equal(embedHostAllowed('evil.tail1234.ts.net.attacker.com', ['*.tail1234.ts.net']), false)
 	assert.equal(embedHostAllowed('evilts.net'), false)
 	assert.equal(embedHostAllowed('localhost.'), false)
-	assert.equal(embedHostAllowed('my-mac.ts.net.'), false)
+	assert.equal(embedHostAllowed('my-mac.tail1234.ts.net.', ['*.tail1234.ts.net']), false)
 	assert.equal(embedHostAllowed('127.0.0.2'), false)
 	assert.equal(embedHostAllowed('example.com'), false)
 	assert.equal(embedHostAllowed(''), false)
@@ -86,8 +94,10 @@ test('embeddable page URLs: credential-free http(s) on an allowed host, normaliz
 		'http://localhost:6006/?path=/story/views--topics',
 	)
 	assert.equal(embeddablePageUrl('HTTP://LocalHost:6006/Path'), 'http://localhost:6006/Path')
-	assert.equal(embeddablePageUrl('https://my-mac.tail1.ts.net:8443/x'), 'https://my-mac.tail1.ts.net:8443/x')
-	assert.equal(embeddablePageUrl('https://my-mac.tail1.ts.net:443/x'), 'https://my-mac.tail1.ts.net/x')
+	const tailnet = ['*.tail1.ts.net']
+	assert.equal(embeddablePageUrl('https://my-mac.tail1.ts.net:8443/x'), null)
+	assert.equal(embeddablePageUrl('https://my-mac.tail1.ts.net:8443/x', tailnet), 'https://my-mac.tail1.ts.net:8443/x')
+	assert.equal(embeddablePageUrl('https://my-mac.tail1.ts.net:443/x', tailnet), 'https://my-mac.tail1.ts.net/x')
 	assert.equal(embeddablePageUrl('http://[::1]:3000/'), 'http://[::1]:3000/')
 	assert.equal(embeddablePageUrl('http://127.0.0.1:5173/a#b'), 'http://127.0.0.1:5173/a#b')
 	// Refused.
@@ -139,7 +149,64 @@ test('loopback hosts mean this machine', () => {
 })
 
 test('a host with an empty label is never embeddable', () => {
-	assert.equal(embedHostAllowed('a..ts.net'), false)
-	assert.equal(embeddablePageUrl('http://a..ts.net/'), null)
-	assert.equal(embeddablePageUrl('http://a.ts.net/'), 'http://a.ts.net/')
+	const tailnet = ['*.t1.ts.net']
+	assert.equal(embedHostAllowed('a..t1.ts.net', tailnet), false)
+	assert.equal(embeddablePageUrl('http://a..t1.ts.net/', tailnet), null)
+	assert.equal(embeddablePageUrl('http://a.t1.ts.net/', tailnet), 'http://a.t1.ts.net/')
+})
+
+test("tailnet suffix: only Tailscale's <tailnet>.ts.net", () => {
+	assert.equal(tailnetSuffix('tail850d85.ts.net'), 'tail850d85.ts.net')
+	assert.equal(tailnetSuffix(' Tail1.TS.net. '), 'tail1.ts.net')
+	for (const value of ['ts.net', 'a.b.ts.net', 'evil.com', '', '-x.ts.net', 'x.ts.net.evil.com', 42, null])
+		assert.equal(tailnetSuffix(value), null, String(value))
+})
+
+test('page port: explicit, else the scheme default', () => {
+	assert.equal(pagePort('http://localhost:7474/x'), 7474)
+	assert.equal(pagePort('http://localhost/'), 80)
+	assert.equal(pagePort('https://a.example/'), 443)
+	assert.equal(pagePort('ftp://a.example/'), null)
+	assert.equal(pagePort('not a url'), null)
+})
+
+test('this Mac and its local networks', () => {
+	for (const host of ['localhost', '127.0.0.1', '127.9.9.9', '[::1]', '0.0.0.0', '0.1.2.3', '[::]', '[::ffff:7f00:1]'])
+		assert.equal(reachesThisMac(host), true, host)
+	for (const host of ['192.168.1.1', '10.0.0.1', 'example.com', '[::ffff:a00:1]', '[fe80::1]'])
+		assert.equal(reachesThisMac(host), false, host)
+	for (const host of [
+		'localhost',
+		'0.0.0.0',
+		'10.1.2.3',
+		'172.16.0.1',
+		'172.31.255.255',
+		'192.168.0.10',
+		'169.254.169.254',
+		'100.64.0.1',
+		'100.127.1.1',
+		'[::ffff:a00:1]',
+		'[fc00::1]',
+		'[fd12::1]',
+		'[fe80::1]',
+		'printer.local',
+		'nas.home.arpa',
+		'db.internal',
+		'router.lan',
+		'my-mac.tail1.ts.net',
+		'printer.local.',
+	])
+		assert.equal(isLocalNetworkHost(host), true, host)
+	for (const host of [
+		'example.com',
+		'8.8.8.8',
+		'172.32.0.1',
+		'172.15.0.1',
+		'100.128.0.1',
+		'[2001:db8::1]',
+		'local',
+		'evil-local.com',
+		'',
+	])
+		assert.equal(isLocalNetworkHost(host), false, host)
 })

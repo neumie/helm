@@ -608,7 +608,8 @@ export class TopicsMain {
 		if (!Array.isArray(visuals)) return
 		const hosts = this.currentEmbedHosts()
 		for (const visual of visuals as Partial<TopicVisual>[]) {
-			if (visual?.kind !== 'page') continue
+			// The daemon's verdict counts too (it refuses its own port; topics/visuals.md §3).
+			if (visual?.kind !== 'page' || visual.embeddable !== true) continue
 			const page = embeddablePageUrl(visual.url, hosts)
 			if (page === null) continue
 			this.issuedEmbeds.delete(page)

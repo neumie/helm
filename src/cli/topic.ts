@@ -27,8 +27,10 @@ import {
 	type TopicsSnapshot,
 	snoozeDay,
 } from '../topics/contract.js'
+import { embeddablePageUrl } from '../topics/embed-policy.js'
 import { parseQuestionIdLabel, questionIdLabel, topicIdLabel } from '../topics/topic-id.js'
-import { type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
+import { TopicVisualImageError, admitTopicImage } from '../topics/visual-files.js'
+import { DaemonHttpError, type DaemonMethod, daemonBaseUrl, requestDaemon } from './daemon-http.js'
 import { okenaTerminalListFromCli, okenaTerminalLookup, okenaTerminalNameFromCli } from './signal.js'
 
 export const TOPIC_HELP = `Usage: helm topic <command> [options]
@@ -92,8 +94,10 @@ Commands:
                            screenshot (PNG, JPEG or WebP, up to 10 MB; Helm
                            keeps its own copy) or a live page the desktop
                            embeds, clickable (http(s) on localhost, 127.0.0.1,
-                           *.ts.net or Settings → Topics → Embed hosts; for a
-                           Storybook story its iframe.html?id=…&viewMode=story).
+                           this Mac's tailnet *.<tailnet>.ts.net or Settings →
+                           Topics → Embed hosts; for a Storybook story its
+                           iframe.html?id=…&viewMode=story). Running it again
+                           with the same file or URL attaches nothing new.
                            --label T; --question Q197: shown with that
                            question; --key K: replaces the older visual with
                            key K (hidden, not lost)
@@ -699,6 +703,14 @@ async function readImage(given: string, deps: TopicCliDeps): Promise<LocalImage>
 	const bytes = await files.read(path, max)
 	if (bytes.length > max) throw tooBig(bytes.length)
 	if (bytes.length === 0) throw new ImageFileError(`${safe(given, 300)} is empty`)
+	// The daemon's own check of the bytes (type, header, pixels), here before anything is written: a file Helm would
+	// refuse never leaves a question without its image.
+	try {
+		admitTopicImage(bytes)
+	} catch (error) {
+		if (error instanceof TopicVisualImageError) throw new ImageFileError(`${safe(given, 300)}: ${error.message}`)
+		throw error
+	}
 	return { given, path, bytes }
 }
 
@@ -859,9 +871,26 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 				for (const embed of embedArgs)
 					if (!isPageUrl(embed.value))
 						throw new UsageError(`--embed takes a page URL (http:// or https://), not ${safe(embed.value, 120)}`)
-				// Every file is read before the question exists: a bad path never leaves a question without its image.
+				// Every file is read and checked before the question exists: a bad path or a file Helm would refuse never
+				// leaves a question without its image.
 				const images: { image: LocalImage; label?: string }[] = []
 				for (const item of imageArgs) images.push({ image: await readImage(item.value, deps), label: item.label })
+				// So is every page against the embed allowlist (an older daemon without the route checks at attach).
+				if (embedArgs.length > 0) {
+					const policy = await call<{ hosts?: unknown }>('GET', '/embed-policy').catch(error => {
+						if (error instanceof DaemonHttpError && error.status === 404) return null
+						throw error
+					})
+					const hosts = Array.isArray(policy?.hosts)
+						? policy.hosts.filter((host): host is string => typeof host === 'string')
+						: null
+					if (hosts !== null)
+						for (const embed of embedArgs)
+							if (embeddablePageUrl(embed.value.trim(), hosts) === null)
+								throw new UsageError(
+									`--embed ${safe(embed.value, 200)}: not an embeddable page. Topics embed pages on ${hosts.join(', ')} only (Settings → Topics → Embed hosts adds more); give any other page with --link instead.`,
+								)
+				}
 				const by = await byValue(parsed, deps)
 				const question = await call<TopicQuestion>(
 					'POST',
@@ -885,6 +914,8 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 				const failures: string[] = []
 				const qid = questionIdLabel(question)
 				const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300)
+				// A refusal (400: the daemon will say the same again) gets no Retry line; anything else may pass next time.
+				const retryable = (error: unknown) => !(error instanceof DaemonHttpError && error.status === 400)
 				for (const { image, label } of images) {
 					try {
 						attached.push(
@@ -896,7 +927,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						)
 					} catch (error) {
 						failures.push(
-							`Image ${safe(image.given, 300)} not attached: ${failure(error)}. Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(image.path)} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}`,
+							`Image ${safe(image.given, 300)} not attached: ${failure(error)}.${retryable(error) ? ` Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(image.path)} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}` : ''}`,
 						)
 					}
 				}
@@ -911,7 +942,7 @@ export async function runTopicCli(args: string[], deps: TopicCliDeps): Promise<n
 						)
 					} catch (error) {
 						failures.push(
-							`Live page ${safe(value, 300)} not attached: ${failure(error)}. Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(value.trim())} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}`,
+							`Live page ${safe(value, 300)} not attached: ${failure(error)}.${retryable(error) ? ` Retry: helm topic attach ${shellArg(topicSlug)} ${shellArg(value.trim())} --question ${qid}${label ? ` --label ${shellArg(label)}` : ''}` : ''}`,
 						)
 					}
 				}

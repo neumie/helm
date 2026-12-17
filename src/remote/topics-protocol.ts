@@ -240,8 +240,9 @@ export function remoteTopicVisualUrl(value: string): boolean {
 /**
  * A visual on the phone (docs/plans/topics/visuals.md §7): an image the phone fetches through the host
  * (`width`/`height`/`bytes`/`sha256`, never a URL), or a live page, which the phone only links (`url`, only when its
- * host is not the Mac itself; a page on `localhost` is "on the Mac", no link). `question`: the open question it
- * belongs to, sent only when there is one. Shown (not hidden) visuals only.
+ * host is not the Mac itself; a page on `localhost` is "on the Mac", no link). `question`: the question it was
+ * attached to (open when attached; it may be answered or dropped since), sent only when there is one. Shown (not
+ * hidden) visuals only.
  */
 export const remoteTopicVisualSchema = z
 	.object({

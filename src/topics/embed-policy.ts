@@ -1,11 +1,12 @@
 // Which live pages a topic may embed (docs/plans/topics/visuals.md §3). Pure and import-free: the daemon (attach
 // refusal, `embeddable` on read), Electron main (`will-attach-webview`, the embed session's request filter) and the
-// renderer all ask the same rule. Built in: the Mac itself (localhost, 127.0.0.1, [::1]) and the tailnet
-// (`*.ts.net`); Settings → Topics → Embed hosts adds more, one per line: `host` or `*.domain` (any subdomain of
-// that domain, never the bare domain itself).
+// renderer all ask the same rule. Built in: the Mac itself (localhost, 127.0.0.1, [::1]). Jakub's own tailnet
+// (`*.<tailnet>.ts.net`, read from Tailscale by the daemon: tailnet.ts) is added when Tailscale answers; never every
+// `*.ts.net`, which anyone can publish under with Tailscale Funnel. Settings → Topics → Embed hosts adds more, one
+// per line: `host` or `*.domain` (any subdomain of that domain, never the bare domain itself).
 
 /** Hosts every Helm embeds. */
-export const BUILTIN_EMBED_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]', '*.ts.net']
+export const BUILTIN_EMBED_HOSTS: readonly string[] = ['localhost', '127.0.0.1', '[::1]']
 
 /** Entries `parseEmbedHosts` keeps from Settings; more are ignored. */
 export const EMBED_HOSTS_MAX = 50
@@ -138,4 +139,80 @@ export function isLoopbackHost(hostname: string): boolean {
 	if (host === 'localhost' || host.endsWith('.localhost')) return true
 	if (host === '[::1]' || host === '::1') return true
 	return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+}
+
+/** A page URL's port, the scheme's default when none is written (`http` 80, `https` 443); null when unreadable. */
+export function pagePort(url: string): number | null {
+	try {
+		const parsed = new URL(url)
+		if (parsed.port !== '') return Number(parsed.port)
+		return parsed.protocol === 'https:' ? 443 : parsed.protocol === 'http:' ? 80 : null
+	} catch {
+		return null
+	}
+}
+
+/** A tailnet's MagicDNS suffix as Tailscale reports it (`tail1234.ts.net`), or null when it is not one. */
+export function tailnetSuffix(value: unknown): string | null {
+	if (typeof value !== 'string') return null
+	const suffix = value.trim().toLowerCase().replace(/\.$/, '')
+	return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net$/.test(suffix) ? suffix : null
+}
+
+/** Name suffixes that only resolve inside a home or office network (mDNS, RFC 8375, the tailnet). */
+const LOCAL_NAME_SUFFIXES = ['.local', '.home.arpa', '.internal', '.lan', '.ts.net'] as const
+
+/** An IPv4 literal's four numbers, or null. */
+function ipv4Parts(host: string): number[] | null {
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+	if (!match) return null
+	const parts = match.slice(1).map(Number)
+	return parts.every(part => part <= 255) ? parts : null
+}
+
+/** The IPv4 address inside an IPv4-mapped IPv6 literal as the URL parser writes it (`[::ffff:7f00:1]`), or null. */
+function mappedIpv4(host: string): string | null {
+	const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host)
+	if (!match) return null
+	const high = Number.parseInt(match[1] ?? '', 16)
+	const low = Number.parseInt(match[2] ?? '', 16)
+	return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+}
+
+/**
+ * Whether a request to this host reaches this Mac itself: loopback names and addresses (`isLoopbackHost`), the
+ * unspecified addresses (`0.0.0.0`, `[::]`, which connect to the Mac), and their IPv4-mapped forms.
+ */
+export function reachesThisMac(hostname: string): boolean {
+	const host = String(hostname ?? '').toLowerCase()
+	if (isLoopbackHost(host) || host === '[::]' || host === '::') return true
+	const v4 = ipv4Parts(host) ?? ipv4Parts(mappedIpv4(host) ?? '')
+	return v4 !== null && (v4[0] === 127 || v4[0] === 0)
+}
+
+/**
+ * Whether a host is on this Mac or a nearby private network: `reachesThisMac`, private, link-local and CGNAT IPv4
+ * literals (10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10: the tailnet), unique-local and link-local IPv6
+ * literals, and names that only resolve locally (`*.local`, `*.home.arpa`, `*.internal`, `*.lan`, `*.ts.net`). A
+ * page from elsewhere must never reach these (topic-embed.ts): routers, dev servers and agents listen there.
+ */
+export function isLocalNetworkHost(hostname: string): boolean {
+	const host = String(hostname ?? '')
+		.toLowerCase()
+		.replace(/\.$/, '')
+	if (host === '') return false
+	if (reachesThisMac(host)) return true
+	const v4 = ipv4Parts(host) ?? ipv4Parts(mappedIpv4(host) ?? '')
+	if (v4 !== null) {
+		const [a = 0, b = 0] = v4
+		return (
+			a === 10 ||
+			(a === 172 && b >= 16 && b <= 31) ||
+			(a === 192 && b === 168) ||
+			(a === 169 && b === 254) ||
+			(a === 100 && b >= 64 && b <= 127)
+		)
+	}
+	if (host.startsWith('[')) return /^\[f[cd][0-9a-f]{0,2}:/.test(host) || /^\[fe[89ab][0-9a-f]?:/.test(host)
+	return LOCAL_NAME_SUFFIXES.some(suffix => host.endsWith(suffix))
 }

@@ -919,7 +919,7 @@ export class RemoteHost {
 			const id = questionId(c.req.param('id'))
 			if (slug === null || id === null) return c.json({ error: 'invalid' }, 400)
 			const epoch = this.epoch
-			const read = await topics.visualImage(slug, id)
+			const read = await topics.visualImage(slug, id, c.req.raw.signal)
 			const authorization = current(c.req.raw, admitted, epoch)
 			if (!authorization) return c.json({ error: 'unauthorized' }, 401)
 			if (!topicAllowed(authorization.principal, 'read')) return c.json({ error: 'not_found' }, 404)

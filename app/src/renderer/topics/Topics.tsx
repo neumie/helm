@@ -68,7 +68,6 @@ import {
 } from './model'
 import type { TopicRevealResult, TopicsService } from './services'
 import { type TopicLinks, topicPlainText } from './topic-markdown'
-import { DEFAULT_TOPIC_VISUALS_LAYOUT, type TopicVisualsLayout } from './visuals-layout'
 
 const AGE_TICK_MS = 30_000
 
@@ -86,8 +85,6 @@ export interface TopicsColumnProps {
 	initialQuery?: string
 	/** mountTopics: hands the column's "go to search" to the window's ⌘K (left-column.ts). */
 	registerSearch?(focusSearch: (() => void) | null): void
-	/** Where a topic page shows its visuals (D47, open; visuals-layout.ts). */
-	visualsLayout?: TopicVisualsLayout
 	/** Review fixtures only: the open topic page shows its first image in the lightbox, or a live page expanded. */
 	initialVisual?: 'lightbox' | 'expanded'
 	/** Review fixtures only: every live page shows its unreachable state at once. */
@@ -327,7 +324,6 @@ function QuestionList({
 	links,
 	found,
 	visualsFor,
-	visualsBeside = false,
 }: {
 	questions: readonly TopicQuestion[]
 	now: number
@@ -337,9 +333,8 @@ function QuestionList({
 	onAnswerOpen?(open: boolean): void
 	/** The question a search opened the page for: marked and scrolled to. */
 	found?: number | null
-	/** A question's visuals (TopicVisuals.tsx), under its text or beside it (D47 `beside`). */
+	/** A question's visuals (TopicVisuals.tsx), beside it on a wide page, under it on a narrow one (§9 ruling 146). */
 	visualsFor?(questionId: number): ReactNode
-	visualsBeside?: boolean
 }) {
 	return (
 		<ol className="topics-questions">
@@ -352,7 +347,7 @@ function QuestionList({
 						data-for={question.for}
 						data-question={question.id}
 						data-found={found === question.id ? 'true' : undefined}
-						data-visuals={visuals && visualsBeside ? 'beside' : undefined}
+						data-visuals={visuals ? 'beside' : undefined}
 					>
 						<span className="topics-question-mark" aria-hidden="true">
 							?
@@ -366,7 +361,6 @@ function QuestionList({
 							links={links}
 							label="Links for this question"
 						/>
-						{visuals}
 						<span className="topics-question-meta">
 							<span className="topics-id">{questionIdLabel(question)}</span>
 							{[question.source, question.askedBy, age(question.askedAt, now)]
@@ -385,6 +379,8 @@ function QuestionList({
 								</>
 							) : null}
 						</span>
+						{/* After its meta (and Answer): the question reads whole before what it shows. */}
+						{visuals}
 					</li>
 				)
 			})}
@@ -657,7 +653,6 @@ function TopicPage({
 	onClose,
 	id,
 	found,
-	visualsLayout,
 	initialVisual,
 	unreachablePages,
 }: {
@@ -666,7 +661,6 @@ function TopicPage({
 	now: number
 	mod: 'cmd' | 'ctrl'
 	onClose(): void
-	visualsLayout: TopicVisualsLayout
 	initialVisual?: 'lightbox' | 'expanded' | undefined
 	unreachablePages: boolean
 	/** Its readable id `HELM·7` (§9 ruling 145), first in the header's meta line. */
@@ -760,14 +754,13 @@ function TopicPage({
 	const references = shown ? topicReferenceItems(shown.links) : []
 	const live = shown !== null && (liveCount(shown) > 0 || shown.live.unavailable.length > 0)
 	const decisions = shown?.decisions ?? []
-	// Visuals (D47 open): a question's go with it while it is on the page, the rest are the topic's.
+	// Visuals (§9 ruling 146): a question's sit beside it while it is on the page, the rest are the topic's.
 	const onPageKey = [...forYou, ...forOthers].map(question => question.id).join(',')
 	const onPage = useMemo(() => new Set(onPageKey === '' ? [] : onPageKey.split(',').map(Number)), [onPageKey])
 	const visuals = useTopicVisuals({
 		detail: shown,
 		slug,
 		service,
-		layout: visualsLayout,
 		now,
 		pageRef,
 		open,
@@ -815,7 +808,6 @@ function TopicPage({
 					links={links}
 					found={found}
 					visualsFor={visuals.forQuestion}
-					visualsBeside={visualsLayout === 'beside'}
 				/>
 			</Section>
 		) : null
@@ -835,7 +827,6 @@ function TopicPage({
 					links={links}
 					found={found}
 					visualsFor={visuals.forQuestion}
-					visualsBeside={visualsLayout === 'beside'}
 				/>
 			</Section>
 		) : null
@@ -871,7 +862,6 @@ function TopicPage({
 		othersSection,
 		liveSection,
 		decisionsSection,
-		visuals.before,
 		visuals.section,
 	].every(section => section === null)
 	return (
@@ -968,7 +958,6 @@ function TopicPage({
 				{shown ? (
 					<TopicVisualsContext.Provider value={visuals.context}>
 						<div className="topics-page-body">
-							{visuals.before}
 							{foundSection}
 							{forYouSection}
 							{visuals.section}
@@ -1007,7 +996,6 @@ export function TopicsColumn({
 	initialOpen,
 	initialQuery = '',
 	registerSearch,
-	visualsLayout = DEFAULT_TOPIC_VISUALS_LAYOUT,
 	initialVisual,
 	unreachablePages = false,
 }: TopicsColumnProps) {
@@ -1335,7 +1323,6 @@ export function TopicsColumn({
 					onClose={close}
 					id={topicIdLabel(openSummary)}
 					found={found?.slug === openSummary.slug ? found.question : null}
-					visualsLayout={visualsLayout}
 					initialVisual={openSummary.slug === initialOpen ? initialVisual : undefined}
 					unreachablePages={unreachablePages}
 				/>

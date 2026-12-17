@@ -3033,12 +3033,11 @@ a.remote-topic-question-links-label::after {
 	font-size: calc(12px * var(--ui-scale, 1));
 }
 
-/* Topic visuals (docs/plans/topics/visuals.md §7; D47 phone variants in topic-visuals-layout.ts): the topic's own
-   images after For you as a two-column grid (`grid`) or one scroll-snap strip (`strip`), a question's as small
-   thumbnails under its text, live pages as 44px link rows like References. A thumbnail is the picture on the well,
-   no frame or card; its label sits under it. A tap opens the full-screen viewer (a native modal dialog). */
+/* Topic visuals (docs/plans/topics/visuals.md §7; §9 ruling 146): the topic's own images after For you as a
+   two-column grid, a question's as small thumbnails under its text, live pages as 44px link rows like References.
+   A thumbnail is the picture on the well, no frame or card; its label sits under it. A tap opens the full-screen
+   viewer (a native modal dialog). */
 .remote-topic-visual-grid,
-.remote-topic-visual-strip,
 .remote-topic-visual-row {
 	margin: 0;
 	padding: 0;
@@ -3049,25 +3048,6 @@ a.remote-topic-question-links-label::after {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: 12px;
 	padding: 4px 0 8px;
-}
-.remote-topic-visual-strip {
-	display: flex;
-	gap: 12px;
-	margin: 0 -16px;
-	padding: 4px 16px 8px;
-	overflow-x: auto;
-	overscroll-behavior-x: contain;
-	scroll-snap-type: x mandatory;
-	scroll-padding: 0 16px;
-	scrollbar-width: none;
-}
-.remote-topic-visual-strip::-webkit-scrollbar {
-	display: none;
-}
-.remote-topic-visual-strip > li {
-	flex: 0 0 auto;
-	width: min(72%, 280px);
-	scroll-snap-align: start;
 }
 .remote-topic-visual-row {
 	display: flex;
@@ -3099,9 +3079,6 @@ a.remote-topic-question-links-label::after {
 	overflow: hidden;
 	border-radius: var(--radius-md);
 	background: var(--well);
-}
-.remote-topic-thumb-strip .remote-topic-thumb-frame {
-	aspect-ratio: 16 / 10;
 }
 .remote-topic-thumb-small {
 	width: 88px;

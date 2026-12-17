@@ -52,12 +52,11 @@ export function groupVisuals(visuals: readonly TopicVisual[], onPage: ReadonlySe
 	return { shown, hidden, byQuestion, topic }
 }
 
-/** The page shown live by default: the newest shown page Helm can embed, else none. */
-export function newestLivePage(visuals: readonly TopicVisual[]): TopicVisual | null {
-	return visuals.find(livePage) ?? null
-}
+/** How many hidden visuals a topic detail carries at most (`TOPIC_LIMITS.hiddenVisualsShown`; more exist beyond). */
+export const HIDDEN_VISUALS_SHOWN = 30
 
-export const hiddenLabel = (count: number): string => `${count} hidden`
+/** `3 hidden`; `30+ hidden` when the detail holds as many as it carries (there may be more). */
+export const hiddenLabel = (count: number, more = false): string => `${count}${more ? '+' : ''} hidden`
 
 /** Why a hidden visual is folded away. */
 export function hiddenWhy(visual: TopicVisual): string {

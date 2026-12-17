@@ -6,15 +6,17 @@
 //   preload, no Node, a sandbox, context isolation and no nested webviews, whatever the element asked for.
 // - The `topic-embed` session (in memory, never `persist:`) denies every permission, device and display-media
 //   request, cancels downloads, and lets through only http(s)/ws(s)/data/blob requests, never one to the Helm
-//   daemon's port, and no frame (main or sub) from a host off the allowlist.
-// - A guest's new windows open in the browser (http(s) only, rate limited), its navigations stay on allowed
-//   hosts, and Escape inside it gives the keys back to the topic page.
+//   daemon's port, no frame (main or sub) from a host off the allowlist, nothing from a page elsewhere into this Mac
+//   or its local network, and no WebSocket to this Mac but the page's own host and port.
+// - A guest's new windows open in the browser (http(s) only, right after Jakub clicked or typed in it, rate
+//   limited), its navigations stay on allowed hosts, and Escape inside it gives the keys back to the topic page.
 // - The main window itself never navigates away from its own index.html (a dropped or default link).
 //
 // Electron is injected (main.ts passes the window's webContents and `session.fromPartition`; only Electron's types
 // are imported), so the decisions are plain functions the tests call without Electron.
 
 import type { Session, WebContents } from 'electron'
+import { isLocalNetworkHost, reachesThisMac } from '../../src/topics/embed-policy'
 import { parseExternalHttpUrl } from './external-url'
 import { TOPIC_EMBED_PARTITION } from './shared'
 
@@ -24,6 +26,8 @@ const FRAME_TYPES = new Set(['mainFrame', 'subFrame'])
 /** New windows an embedded page may hand to the browser: at most this many per minute, one per second. */
 export const EMBED_OPENS_PER_MINUTE = 10
 const EMBED_OPEN_GAP_MS = 1_000
+/** A new window opens only this soon after Jakub clicked or typed in the page (a page alone never opens one). */
+export const EMBED_OPEN_GESTURE_MS = 1_000
 
 /** `<webview>` attributes as Electron passes them to `will-attach-webview`. */
 export interface WebviewParams {
@@ -101,11 +105,16 @@ export interface EmbedRequestContext {
 export interface EmbedRequestDetails {
 	url: string
 	resourceType?: string
+	/**
+	 * The URL of the page the request comes from (the guest's top page; '' or absent before its first load). A main
+	 * frame request carries the page it leaves.
+	 */
+	pageUrl?: string
 }
 
 export interface EmbedRequestDecision {
 	cancel: boolean
-	reason?: 'scheme' | 'unreadable' | 'daemon' | 'frame-host'
+	reason?: 'scheme' | 'unreadable' | 'daemon' | 'frame-host' | 'local-network'
 }
 
 function effectivePort(url: URL): number {
@@ -116,8 +125,9 @@ function effectivePort(url: URL): number {
 /**
  * The embed session's request filter. Cancels: an unreadable URL; any scheme but http(s), ws(s), data and blob;
  * any request on the daemon's port (to any host: the daemon may listen beyond loopback, and this Mac's own
- * tailnet name is an allowed `*.ts.net` host); a main frame or subframe from a host off the allowlist (a `data:`
- * frame has none; a `blob:` frame counts by the origin inside it).
+ * tailnet name is an allowed host); a main frame or subframe from a host off the allowlist (a `data:` frame has
+ * none; a `blob:` frame counts by the origin inside it); a request from a page into this Mac or its local network
+ * it does not belong to (`entersLocalNetwork`).
  */
 export function embedRequestDecision(details: EmbedRequestDetails, context: EmbedRequestContext): EmbedRequestDecision {
 	let url: URL
@@ -147,13 +157,49 @@ export function embedRequestDecision(details: EmbedRequestDetails, context: Embe
 		} catch {}
 		if (!allowed) return { cancel: true, reason: 'frame-host' }
 	}
+	if (network !== null && url.protocol !== 'blob:' && entersLocalNetwork(network, details))
+		return { cancel: true, reason: 'local-network' }
 	return { cancel: false }
 }
 
-/** Whether an embedded page may navigate a frame to this URL: http(s) on an allowed host, off the daemon port. */
-export function embedNavigationAllowed(url: string, context: EmbedRequestContext): boolean {
+function httpPage(pageUrl: string | undefined): URL | null {
+	if (!pageUrl) return null
+	try {
+		const page = new URL(pageUrl)
+		return page.protocol === 'http:' || page.protocol === 'https:' ? page : null
+	} catch {
+		return null
+	}
+}
+
+/**
+ * Whether a request would carry a page into this Mac or its local network where it has no business: a page
+ * elsewhere (not itself on this Mac) reaching this Mac, a page outside the local network reaching it, or any
+ * WebSocket to this Mac but the page's own host and port (dev servers, agents and proxies listen there without
+ * CORS on WebSockets). The page's own host always passes. A request whose page is unknown passes only as a frame
+ * (the first load; the allowlist decided it); anything else from an unknown page to a local host is refused.
+ */
+function entersLocalNetwork(target: URL, details: EmbedRequestDetails): boolean {
+	const host = target.hostname.toLowerCase()
+	const toMac = reachesThisMac(host)
+	if (!toMac && !isLocalNetworkHost(host)) return false
+	const page = httpPage(details.pageUrl)
+	if (page === null) return !FRAME_TYPES.has(details.resourceType ?? '')
+	const pageHost = page.hostname.toLowerCase()
+	const socket = target.protocol === 'ws:' || target.protocol === 'wss:'
+	if (socket && toMac) return !(pageHost === host && effectivePort(page) === effectivePort(target))
+	if (pageHost === host) return false
+	if (toMac) return !reachesThisMac(pageHost)
+	return !isLocalNetworkHost(pageHost)
+}
+
+/**
+ * Whether an embedded page may navigate a frame to this URL: http(s) on an allowed host, off the daemon port, and
+ * (from `pageUrl`, the page it leaves) not from elsewhere into this Mac or its local network.
+ */
+export function embedNavigationAllowed(url: string, context: EmbedRequestContext, pageUrl = ''): boolean {
 	if (!/^https?:/i.test(url)) return false
-	return !embedRequestDecision({ url, resourceType: 'mainFrame' }, context).cancel
+	return !embedRequestDecision({ url, resourceType: 'mainFrame', pageUrl }, context).cancel
 }
 
 /** Whether the main window may navigate to this URL: only its own index.html (no query, no other file). */
@@ -191,18 +237,43 @@ export function isEmbedEscape(input: EmbedInput): boolean {
 	)
 }
 
-/** One-per-second, ten-per-minute gate on an embedded page's new windows (a looping `window.open`). */
-export function createEmbedOpenGate(now: () => number = Date.now): () => boolean {
+/** Input that counts as Jakub acting in the page (a click, a tap, a key): only then may it open a window. */
+const GESTURE_INPUTS = new Set(['mouseDown', 'mouseUp', 'rawKeyDown', 'keyDown', 'char', 'gestureTap', 'pointerDown'])
+
+/** Whether an Electron input event is Jakub acting in the page (`input-event` / `before-input-event`). */
+export function isEmbedGesture(input: { type?: string } | null | undefined): boolean {
+	return GESTURE_INPUTS.has(input?.type ?? '')
+}
+
+export interface EmbedOpenGate {
+	/** Whether the page may open a window now (and counts it). */
+	(): boolean
+	/** Jakub clicked or typed in the page. */
+	gesture(): void
+}
+
+/**
+ * The gate on an embedded page's new windows: only within `EMBED_OPEN_GESTURE_MS` of Jakub clicking or typing in it
+ * (a page on its own never opens a tab), one per gesture, one per second, ten per minute (a looping `window.open`).
+ */
+export function createEmbedOpenGate(now: () => number = Date.now): EmbedOpenGate {
 	const opens: number[] = []
-	return () => {
+	let gestureAt = Number.NEGATIVE_INFINITY
+	const gate = (() => {
 		const at = now()
+		if (at - gestureAt > EMBED_OPEN_GESTURE_MS || at < gestureAt) return false
 		while (opens.length > 0 && at - (opens[0] ?? 0) >= 60_000) opens.shift()
 		const last = opens[opens.length - 1]
 		if (last !== undefined && at - last < EMBED_OPEN_GAP_MS) return false
 		if (opens.length >= EMBED_OPENS_PER_MINUTE) return false
 		opens.push(at)
+		gestureAt = Number.NEGATIVE_INFINITY
 		return true
+	}) as EmbedOpenGate
+	gate.gesture = () => {
+		gestureAt = now()
 	}
+	return gate
 }
 
 // ---------- Electron wiring ----------
@@ -235,7 +306,7 @@ export function configureTopicEmbedSession(session: Session, context: EmbedReque
 	session.webRequest.onBeforeRequest((details, callback) => {
 		let decision: EmbedRequestDecision
 		try {
-			decision = embedRequestDecision(details, context)
+			decision = embedRequestDecision({ ...details, pageUrl: requestPageUrl(details) }, context)
 		} catch {
 			decision = { cancel: true }
 		}
@@ -252,6 +323,16 @@ export function configureTopicEmbedSession(session: Session, context: EmbedReque
 		} catch {}
 	})
 	return session
+}
+
+/** The guest's top page a request comes from ('' when none: the first load, or a request with no webContents). */
+function requestPageUrl(details: { webContents?: WebContents }): string {
+	try {
+		const contents = details.webContents
+		return contents && !contents.isDestroyed() ? contents.getURL() : ''
+	} catch {
+		return ''
+	}
 }
 
 /** The URL of a navigation event (Electron 25+ puts it on the event; the second argument is deprecated). */
@@ -329,23 +410,35 @@ export function guardEmbedGuest(
 	},
 ): void {
 	const mayOpen = createEmbedOpenGate(options.now)
+	const page = (): string => {
+		try {
+			return guest.getURL()
+		} catch {
+			return ''
+		}
+	}
 	guest.setWindowOpenHandler(({ url }) => {
 		const safe = parseExternalHttpUrl(url)
 		if (safe !== null && mayOpen()) void Promise.resolve(options.openExternal(safe)).catch(() => {})
 		return { action: 'deny' }
 	})
 	guest.on('will-navigate', (event, url) => {
-		if (!embedNavigationAllowed(navigationUrl(event, url), options.context)) event.preventDefault()
+		if (!embedNavigationAllowed(navigationUrl(event, url), options.context, page())) event.preventDefault()
 	})
 	guest.on('will-redirect', (event, url) => {
-		if (!embedNavigationAllowed(navigationUrl(event, url), options.context)) event.preventDefault()
+		if (!embedNavigationAllowed(navigationUrl(event, url), options.context, page())) event.preventDefault()
 	})
 	guest.on('will-frame-navigate', event => {
 		// `about:blank`/`about:srcdoc` subframes carry nothing from a host; every other URL must pass.
 		if (!event.isMainFrame && /^about:(blank|srcdoc)$/.test(event.url)) return
-		if (!embedNavigationAllowed(event.url, options.context)) event.preventDefault()
+		if (!embedNavigationAllowed(event.url, options.context, page())) event.preventDefault()
+	})
+	// A click or tap in the page (keys come through before-input-event below).
+	guest.on('input-event', (_event, input) => {
+		if (isEmbedGesture(input)) mayOpen.gesture()
 	})
 	guest.on('before-input-event', (event, input) => {
+		if (isEmbedGesture(input)) mayOpen.gesture()
 		if (!isEmbedEscape(input)) return
 		event.preventDefault()
 		options.onEscape()

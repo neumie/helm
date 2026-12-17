@@ -937,6 +937,63 @@ test('image bytes that are not what they claim, too big or over the pixel cap ne
 	assert.equal(f.daemon.calls.length, calls, 'refused before the daemon')
 })
 
+test('client: a phone that went away leaves the image queue at once and never starts its read', async () => {
+	const releases: Array<() => void> = []
+	const urls: string[] = []
+	const daemon = {
+		calls: urls,
+		fetch: (async (input: string | URL | Request) => {
+			urls.push(String(input instanceof Request ? input.url : input))
+			return new Promise<Response>(resolve => {
+				releases.push(() => resolve(image(png(4, 4))))
+			})
+		}) as typeof globalThis.fetch,
+	}
+	const topics = new RemoteTopics({ fetch: daemon.fetch, readCapability: async () => TOKEN })
+	const settle = async () => {
+		for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve))
+	}
+	const busy = Array.from({ length: 3 }, (_, index) => topics.visualImage('udrzba', index + 1))
+	const gone = new AbortController()
+	const waiting = topics.visualImage('udrzba', 4, gone.signal)
+	const next = topics.visualImage('udrzba', 5)
+	await settle()
+	assert.equal(daemon.calls.length, 3)
+	gone.abort()
+	assert.deepEqual(await waiting, { ok: false, error: 'unavailable' }, 'answered without waiting for a slot')
+	// A freed slot goes to the next phone still waiting, not to the one that left.
+	releases.shift()?.()
+	await settle()
+	assert.equal(daemon.calls.length, 4)
+	assert.match(urls[3] ?? '', /visuals\/5\/image/)
+	// Woken for a slot after it left: the slot passes on.
+	const late = new AbortController()
+	const lateRead = topics.visualImage('udrzba', 6, late.signal)
+	const after = topics.visualImage('udrzba', 7)
+	await settle()
+	releases.shift()?.()
+	late.abort()
+	await settle()
+	assert.deepEqual(await lateRead, { ok: false, error: 'unavailable' })
+	while (releases.length > 0) {
+		releases.shift()?.()
+		await settle()
+	}
+	assert.ok((await after).ok)
+	assert.ok((await next).ok)
+	assert.ok((await Promise.all(busy)).every(result => result.ok))
+	assert.equal(
+		urls.some(url => /visuals\/(4|6)\/image/.test(url)),
+		false,
+		'never read',
+	)
+	// Already aborted: nothing at all.
+	const done = new AbortController()
+	done.abort()
+	assert.deepEqual(await topics.visualImage('udrzba', 8, done.signal), { ok: false, error: 'unavailable' })
+	topics.dispose()
+})
+
 test('client: image reads run at most three at a time and the rest wait their turn', async () => {
 	const releases: Array<() => void> = []
 	let active = 0

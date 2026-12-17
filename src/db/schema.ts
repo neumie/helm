@@ -1501,6 +1501,7 @@ CREATE TABLE IF NOT EXISTS topic_visuals (
   image_sha256 TEXT,
   key TEXT NOT NULL DEFAULT '',
   hidden_at TEXT,
+  hidden_by TEXT NOT NULL DEFAULT '',
   replaced_by INTEGER,
   added_by TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL

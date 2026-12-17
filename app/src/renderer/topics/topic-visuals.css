@@ -1,5 +1,6 @@
-/* A topic's visuals on its page (docs/plans/topics/visuals.md §6, D47 open: TopicVisuals.tsx). Images are
- * thumbnails that open the lightbox; live pages sit in a quiet frame with a one-line toolbar. Expanding a live
+/* A topic's visuals on its page (docs/plans/topics/visuals.md §6, §9 ruling 146: TopicVisuals.tsx). A question's
+ * visuals sit beside it, the topic's own in a compact list after For you. Images are thumbnails that open the
+ * lightbox; a live page beside a question is an inert preview a click expands. Expanding a live
  * page and the lightbox cover the whole topic page: the page holds still (`data-overlay`, page-overlay.ts) and
  * the overlay sits at its scroll offset. The expanded frame only changes position, never its place in the DOM. */
 
@@ -26,14 +27,6 @@
 	object-fit: cover;
 }
 
-.topic-visual-img-box[data-fit="contain"] {
-	background: var(--well);
-}
-
-.topic-visual-img-box[data-fit="contain"] .topic-visual-img {
-	object-fit: contain;
-}
-
 .topic-visual-img-problem {
 	display: flex;
 	align-items: center;
@@ -44,6 +37,11 @@
 	line-height: calc(18px * var(--ui-scale));
 	color: var(--dock-dim, var(--text-2));
 	text-align: center;
+}
+
+/* A 56×42 list thumbnail has no room for the sentence: the photo glyph says it (its button's name says why). */
+.topic-visual-img-problem[data-compact] {
+	padding: 0;
 }
 
 .topic-visual-retry {
@@ -68,7 +66,6 @@
 	transition: filter var(--motion-state) var(--ease-out);
 }
 
-.topic-visual-tile .topic-visual-thumb .topic-visual-img-box,
 .topic-visual-thumb-row .topic-visual-img-box {
 	aspect-ratio: 4 / 3 !important;
 }
@@ -78,8 +75,6 @@
 }
 
 .topic-visual-thumb:focus-visible,
-.topic-film-item:focus-visible,
-.topic-stage-image:focus-visible,
 .topic-visual-page-tile:focus-visible,
 .topic-live-preview-hit:focus-visible,
 .topic-visual-chip:focus-visible {
@@ -87,20 +82,7 @@
 	outline-offset: 2px;
 }
 
-/* ---------- D47 A · section: grid of thumbnails, page rows, the inline live frame ---------- */
-.topic-visual-grid {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-	gap: 16px 12px;
-	margin: 16px 0 0;
-	padding: 0;
-	list-style: none;
-}
-
-.topic-visual-tile {
-	min-width: 0;
-}
-
+/* ---------- captions and list rows ---------- */
 .topic-visual-tile-caption {
 	display: flex;
 	align-items: center;
@@ -119,16 +101,6 @@
 	white-space: nowrap;
 }
 
-.topic-visual-tile .topic-visual-hide {
-	opacity: 0;
-}
-
-.topic-visual-tile:hover .topic-visual-hide,
-.topic-visual-tile .topic-visual-hide:focus-visible {
-	opacity: 1;
-}
-
-.topic-visual-rows,
 .topic-visual-list,
 .topic-visual-hidden-list {
 	margin: 0;
@@ -136,11 +108,6 @@
 	list-style: none;
 }
 
-.topic-visual-rows {
-	margin-top: 8px;
-}
-
-.topic-visual-row,
 .topic-visual-hidden-row {
 	display: flex;
 	align-items: center;
@@ -340,30 +307,20 @@
 	white-space: nowrap;
 }
 
-/* ---------- under a question ---------- */
+/* ---------- beside a question (under it on a narrow page) ---------- */
+/* A narrow page: the question's visuals sit under it in a wrapping row, each as wide as the wide-page column. */
 .topic-question-visuals {
 	grid-column: 2 / 4;
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
-	gap: 8px;
+	align-items: flex-start;
+	gap: 12px;
 	padding: 4px 0;
 }
 
-.topic-question-thumb {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-
-.topic-visual-thumb-small {
-	width: auto;
-	height: 64px;
-}
-
-.topic-visual-thumb-small .topic-visual-img-box {
-	width: 85px;
-	height: 64px;
+.topic-question-visuals > * {
+	flex: 0 1 280px;
+	min-width: 0;
 }
 
 .topic-visual-chip {
@@ -400,117 +357,7 @@
 	white-space: nowrap;
 }
 
-/* ---------- D47 B · stage and filmstrip ---------- */
-.topic-stage {
-	min-width: 0;
-}
-
-.topic-stage-image {
-	display: block;
-	width: 100%;
-	padding: 0;
-	border: none;
-	border-radius: var(--radius-md);
-	overflow: hidden;
-	background: var(--well);
-	cursor: zoom-in;
-}
-
-.topic-stage-image .topic-visual-img-box {
-	aspect-ratio: 16 / 10 !important;
-	max-height: 70vh;
-}
-
-.topic-stage-caption {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	min-height: 32px;
-}
-
-.topic-stage-label {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	color: var(--text-0);
-}
-
-.topic-filmstrip {
-	display: flex;
-	gap: 8px;
-	margin: 12px 0 0;
-	padding: 0 0 8px;
-	overflow-x: auto;
-	list-style: none;
-}
-
-.topic-film-item {
-	display: block;
-	width: 96px;
-	height: 64px;
-	padding: 0;
-	border: none;
-	border-radius: var(--radius-md);
-	overflow: hidden;
-	background: var(--fill-subtle);
-	font: inherit;
-	cursor: pointer;
-	opacity: 0.72;
-	transition: opacity var(--motion-state) var(--ease-out);
-}
-
-.topic-film-item:hover,
-.topic-film-item[aria-pressed="true"] {
-	opacity: 1;
-}
-
-.topic-film-item[aria-pressed="true"] {
-	box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.topic-film-item .topic-visual-img-box {
-	height: 100%;
-	aspect-ratio: auto !important;
-}
-
-.topic-film-page {
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 4px;
-	height: 100%;
-	padding: 0 6px;
-	color: var(--text-1);
-}
-
-.topic-film-host {
-	display: -webkit-box;
-	max-width: 100%;
-	overflow: hidden;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	text-align: center;
-	overflow-wrap: anywhere;
-	font-size: calc(11px * var(--ui-scale));
-	line-height: calc(16px * var(--ui-scale));
-	color: var(--dock-dim, var(--text-2));
-}
-
-/* ---------- D47 C · beside the question, and the compact list ---------- */
-/* A narrow page: the question's visuals sit under it in a wrapping row, each as wide as the wide-page column. */
-.topic-question-visuals[data-layout="beside"] {
-	align-items: flex-start;
-	gap: 12px;
-}
-
-.topic-question-visuals[data-layout="beside"] > * {
-	flex: 0 1 280px;
-	min-width: 0;
-}
-
+/* ---------- an image or live preview beside a question, and the topic's compact list ---------- */
 .topic-beside-image {
 	display: block;
 	min-width: 0;
@@ -521,7 +368,8 @@
 	max-height: 320px;
 }
 
-.topic-live[data-preview="true"] .topic-live-bar {
+/* A preview has no toolbar (its caption names it); expanded, it gets the toolbar back (Collapse, Open in browser). */
+.topic-live[data-preview="true"]:not([data-expanded="true"]) .topic-live-bar {
 	display: none;
 }
 

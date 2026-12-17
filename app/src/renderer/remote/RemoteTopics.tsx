@@ -6,16 +6,7 @@
 // credential-free http(s) and plain mailto: in a new tab with no opener or referrer; tiles show the
 // next step's words only. Answering and Close / Pause / Resume / Reopen go through the one
 // `RemoteTopicsController` admission; closed topics fold under "N closed" at the end of the list.
-import {
-	type MutableRefObject,
-	type Ref,
-	useCallback,
-	useContext,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from 'react'
+import { type MutableRefObject, type Ref, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RemoteTopicDetail, RemoteTopicSummary } from '../../../../src/remote/topics-protocol.js'
 import {
 	TOPIC_WRITE_COUNT_FROM,
@@ -52,7 +43,6 @@ import {
 	RemoteTopicVisuals,
 	splitRemoteTopicVisuals,
 } from './RemoteTopicVisuals.js'
-import { type RemoteTopicVisualsLayout, RemoteTopicVisualsLayoutContext } from './topic-visuals-layout.js'
 import {
 	type RemoteTopicsController,
 	type RemoteTopicsState,
@@ -611,13 +601,11 @@ function Overview({
 	state,
 	controller,
 	now,
-	visualsLayout,
 }: {
 	topic: RemoteTopicDetail
 	state: RemoteTopicsState
 	controller: RemoteTopicsController
 	now: number
-	visualsLayout: RemoteTopicVisualsLayout
 }) {
 	const forYou = topic.questions.filter(question => question.for === 'jakub')
 	// Visuals (docs/plans/topics/visuals.md §7): the topic's own after For you, a question's under its text.
@@ -710,7 +698,6 @@ function Overview({
 				slug={topic.slug}
 				visuals={visuals.topic}
 				images={state.images}
-				layout={visualsLayout}
 				onOpen={openVisual}
 				onRetry={retryImage}
 			/>
@@ -943,7 +930,6 @@ function TopicPage({
 	now,
 	onBack,
 	headingRef,
-	visualsLayout,
 }: {
 	summary: RemoteTopicSummary | null
 	topic: RemoteTopicDetail | null
@@ -953,7 +939,6 @@ function TopicPage({
 	now: number
 	onBack: () => void
 	headingRef: Ref<HTMLHeadingElement>
-	visualsLayout: RemoteTopicVisualsLayout
 }) {
 	const change = topic ? state.statusChanges.get(topic.slug) : undefined
 	const [historyOpen, setHistoryOpen] = useState(false)
@@ -1013,7 +998,7 @@ function TopicPage({
 					)}
 					{topic ? (
 						<>
-							<Overview topic={topic} state={state} controller={controller} now={now} visualsLayout={visualsLayout} />
+							<Overview topic={topic} state={state} controller={controller} now={now} />
 							<History topic={topic} now={now} open={historyOpen} onToggle={() => setHistoryOpen(value => !value)} />
 						</>
 					) : (
@@ -1032,7 +1017,6 @@ export function RemoteTopics({
 	onOpenNavigation,
 	navigationOpen = false,
 	historyLeave,
-	visualsLayout,
 }: {
 	state: RemoteTopicsState
 	controller: RemoteTopicsController
@@ -1042,11 +1026,7 @@ export function RemoteTopics({
 	/** The navigation drawer is up: Escape belongs to it, never to the page behind it. */
 	navigationOpen?: boolean
 	historyLeave?: TopicsHistoryLeave
-	/** How the page shows visuals (D47, open); else `RemoteTopicVisualsLayoutContext` (default `grid`). */
-	visualsLayout?: RemoteTopicVisualsLayout
 }) {
-	const contextLayout = useContext(RemoteTopicVisualsLayoutContext)
-	const layout = visualsLayout ?? contextLayout
 	const now = useNow(30_000)
 	const [open, setOpen] = useState<string | null>(null)
 	const openRef = useRef<string | null>(null)
@@ -1201,7 +1181,6 @@ export function RemoteTopics({
 					now={now}
 					onBack={close}
 					headingRef={pageHeading}
-					visualsLayout={layout}
 				/>
 			) : (
 				<section className="remote-empty remote-topic-unselected">

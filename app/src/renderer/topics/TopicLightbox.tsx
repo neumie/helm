@@ -79,12 +79,18 @@ export function TopicLightbox({
 	stepRef.current = step
 	const closeRef2 = useRef(onClose)
 	closeRef2.current = onClose
+	// What opened it (the thumbnail), read while rendering: an effect that runs twice (StrictMode) would read the
+	// lightbox's own Close the second time.
+	const [opener] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
 
 	useEffect(() => {
-		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
 		rootRef.current?.querySelector<HTMLElement>('.topic-lightbox-close')?.focus({ preventScroll: true })
+		/** The topic page it covers (the lightbox included); the left column and the rest of Helm are not covered. */
+		const covered = (node: EventTarget | Element | null): boolean =>
+			node === null || node === document.body || (node instanceof Node && (pageRef.current?.contains(node) ?? false))
 		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return
+			// Keys typed elsewhere (the column's search field) are theirs.
+			if (event.defaultPrevented || !covered(event.target)) return
 			if (event.key === 'Escape') {
 				event.preventDefault()
 				event.stopPropagation()
@@ -108,11 +114,13 @@ export function TopicLightbox({
 				}
 			}
 		}
-		// Focus stays in the lightbox: a live page behind it (an iframe or webview of the same topic page) may focus
-		// itself while it loads, which would send ← → Esc to that page instead.
+		// Focus stays in the lightbox while it is on the page it covers: a live page behind it (an iframe or webview
+		// of the same topic page) may focus itself while it loads, which would send ← → Esc to that page instead.
+		// Focus Jakub moves out of the page (the column's search field) stays where he put it.
 		const keep = () => {
 			const active = document.activeElement
-			if (rootRef.current && !rootRef.current.contains(active))
+			if (!rootRef.current || rootRef.current.contains(active) || active === document.body) return
+			if (active !== null && covered(active))
 				rootRef.current.querySelector<HTMLElement>('.topic-lightbox-close')?.focus({ preventScroll: true })
 		}
 		const onBlur = () => requestAnimationFrame(keep)
@@ -123,9 +131,12 @@ export function TopicLightbox({
 			window.removeEventListener('keydown', onKey, true)
 			window.removeEventListener('blur', onBlur)
 			document.removeEventListener('focusin', keep, true)
-			if (opener?.isConnected) requestAnimationFrame(() => opener.focus({ preventScroll: true }))
+			// Back to the thumbnail, unless Jakub already put the keys somewhere else (outside the page).
+			const active = document.activeElement
+			const elsewhere = active !== null && active !== document.body && !covered(active)
+			if (opener?.isConnected && !elsewhere) requestAnimationFrame(() => opener.focus({ preventScroll: true }))
 		}
-	}, [])
+	}, [opener, pageRef])
 
 	if (!visual) return null
 	const hide = async () => {

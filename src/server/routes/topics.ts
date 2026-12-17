@@ -27,6 +27,7 @@ import {
 	type TopicLink,
 	type TopicLive,
 	type TopicSummary,
+	type TopicVisual,
 	type TopicVisualImage,
 	type TopicsSnapshot,
 	toTopicSummary,
@@ -41,7 +42,7 @@ import {
 	topicVisualHiddenSchema,
 	topicVisualSchema,
 } from '../../topics/contract.js'
-import { embedHostList, embeddablePageUrl } from '../../topics/embed-policy.js'
+import { embedHostList, embeddablePageUrl, pagePort } from '../../topics/embed-policy.js'
 import { projectRemoteTopicDetail, projectRemoteTopicList } from '../../topics/remote-projection.js'
 import { TOPIC_QUERY_MAX, searchTopics } from '../../topics/search.js'
 import { closeQuestionAsk, fileQuestionAsk, refreshQuestionAskLinks } from '../../topics/signals-bridge.js'
@@ -84,8 +85,13 @@ export interface TopicRouteDependencies {
 	 * (503); live pages still work.
 	 */
 	visualFiles?: TopicVisualFiles
-	/** Settings → Topics → Embed hosts, parsed (`parseEmbedHosts`); the built-in hosts always count. Read per request. */
+	/**
+	 * Settings → Topics → Embed hosts, parsed (`parseEmbedHosts`), plus Jakub's tailnet when Tailscale answered
+	 * (tailnet.ts); the built-in hosts always count. Read per request.
+	 */
 	embedHosts?: () => string[]
+	/** The daemon's own port: a page there is never embeddable (refused at attach, `embeddable: false` on read). */
+	daemonPort?: number
 	/** Test seam for the clock used by store writes. */
 	now?: () => Date
 }
@@ -95,12 +101,18 @@ const MAX_TOPIC_BODY_BYTES = 96 * 1024
 // An image of TOPIC_LIMITS.imageBytes as base64 plus the rest of its JSON body.
 const MAX_TOPIC_VISUAL_BODY_BYTES = TOPIC_IMAGE_BASE64_MAX + 512 * 1024
 
-/** Strict base64 (standard alphabet, padded): `Buffer.from` would skip anything else without a word. */
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+/**
+ * The standard base64 alphabet with at most two padding characters at the end. Deliberately no repeated group:
+ * `^(?:[A-Za-z0-9+/]{4})*…$` overflows V8's regex stack on a few megabytes (a 4 MB screenshot answered 500).
+ */
+const BASE64_CHARACTERS = /^[A-Za-z0-9+/]*={0,2}$/
 
-/** The bytes of strict base64, or null when it is not exactly that (a re-encode must give the same text). */
-function decodeBase64(text: string): Buffer | null {
-	if (!BASE64.test(text)) return null
+/**
+ * The bytes of strict base64 (standard alphabet, padded), or null when it is not exactly that: `Buffer.from` would
+ * skip anything else without a word, so the text must re-encode to itself.
+ */
+export function decodeBase64(text: string): Buffer | null {
+	if (text.length % 4 !== 0 || !BASE64_CHARACTERS.test(text)) return null
 	const bytes = Buffer.from(text, 'base64')
 	return bytes.toString('base64') === text ? bytes : null
 }
@@ -113,6 +125,8 @@ function imageHeaders(image: TopicVisualImage, cache: string): Record<string, st
 		'Content-Disposition': 'inline',
 		'X-Content-Type-Options': 'nosniff',
 		'Content-Security-Policy': "default-src 'none'; sandbox",
+		// Another site open in Jakub's browser may not show it (the Remote host sends the same).
+		'Cross-Origin-Resource-Policy': 'same-origin',
 		'Cache-Control': cache,
 	}
 }
@@ -210,6 +224,14 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		}
 	}
 
+	/** A page on the daemon's own port is never embeddable (Electron's embed session would refuse every load). */
+	const onDaemonPort = (url: string | null): boolean =>
+		deps?.daemonPort !== undefined && url !== null && pagePort(url) === deps.daemonPort
+	const served = (visual: TopicVisual): TopicVisual =>
+		visual.kind === 'page' && visual.embeddable && onDaemonPort(visual.url) ? { ...visual, embeddable: false } : visual
+	const visualsOf = (topicId: number, options: { all?: boolean } = {}): TopicVisual[] =>
+		store().visuals(topicId, embedHosts(), options).map(served)
+
 	const detail = (topic: Topic): TopicDetail => {
 		const asks = store().openAskCounts().get(topic.slug) ?? 0
 		return {
@@ -218,7 +240,7 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			decisions: store().decisions(topic.id),
 			links: store().links(topic.id),
 			events: store().events(topic.id),
-			visuals: store().visuals(topic.id, embedHosts()),
+			visuals: visualsOf(topic.id),
 		}
 	}
 
@@ -550,6 +572,13 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			let write: ReturnType<TopicStore['addVisual']>
 			if (input.kind === 'page') {
 				const url = embeddablePageUrl(input.url, hosts)
+				if (url !== null && onDaemonPort(url))
+					return c.json(
+						{
+							error: `Not an embeddable page: ${input.url.slice(0, 200)} is Helm's own daemon port (${deps?.daemonPort}); no topic embeds it.`,
+						},
+						400,
+					)
 				if (url === null)
 					return c.json(
 						{
@@ -568,8 +597,8 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 			}
 			stored = null
 			dropFiles(write.orphans)
-			changed(topic.slug)
-			return c.json({ data: write.visual }, 201)
+			if (!write.existing) changed(topic.slug)
+			return c.json({ data: served(write.visual) }, write.existing ? 200 : 201)
 		} catch (err) {
 			// The file went in before the row: when the row did not, the file goes too (unless another row uses it).
 			if (stored) dropFiles([stored])
@@ -581,7 +610,7 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 	routes.get('/:ref/visuals', c => {
 		const topic = store().get(c.req.param('ref'))
 		if (!topic) return c.json({ error: `Topic ${c.req.param('ref')} not found` }, 404)
-		return c.json({ data: store().visuals(topic.id, embedHosts(), { all: true }) })
+		return c.json({ data: visualsOf(topic.id, { all: true }) })
 	})
 
 	routes.get('/:ref/visuals/:id/image', c => {
@@ -616,7 +645,7 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 				embedHosts(),
 			)
 			changed(topic.slug)
-			return c.json({ data: visual })
+			return c.json({ data: served(visual) })
 		} catch (err) {
 			return failure(c, err)
 		}

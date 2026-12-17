@@ -744,6 +744,8 @@ export interface TopicsFixture {
 	hiddenChanges: { slug: string; visualId: number; hidden: boolean }[]
 	/** Images the page read (visual ids, every read). */
 	imageReads: number[]
+	/** Browser tests only: image reads fail while true (starts as `visualsFail`). */
+	imagesFail: boolean
 }
 
 export interface TopicsFixtureOptions {
@@ -892,6 +894,7 @@ export function createTopicsFixture({
 		briefs: [],
 		hiddenChanges: [],
 		imageReads: [],
+		imagesFail: visualsFail,
 		holdBriefs: false,
 		releaseBriefs() {
 			fixture.holdBriefs = false
@@ -1014,7 +1017,7 @@ export function createTopicsFixture({
 				fixture.imageReads.push(visualId)
 				const found = findVisual(slug, visualId)
 				if (!found || found.visual.kind !== 'image') return { error: 'Not an image of this topic.', status: 404 }
-				if (visualsFail) return { error: 'Helm daemon is not reachable' }
+				if (fixture.imagesFail) return { error: 'Helm daemon is not reachable' }
 				try {
 					return { data: { type: 'png', bytes: await topicVisualFixtureBytes(found.visual) } }
 				} catch (error) {

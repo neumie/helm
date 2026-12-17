@@ -2,7 +2,7 @@
 // run against the real topic routes through the CLI's fetch seam, with real image files on disk.
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -72,6 +72,8 @@ async function withCli(
 		dir: string
 		file: (name: string, bytes: Buffer) => string
 		cli: (args: string[], files?: TopicImageFiles) => Promise<Run>
+		/** Answers some requests in the daemon's place (a visual the daemon fails or refuses after the question). */
+		intercept: (answer: ((url: string, body: string) => Response | null) | null) => void
 	}) => Promise<void>,
 ) {
 	const root = mkdtempSync(join(tmpdir(), 'helm-topic-visuals-cli-'))
@@ -88,6 +90,10 @@ async function withCli(
 			embedHosts: () => [],
 		}),
 	)
+	let answer: ((url: string, body: string) => Response | null) | null = null
+	const intercept = (next: typeof answer) => {
+		answer = next
+	}
 	const cli = async (args: string[], files?: TopicImageFiles): Promise<Run> => {
 		const out: string[] = []
 		const err: string[] = []
@@ -99,7 +105,8 @@ async function withCli(
 				err.push(line)
 			},
 			env: {},
-			fetch: ((input: string, init?: RequestInit) => app.request(input, init)) as typeof fetch,
+			fetch: ((input: string, init?: RequestInit) =>
+				answer?.(input, typeof init?.body === 'string' ? init.body : '') ?? app.request(input, init)) as typeof fetch,
 			...(files ? { files } : {}),
 		})
 		return { code, out: out.join('\n'), err: err.join('\n') }
@@ -112,7 +119,7 @@ async function withCli(
 	try {
 		const added = await cli(['add', 'udrzba', '--title', 'Údržba', '--area', 'JVS', '--by', 'dispatcher'])
 		assert.equal(added.code, 0, added.err)
-		await run({ db, dir, file, cli })
+		await run({ db, dir, file, cli, intercept })
 	} finally {
 		db.close()
 		rmSync(root, { recursive: true, force: true })
@@ -317,9 +324,21 @@ test('visuals, hide/--show, key replacement and detach', async () => {
 })
 
 test('ask --image/--embed: attached to the new question; a failed one leaves the question and says how to retry', async () => {
-	await withCli(async ({ cli, file }) => {
+	await withCli(async ({ cli, file, intercept }) => {
 		const good = file('a.png', png(4, 3))
-		const gif = file('b.gif', Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1'))
+		const flaky = file('b.png', png(2, 2, 7))
+		const refused = file('c.png', png(2, 2, 8))
+		const json = (status: number, error: string) =>
+			new Response(JSON.stringify({ error }), { status, headers: { 'content-type': 'application/json' } })
+		const b64 = (path: string) => Buffer.from(readFileSync(path)).toString('base64')
+		// After the question exists: one image fails on the way (503: may pass next time), one is refused (400).
+		intercept((url, body) =>
+			url.endsWith('/visuals') && body.includes(b64(flaky))
+				? json(503, 'Daemon busy')
+				: url.endsWith('/visuals') && body.includes(b64(refused))
+					? json(400, 'Refused for a reason that will not change')
+					: null,
+		)
 		let r = await cli([
 			'ask',
 			'udrzba',
@@ -331,14 +350,15 @@ test('ask --image/--embed: attached to the new question; a failed one leaves the
 			'--image-label',
 			'Varianta A',
 			'--image',
-			gif,
+			flaky,
+			'--image',
+			refused,
 			'--embed',
 			'http://localhost:6006/iframe.html?id=x&viewMode=story',
 			'--embed-label',
 			'Storybook',
-			'--embed',
-			'https://example.com/page',
 		])
+		intercept(null)
 		assert.equal(r.code, 1)
 		const qid = (await detail(cli)).questions[0]?.id as number
 		assert.match(
@@ -346,18 +366,16 @@ test('ask --image/--embed: attached to the new question; a failed one leaves the
 			new RegExp(`^Question Q${qid} open in udrzba \\(Signals #\\d+\\) with 1 link, 1 image, 1 live page\\.`),
 		)
 		assert.match(r.out, /Wait for the answer: helm events wait/)
+		const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 		assert.match(
 			r.err,
 			new RegExp(
-				`Image .*b\\.gif not attached: .*GIF file.*\\. Retry: helm topic attach udrzba ${gif.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')} --question Q${qid}`,
+				`Image .*b\\.png not attached: Daemon busy\\. Retry: helm topic attach udrzba ${literal(flaky)} --question Q${qid}`,
 			),
 		)
-		assert.match(
-			r.err,
-			new RegExp(
-				`Live page https://example\\.com/page not attached: Not an embeddable page.*Retry: helm topic attach udrzba https://example\\.com/page --question Q${qid}`,
-			),
-		)
+		// A refusal says why and offers no retry: it would be refused again.
+		assert.match(r.err, /Image .*c\.png not attached: Refused for a reason that will not change\.$/m)
+		assert.doesNotMatch(r.err, new RegExp(`Retry: .*${literal(refused)}`))
 
 		const topic = await detail(cli)
 		assert.equal(topic.questions.length, 1)
@@ -365,7 +383,7 @@ test('ask --image/--embed: attached to the new question; a failed one leaves the
 		assert.deepEqual(attached.map(v => v.label).sort(), ['Storybook', 'Varianta A'])
 
 		// --json: the question with the visuals that went.
-		r = await cli(['ask', 'udrzba', 'Druhá?', '--image', file('c.png', png(2, 2, 3)), '--json'])
+		r = await cli(['ask', 'udrzba', 'Druhá?', '--image', file('d.png', png(2, 2, 3)), '--json'])
 		assert.equal(r.code, 0, r.err)
 		const asked = JSON.parse(r.out) as TopicQuestion & { visuals: TopicVisual[] }
 		assert.equal(asked.visuals.length, 1)
@@ -374,6 +392,37 @@ test('ask --image/--embed: attached to the new question; a failed one leaves the
 			(await cli(['ask', 'udrzba', 'Třetí?', '--embed', 'http://localhost:6006/', '--embed-label', 'SB'])).out,
 			/^Question Q\d+ open in udrzba \(Signals #\d+\) with 1 live page\./,
 		)
+	})
+})
+
+test('ask --image/--embed: a file Helm would refuse or a page off the embed list stops it before the question exists', async () => {
+	await withCli(async ({ cli, file }) => {
+		const good = file('a.png', png(4, 3))
+		const gif = file('b.gif', Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1'))
+		const svg = file('c.png', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))
+		const cases: [string[], RegExp][] = [
+			[['--image', good, '--image', gif], /b\.gif: Topics keep PNG, JPEG and WebP images only; this is a GIF file/],
+			[['--image', svg], /c\.png: Topics keep PNG, JPEG and WebP images only; this is an SVG file/],
+			[
+				['--image', good, '--embed', 'https://example.com/page'],
+				/--embed https:\/\/example\.com\/page: not an embeddable page\. Topics embed pages on localhost, 127\.0\.0\.1, \[::1\] only .*--link/,
+			],
+		]
+		for (const [extra, error] of cases) {
+			const r = await cli(['ask', 'udrzba', 'X?', ...extra])
+			assert.equal(r.code, 1, `${extra.join(' ')}: ${r.out}`)
+			assert.match(r.err, error)
+		}
+		assert.equal((await detail(cli)).questions.length, 0, 'no question was asked')
+		assert.equal((await detail(cli)).visuals.length, 0)
+		// Attach checks the file the same way before uploading it.
+		const r = await cli(['attach', 'udrzba', gif])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /b\.gif: Topics keep PNG, JPEG and WebP images only/)
+		// The same file again: the visual already there, nothing doubled.
+		assert.equal((await cli(['attach', 'udrzba', good])).code, 0)
+		assert.equal((await cli(['attach', 'udrzba', good])).code, 0)
+		assert.equal((await detail(cli)).visuals.length, 1)
 	})
 })
 

@@ -170,6 +170,8 @@ interface VisualRow {
 	image_sha256: string | null
 	key: string
 	hidden_at: string | null
+	/** Who hid it by hand ('' = shown, or hidden because a key replaced it). */
+	hidden_by: string
 	replaced_by: number | null
 	added_by: string
 	created_at: string
@@ -384,6 +386,11 @@ export interface TopicVisualWrite {
 	replaced: number[]
 	/** Image files the caller may delete now (after the commit, best effort). */
 	orphans: TopicVisualImage[]
+	/**
+	 * The same visual was already shown (same question, key and image bytes or page URL): nothing was written and
+	 * `visual` is that one. A re-run `helm topic ask --image` or `attach` never doubles a visual.
+	 */
+	existing?: boolean
 }
 
 /** How a visual reads in a history line: `Image: label`, `Live page: label or URL`. */
@@ -1183,7 +1190,8 @@ export class TopicStore {
 	 * A key hides the topic's older shown visuals with that key (`replaced_by`). Refused (429) when the topic
 	 * would show more than `TOPIC_LIMITS.visuals`, or the question more than `TOPIC_LIMITS.questionVisuals`.
 	 * Hidden rows beyond `TOPIC_LIMITS.visualsKept` are deleted, oldest first; their unreferenced images come
-	 * back as `orphans`.
+	 * back as `orphans`. The same visual already shown (same question, key, and image bytes or page URL) is
+	 * returned as it is (`existing`), so a re-run command never doubles it. A question must be open (400).
 	 */
 	addVisual(
 		ref: string | number,
@@ -1222,7 +1230,22 @@ export class TopicStore {
 				const question = this.requireQuestion(input.question)
 				if (question.topic_id !== topic.id)
 					throw new TopicInvalidError(`Question ${questionIdLabel(input.question)} is not in ${topic.slug}`)
+				// Only an open question shows its visuals beside it; one that is answered or dropped is history.
+				if (question.state !== 'open')
+					throw new TopicInvalidError(
+						`Question ${questionIdLabel(input.question)} is ${question.state}; attach to the topic instead (leave out --question)`,
+					)
 			}
+			const same = this.db
+				.prepare(
+					`SELECT * FROM topic_visuals WHERE topic_id = ? AND question_id IS ? AND kind = ? AND key = ?
+					   AND hidden_at IS NULL AND ${input.kind === 'page' ? 'url = ?' : 'image_sha256 = ?'}
+					 ORDER BY id DESC LIMIT 1`,
+				)
+				.get(topic.id, input.question ?? null, input.kind, key, input.kind === 'page' ? url : image?.sha256) as
+				| VisualRow
+				| undefined
+			if (same) return { visual: toVisual(same, embedHosts), replaced: [], orphans: [], existing: true }
 			const replacing =
 				key === ''
 					? []
@@ -1297,7 +1320,10 @@ export class TopicStore {
 		})
 	}
 
-	/** Hide a visual or show it again (as Jakub, by hand). Showing a replaced one clears `replacedBy`. */
+	/**
+	 * Hide a visual or show it again. Showing a replaced one clears `replacedBy`. One Jakub hid (`hidden_by`) is shown
+	 * again only by Jakub (409 for anyone else).
+	 */
 	setVisualHidden(
 		ref: string | number,
 		visualId: number,
@@ -1312,6 +1338,9 @@ export class TopicStore {
 			const topic = this.requireRow(ref)
 			const row = this.requireVisualRow(topic.id, visualId)
 			if ((row.hidden_at !== null) === hidden) return toVisual(row, embedHosts)
+			// What Jakub hid stays hidden until he shows it again: an agent never undoes his choice.
+			if (!hidden && row.hidden_by === LIVE_EVENT_JAKUB && who !== LIVE_EVENT_JAKUB)
+				throw new TopicConflictError(`Jakub hid visual #${row.id}; only he shows it again`)
 			if (!hidden) {
 				const shown = (
 					this.db
@@ -1335,8 +1364,10 @@ export class TopicStore {
 				}
 			}
 			this.db
-				.prepare(`UPDATE topic_visuals SET hidden_at = ?${hidden ? '' : ', replaced_by = NULL'} WHERE id = ?`)
-				.run(hidden ? at : null, row.id)
+				.prepare(
+					`UPDATE topic_visuals SET hidden_at = ?, hidden_by = ?${hidden ? '' : ', replaced_by = NULL'} WHERE id = ?`,
+				)
+				.run(hidden ? at : null, hidden ? who : '', row.id)
 			const { what, title } = visualWords(row)
 			const question = row.question_id === null ? '' : ` (${questionIdLabel(row.question_id)})`
 			const text = `${hidden ? 'Hid' : 'Showed'} ${what}: ${title}${question}`
@@ -1352,7 +1383,10 @@ export class TopicStore {
 		})
 	}
 
-	/** Delete a visual. Its image comes back in `orphans` when no other row uses the same bytes. */
+	/**
+	 * Delete a visual. Its image comes back in `orphans` when no other row uses the same bytes. One Jakub hid is
+	 * removed only by Jakub (409 for anyone else).
+	 */
 	removeVisual(
 		ref: string | number,
 		visualId: number,
@@ -1364,6 +1398,8 @@ export class TopicStore {
 		return this.transaction(() => {
 			const topic = this.requireRow(ref)
 			const row = this.requireVisualRow(topic.id, visualId)
+			if (row.hidden_by === LIVE_EVENT_JAKUB && who !== LIVE_EVENT_JAKUB)
+				throw new TopicConflictError(`Jakub hid visual #${row.id}; only he removes it`)
 			this.db.prepare('DELETE FROM topic_visuals WHERE id = ?').run(row.id)
 			// Visuals it had replaced no longer name it.
 			this.db.prepare('UPDATE topic_visuals SET replaced_by = NULL WHERE replaced_by = ?').run(row.id)

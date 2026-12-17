@@ -1,5 +1,5 @@
-// A topic's visuals on the phone (docs/plans/topics/visuals.md §7, docs/remote/topics-v1.md; D47 phone variants in
-// topic-visuals-layout.ts): images agents attached, shown from `blob:` URLs the controller made from bytes the host
+// A topic's visuals on the phone (docs/plans/topics/visuals.md §7, docs/remote/topics-v1.md; §9 ruling 146: a
+// two-column thumbnail grid): images agents attached, shown from `blob:` URLs the controller made from bytes the host
 // checked (never a path, never Cache Storage), and live pages, which the phone only links (a page on the Mac's
 // loopback has no link: "Live page on the Mac"). A tap opens an image full screen in a native modal <dialog>
 // (swipe or arrows, Escape or Close). No history entry: Back still leaves the topic, as before.
@@ -9,7 +9,6 @@ import { Btn } from '../button.js'
 import { iconElement } from '../icons/Icon.js'
 import { ICONS } from '../icons/icons.js'
 import { GLYPH, IconBtn } from '../sidebar/ui.js'
-import type { RemoteTopicVisualsLayout } from './topic-visuals-layout.js'
 import { type TopicImage, topicVisualKey } from './topics-controller.js'
 
 const PREVIOUS = iconElement(ICONS.previous)
@@ -66,7 +65,7 @@ function Thumb({
 	slug: string
 	visual: RemoteImageVisual
 	images: Images
-	size: 'grid' | 'strip' | 'small'
+	size: 'grid' | 'small'
 	onOpen: (opener: HTMLElement) => void
 	onRetry: (key: string) => void
 }) {
@@ -129,19 +128,17 @@ function PageRows({ pages }: { pages: readonly RemoteTopicVisual[] }) {
 	)
 }
 
-/** The page's "Visuals" section: the topic's own images (grid or strip) and live pages. */
+/** The page's "Visuals" section: the topic's own images as a two-column grid, then its live pages as links. */
 export function RemoteTopicVisuals({
 	slug,
 	visuals,
 	images,
-	layout,
 	onOpen,
 	onRetry,
 }: {
 	slug: string
 	visuals: readonly RemoteTopicVisual[]
 	images: Images
-	layout: RemoteTopicVisualsLayout
 	onOpen: OpenVisual
 	onRetry: (key: string) => void
 }) {
@@ -149,22 +146,19 @@ export function RemoteTopicVisuals({
 	const shots = visuals.filter(isImage)
 	const pages = visuals.filter(visual => visual.kind === 'page')
 	return (
-		<section className="remote-topic-block remote-topic-visuals" aria-label="Visuals" data-layout={layout}>
+		<section className="remote-topic-block remote-topic-visuals" aria-label="Visuals">
 			<h3 className="remote-section-heading">
 				Visuals <span className="remote-topic-count">{visuals.length}</span>
 			</h3>
 			{shots.length > 0 && (
-				<ul
-					className={layout === 'strip' ? 'remote-topic-visual-strip' : 'remote-topic-visual-grid'}
-					aria-label="Images"
-				>
+				<ul className="remote-topic-visual-grid" aria-label="Images">
 					{shots.map((visual, index) => (
 						<li key={visual.id}>
 							<Thumb
 								slug={slug}
 								visual={visual}
 								images={images}
-								size={layout}
+								size="grid"
 								onOpen={opener => onOpen(shots, index, opener)}
 								onRetry={onRetry}
 							/>

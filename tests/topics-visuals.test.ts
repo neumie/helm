@@ -10,7 +10,7 @@ import { DB } from '../src/db/client.js'
 import { type TopicRouteDependencies, topicRoutes } from '../src/server/routes/topics.js'
 import { TOPIC_LIMITS, type TopicDetail, type TopicVisual, type TopicVisualImage } from '../src/topics/contract.js'
 import { renderTopicMirror } from '../src/topics/mirror.js'
-import { TopicLimitError, TopicNotFoundError } from '../src/topics/store.js'
+import { TopicConflictError, TopicInvalidError, TopicLimitError, TopicNotFoundError } from '../src/topics/store.js'
 import { reservedTopicSlug } from '../src/topics/topic-id.js'
 import { TopicVisualFiles, TopicVisualImageError, admitTopicImage } from '../src/topics/visual-files.js'
 
@@ -192,8 +192,12 @@ test(
 		assert.equal(db.topics.events(topicId).length, events)
 		const live = db.events.after(0, 100).filter(event => event.kind === 'topic.link')
 		assert.deepEqual(live.at(-1)?.detail, { visual: a.visual.id, kind: 'image', question: null, hidden: false })
+		// What Jakub hid stays hidden: no agent shows or removes it; he does.
+		assert.throws(() => db.topics.setVisualHidden('helm-ui', b.visual.id, false, 'dispatcher', T0), TopicConflictError)
+		assert.throws(() => db.topics.removeVisual('helm-ui', b.visual.id, 'dispatcher', T0), TopicConflictError)
+		assert.equal(db.topics.visual(topicId, b.visual.id)?.hiddenAt, T0.toISOString())
 		// Removing the last user of an image hands its file back.
-		const removed = db.topics.removeVisual('helm-ui', b.visual.id, 'dispatcher', T0)
+		const removed = db.topics.removeVisual('helm-ui', b.visual.id, 'Jakub', T0)
 		assert.equal(removed.orphans.length, 1)
 		assert.equal(removed.orphans[0]?.sha256, b.visual.image?.sha256)
 		assert.equal(db.topics.visual(topicId, b.visual.id), null)
@@ -207,7 +211,7 @@ test(
 		// Bytes another visual still uses stay.
 		const same = imageOf(files, 3)
 		const c = db.topics.addVisual('helm-ui', { kind: 'image', image: same }, T0)
-		db.topics.addVisual('helm-ui', { kind: 'image', image: same }, T0)
+		db.topics.addVisual('helm-ui', { kind: 'image', image: same, key: 'other' }, T0)
 		assert.deepEqual(db.topics.removeVisual('helm-ui', c.visual.id, undefined, T0).orphans, [])
 		assert.equal(db.topics.visualShaInUse(same.sha256), true)
 		assert.ok(db.topics.allVisualShas().has(same.sha256))
@@ -231,16 +235,16 @@ test(
 		)
 		const question = db.topics.ask('one', { text: 'Here?', for: 'jakub' }, T0)
 		for (let i = 0; i < TOPIC_LIMITS.questionVisuals; i++)
-			db.topics.addVisual('one', { kind: 'image', image, question: question.id }, T0)
+			db.topics.addVisual('one', { kind: 'image', image: imageOf(files, 10 + i), question: question.id }, T0)
 		assert.throws(
-			() => db.topics.addVisual('one', { kind: 'image', image, question: question.id }, T0),
+			() => db.topics.addVisual('one', { kind: 'image', image: imageOf(files, 40), question: question.id }, T0),
 			TopicLimitError,
 		)
 		for (let i = TOPIC_LIMITS.questionVisuals; i < TOPIC_LIMITS.visuals; i++)
 			db.topics.addVisual('one', { kind: 'image', image, key: `k${i}` }, T0)
 		assert.throws(() => db.topics.addVisual('one', { kind: 'image', image }, T0), TopicLimitError)
 		// Replacing one by its key still fits.
-		db.topics.addVisual('one', { kind: 'image', image, key: 'k20' }, T0)
+		db.topics.addVisual('one', { kind: 'image', image: imageOf(files, 50), key: 'k20' }, T0)
 		// Showing a hidden one again needs room too.
 		const topicId = db.topics.require('one').id
 		const replaced = db.topics.visuals(topicId, [], { all: true }).find(visual => visual.hiddenAt !== null)
@@ -283,8 +287,44 @@ test(
 		assert.match(line?.text ?? '', /Image: shot\.png/)
 		db.topics.setVisualHidden('one', first.visual.id, true, undefined, T0)
 		for (let i = 0; i < TOPIC_LIMITS.questionVisuals; i++)
-			db.topics.addVisual('one', { kind: 'image', image, question: question.id }, T0)
+			db.topics.addVisual('one', { kind: 'image', image: imageOf(files, 10 + i), question: question.id }, T0)
 		assert.throws(() => db.topics.setVisualHidden('one', first.visual.id, false, undefined, T0), TopicLimitError)
+	}),
+)
+
+test(
+	'store: the same visual attached again is the one already shown; only open questions take visuals',
+	withDb(({ db, files }) => {
+		db.topics.create({ slug: 'one', title: 'One' }, T0)
+		const topicId = db.topics.require('one').id
+		const question = db.topics.ask('one', { text: 'Which?', for: 'jakub' }, T0)
+		const image = imageOf(files, 1)
+		const first = db.topics.addVisual('one', { kind: 'image', image, question: question.id, label: 'A' }, T0)
+		assert.equal(first.existing, undefined)
+		const events = db.events.after(0, 1000).length
+		const history = db.topics.events(topicId).length
+		// A retried `ask --image` or `attach`: nothing new, no history line, no live event.
+		const again = db.topics.addVisual('one', { kind: 'image', image, question: question.id, label: 'A' }, T0)
+		assert.equal(again.existing, true)
+		assert.equal(again.visual.id, first.visual.id)
+		assert.deepEqual(again.replaced, [])
+		assert.equal(db.events.after(0, 1000).length, events)
+		assert.equal(db.topics.events(topicId).length, history)
+		const url = 'http://localhost:6006/?path=/story/x'
+		const page = db.topics.addVisual('one', { kind: 'page', url }, T0)
+		assert.equal(db.topics.addVisual('one', { kind: 'page', url }, T0).visual.id, page.visual.id)
+		// The same bytes on the topic itself, or another page, are new visuals.
+		assert.notEqual(db.topics.addVisual('one', { kind: 'image', image }, T0).visual.id, first.visual.id)
+		assert.notEqual(db.topics.addVisual('one', { kind: 'page', url: `${url}y` }, T0).visual.id, page.visual.id)
+		// A hidden one is not "already shown": attaching it again shows a new one.
+		db.topics.setVisualHidden('one', page.visual.id, true, 'Jakub', T0)
+		assert.notEqual(db.topics.addVisual('one', { kind: 'page', url }, T0).visual.id, page.visual.id)
+		// Answered or dropped questions take no visuals.
+		db.topics.answer(question.id, 'A', 'Jakub', T0)
+		assert.throws(
+			() => db.topics.addVisual('one', { kind: 'image', image: imageOf(files, 2), question: question.id }, T0),
+			(error: unknown) => error instanceof TopicInvalidError && /is answered/.test((error as Error).message),
+		)
 	}),
 )
 
@@ -421,6 +461,17 @@ test('routes: image round trip with hardened headers; detail and list carry visu
 		assert.equal(image.headers.get('content-disposition'), 'inline')
 		assert.equal(image.headers.get('content-security-policy'), "default-src 'none'; sandbox")
 		assert.equal(image.headers.get('cache-control'), 'private, max-age=86400')
+		assert.equal(image.headers.get('cross-origin-resource-policy'), 'same-origin')
+		// The same image sent again (a retried ask): the visual already shown, 200, no new row, no change event.
+		const again = await post(app, '/helm-ui/visuals', {
+			kind: 'image',
+			dataBase64: bytes.toString('base64'),
+			question: question.id,
+			by: 'dispatcher',
+		})
+		assert.equal(again.status, 200)
+		assert.equal((await data<TopicVisual>(again)).id, visual.id)
+		assert.deepEqual(changed, ['helm-ui'])
 		// By its readable id too; another topic's visual id is not found.
 		db.topics.create({ slug: 'other', title: 'Other' }, T0)
 		assert.equal((await app.request(`/api/topics/other/visuals/${visual.id}/image`)).status, 404)
@@ -449,7 +500,18 @@ test('routes: image round trip with hardened headers; detail and list carry visu
 		)
 		const all = await data<TopicVisual[]>(await app.request('/api/topics/helm-ui/visuals'))
 		assert.equal(all.length, 2)
-		const del = await app.request(`/api/topics/helm-ui/visuals/${visual.id}?by=dispatcher`, { method: 'DELETE' })
+		// Jakub hid it: an agent can neither show it again nor remove it.
+		const show = await post(app, `/helm-ui/visuals/${visual.id}/hidden`, { hidden: false, by: 'dispatcher' })
+		assert.equal(show.status, 409)
+		assert.match(((await show.json()) as { error: string }).error, /only he shows it again/)
+		const agentDelete = await app.request(`/api/topics/helm-ui/visuals/${visual.id}?by=dispatcher`, {
+			method: 'DELETE',
+		})
+		assert.equal(agentDelete.status, 409)
+		const del = await app.request(`/api/topics/helm-ui/visuals/${visual.id}`, {
+			method: 'DELETE',
+			headers: { [JAKUB]: '1' },
+		})
 		assert.equal(del.status, 200)
 		assert.deepEqual(readdirSync(join(root, 'topic-visuals')), [])
 		assert.equal((await app.request(`/api/topics/helm-ui/visuals/${visual.id}`, { method: 'DELETE' })).status, 404)
@@ -516,11 +578,69 @@ test('routes: embed policy lists built-in and Settings hosts, and is not a topic
 		const res = await app.request('/api/topics/embed-policy')
 		assert.equal(res.status, 200)
 		assert.deepEqual(await data<{ hosts: string[] }>(res), {
-			hosts: ['localhost', '127.0.0.1', '[::1]', '*.ts.net', 'storybook.example.com'],
+			hosts: ['localhost', '127.0.0.1', '[::1]', 'storybook.example.com'],
 		})
 		const create = await post(app, '', { slug: 'embed-policy', title: 'X' })
 		assert.equal(create.status, 400)
 	})
+})
+
+test('routes: big images decode in linear time (no regular-expression backtracking on the base64)', async () => {
+	await withApp(async ({ db, app }) => {
+		db.topics.create({ slug: 'helm-ui', title: 'Helm UI' }, T0)
+		// A real PNG padded with an ignored chunk to ~4 MB and to just under the 10 MB cap.
+		const padded = (size: number) => {
+			const head = png(8, 8, 3)
+			const iend = head.subarray(head.length - 12)
+			const body = head.subarray(0, head.length - 12)
+			const data = Buffer.alloc(size - head.length - 12)
+			const length = Buffer.alloc(4)
+			length.writeUInt32BE(data.length)
+			const typed = Buffer.concat([Buffer.from('tEXt', 'ascii'), data])
+			const crc = Buffer.alloc(4)
+			crc.writeUInt32BE(crc32(typed))
+			return Buffer.concat([body, length, typed, crc, iend])
+		}
+		for (const size of [4 * 1024 * 1024, TOPIC_LIMITS.imageBytes - 64 * 1024]) {
+			const bytes = padded(size)
+			assert.equal(bytes.length, size)
+			const started = Date.now()
+			const res = await post(app, '/helm-ui/visuals', {
+				kind: 'image',
+				dataBase64: bytes.toString('base64'),
+				key: `big-${size}`,
+			})
+			assert.equal(res.status, 201, String(size))
+			assert.equal((await data<TopicVisual>(res)).image?.bytes, size)
+			assert.ok(Date.now() - started < 5_000, `decoded ${size} bytes in ${Date.now() - started} ms`)
+		}
+	})
+})
+
+test("routes: the daemon's own port is never a live page", async () => {
+	await withApp(
+		async ({ db, app }) => {
+			db.topics.create({ slug: 'helm-ui', title: 'Helm UI' }, T0)
+			for (const url of ['http://localhost:7474/api/items', 'http://127.0.0.1:7474/', 'http://[::1]:7474/'])
+				assert.equal((await post(app, '/helm-ui/visuals', { kind: 'page', url })).status, 400, url)
+			const refused = await post(app, '/helm-ui/visuals', { kind: 'page', url: 'http://localhost:7474/' })
+			assert.match(((await refused.json()) as { error: string }).error, /daemon port \(7474\)/)
+			assert.equal((await post(app, '/helm-ui/visuals', { kind: 'page', url: 'http://localhost:6006/' })).status, 201)
+			// A row stored before (or by another writer) is served as not embeddable, everywhere it is read.
+			db.topics.addVisual('helm-ui', { kind: 'page', url: 'http://localhost:7474/x' }, T0, ['localhost'])
+			const listed = await data<TopicVisual[]>(await app.request('/api/topics/helm-ui/visuals'))
+			assert.deepEqual(
+				listed.map(visual => [visual.url, visual.embeddable]),
+				[
+					['http://localhost:7474/x', false],
+					['http://localhost:6006/', true],
+				],
+			)
+			const detail = await data<TopicDetail>(await app.request('/api/topics/helm-ui'))
+			assert.equal(detail.visuals.find(visual => visual.url === 'http://localhost:7474/x')?.embeddable, false)
+		},
+		{ daemonPort: 7474 },
+	)
 })
 
 test('routes: the phone reads shown images of the exact topic with its capability only', async () => {

@@ -70,8 +70,8 @@ const topicsSchema = z
 		 */
 		okenaWebUrl: z.string().default(''),
 		/**
-		 * Hosts whose pages a topic may embed besides the built-in ones (localhost, 127.0.0.1, [::1], *.ts.net):
-		 * one per line, `host` or `*.domain` (src/topics/embed-policy.ts). Anything else is linked, not embedded.
+		 * Hosts whose pages a topic may embed besides the built-in ones (localhost, 127.0.0.1, [::1], and this Mac's
+		 * own tailnet `*.<tailnet>.ts.net` read from Tailscale): one per line, `host` or `*.domain` (src/topics/embed-policy.ts). Anything else is linked, not embedded.
 		 */
 		embedHosts: z.string().default(''),
 	})

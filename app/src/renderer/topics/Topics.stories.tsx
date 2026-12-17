@@ -87,10 +87,10 @@ export const BriefMeOff: Story = { args: { topics: { start: 'topics', dispatcher
 export const Search: Story = { args: { topics: { start: 'topics', query: 'faktur' } } }
 
 /**
- * Visuals (D47 open, the default layout until the pick): what agents attached to Údržba. A "Visuals" section
- * after For you: the newest live page inline (this Storybook, clickable), other pages as rows with Show live,
- * images as a thumbnail grid (a click opens the lightbox), the first question's visuals under its text, and
- * hidden or replaced ones under "N hidden".
+ * Visuals (§9 ruling 146): what agents attached to Údržba. The first question's visuals sit beside it (two
+ * screenshots and a small live preview of this Storybook, which a click expands); the topic's own follow For you
+ * as a compact list (thumbnails, live pages that open expanded, a page off the embed list), hidden or replaced
+ * ones under "N hidden".
  */
 export const Visuals: Story = { args: { topics: { start: 'topics', open: 'udrzba', visuals: true } } }
 
