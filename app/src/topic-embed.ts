@@ -15,7 +15,7 @@
 // Electron is injected (main.ts passes the window's webContents and `session.fromPartition`; only Electron's types
 // are imported), so the decisions are plain functions the tests call without Electron.
 
-import type { Session, WebContents } from 'electron'
+import type { Session, WebContents, WebFrameMain } from 'electron'
 import { isLocalNetworkHost, reachesThisMac } from '../../src/topics/embed-policy'
 import { parseExternalHttpUrl } from './external-url'
 import { TOPIC_EMBED_PARTITION } from './shared'
@@ -110,6 +110,12 @@ export interface EmbedRequestDetails {
 	 * frame request carries the page it leaves.
 	 */
 	pageUrl?: string
+	/**
+	 * The URL of the frame the request comes from, when Electron reports it. A frame inside the page (another
+	 * allowlisted host) is judged on its own origin as well as the page's, so a remote frame in a local page never
+	 * borrows the local page's access.
+	 */
+	framePageUrl?: string
 }
 
 export interface EmbedRequestDecision {
@@ -157,8 +163,14 @@ export function embedRequestDecision(details: EmbedRequestDetails, context: Embe
 		} catch {}
 		if (!allowed) return { cancel: true, reason: 'frame-host' }
 	}
-	if (network !== null && url.protocol !== 'blob:' && entersLocalNetwork(network, details))
-		return { cancel: true, reason: 'local-network' }
+	if (network !== null && url.protocol !== 'blob:') {
+		const frame = httpPage(details.framePageUrl)
+		if (
+			entersLocalNetwork(network, details.pageUrl, details.resourceType) ||
+			(frame !== null && entersLocalNetwork(network, frame.href, details.resourceType))
+		)
+			return { cancel: true, reason: 'local-network' }
+	}
 	return { cancel: false }
 }
 
@@ -179,12 +191,12 @@ function httpPage(pageUrl: string | undefined): URL | null {
  * CORS on WebSockets). The page's own host always passes. A request whose page is unknown passes only as a frame
  * (the first load; the allowlist decided it); anything else from an unknown page to a local host is refused.
  */
-function entersLocalNetwork(target: URL, details: EmbedRequestDetails): boolean {
+function entersLocalNetwork(target: URL, pageUrl: string | undefined, resourceType: string | undefined): boolean {
 	const host = target.hostname.toLowerCase()
 	const toMac = reachesThisMac(host)
 	if (!toMac && !isLocalNetworkHost(host)) return false
-	const page = httpPage(details.pageUrl)
-	if (page === null) return !FRAME_TYPES.has(details.resourceType ?? '')
+	const page = httpPage(pageUrl)
+	if (page === null) return !FRAME_TYPES.has(resourceType ?? '')
 	const pageHost = page.hostname.toLowerCase()
 	const socket = target.protocol === 'ws:' || target.protocol === 'wss:'
 	if (socket && toMac) return !(pageHost === host && effectivePort(page) === effectivePort(target))
@@ -306,7 +318,10 @@ export function configureTopicEmbedSession(session: Session, context: EmbedReque
 	session.webRequest.onBeforeRequest((details, callback) => {
 		let decision: EmbedRequestDecision
 		try {
-			decision = embedRequestDecision({ ...details, pageUrl: requestPageUrl(details) }, context)
+			decision = embedRequestDecision(
+				{ ...details, pageUrl: requestPageUrl(details), framePageUrl: requestFrameUrl(details) },
+				context,
+			)
 		} catch {
 			decision = { cancel: true }
 		}
@@ -330,6 +345,16 @@ function requestPageUrl(details: { webContents?: WebContents }): string {
 	try {
 		const contents = details.webContents
 		return contents && !contents.isDestroyed() ? contents.getURL() : ''
+	} catch {
+		return ''
+	}
+}
+
+/** The URL of the frame a request comes from ('' when Electron does not say or the frame is gone). */
+function requestFrameUrl(details: { frame?: WebFrameMain | null }): string {
+	try {
+		const frame = details.frame
+		return frame && !frame.isDestroyed() ? frame.url : ''
 	} catch {
 		return ''
 	}

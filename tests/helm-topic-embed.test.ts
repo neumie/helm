@@ -165,6 +165,30 @@ test('the embed session lets through web schemes only, never the daemon port, ne
 	)
 })
 
+test('a frame inside a page is judged on its own origin too: a remote frame in a local page gets no local access', () => {
+	const decide = (url: string, framePageUrl: string, resourceType = 'xhr') =>
+		embedRequestDecision({ url, resourceType, pageUrl: 'http://localhost:6006/', framePageUrl }, context)
+	assert.equal(decide('http://127.0.0.1:3456/v1/messages', 'https://storybook.example.com/').reason, 'local-network')
+	assert.equal(decide('http://10.0.0.1/', 'https://storybook.example.com/').reason, 'local-network')
+	assert.equal(decide('https://cdn.example.com/x.js', 'https://storybook.example.com/').cancel, false)
+	// A frame on this Mac keeps the page's access; a frame with no http origin adds nothing.
+	assert.equal(decide('http://127.0.0.1:5173/x', 'http://localhost:6006/iframe.html').cancel, false)
+	assert.equal(decide('http://127.0.0.1:5173/x', 'about:blank').cancel, false)
+	// The page's own rule still applies to a local frame in a remote page.
+	assert.equal(
+		embedRequestDecision(
+			{
+				url: 'http://127.0.0.1:5173/x',
+				resourceType: 'xhr',
+				pageUrl: 'https://storybook.example.com/',
+				framePageUrl: 'http://localhost:6006/',
+			},
+			context,
+		).reason,
+		'local-network',
+	)
+})
+
 test('a page never carries requests into this Mac or its local network unless it is there itself', () => {
 	const decide = (url: string, pageUrl: string, resourceType = 'xhr') =>
 		embedRequestDecision({ url, resourceType, pageUrl }, context)
