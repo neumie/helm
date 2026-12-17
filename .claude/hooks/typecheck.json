@@ -1,0 +1,53 @@
+{
+	"$comment": "Projects for stop-typecheck.mjs. A project runs when a changed file is in its program (tsbuildinfo), matches `roots` (new files its include picks up) or `configs`. The full gate before merging stays `npm run typecheck:all`.",
+	"projects": [
+		{
+			"name": "daemon",
+			"tsconfig": "tsconfig.json",
+			"roots": ["^src/.*\\.(ts|tsx|mts|cts)$"],
+			"configs": ["^tsconfig\\.json$", "^package\\.json$"]
+		},
+		{
+			"name": "helm-ui",
+			"tsconfig": "packages/helm-ui/tsconfig.json",
+			"roots": ["^packages/helm-ui/.*\\.ts$"],
+			"configs": ["^packages/helm-ui/(tsconfig|package)\\.json$"]
+		},
+		{
+			"name": "contracts",
+			"tsconfig": "tests/contracts/tsconfig.json",
+			"roots": ["^tests/contracts/.*\\.ts$"],
+			"configs": ["^tests/contracts/tsconfig\\.json$"]
+		},
+		{
+			"name": "app",
+			"tsconfig": "app/tsconfig.json",
+			"roots": ["^app/src/(?!renderer/(?:proposals|open-prototype)/)(?:.(?!\\.stories\\.tsx$))*\\.tsx?$"],
+			"configs": ["^app/tsconfig\\.json$", "^app/package\\.json$"],
+			"prepare": [
+				{
+					"ifMissing": "app/src/renderer/document-review/canvas-runtime.generated.ts",
+					"run": ["node", "app/scripts/build-document-canvas.mjs"]
+				}
+			]
+		},
+		{
+			"name": "storybook",
+			"tsconfig": "app/.storybook/tsconfig.json",
+			"roots": ["^app/\\.storybook/[^/]+\\.ts$", "^app/src/renderer/.*\\.stories\\.tsx$"],
+			"configs": ["^app/\\.storybook/tsconfig\\.json$", "^app/tsconfig\\.json$", "^app/package\\.json$"],
+			"prepare": [
+				{
+					"ifMissing": "app/src/renderer/document-review/canvas-runtime.generated.ts",
+					"run": ["node", "app/scripts/build-document-canvas.mjs"]
+				}
+			]
+		},
+		{
+			"name": "extension",
+			"tsconfig": "extension/tsconfig.json",
+			"roots": ["^extension/src/.*\\.(ts|tsx)$"],
+			"configs": ["^extension/(tsconfig|package)\\.json$"]
+		}
+	]
+}
