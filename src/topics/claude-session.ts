@@ -190,6 +190,11 @@ export interface ClaudeTerminalReader {
 	lastMessage(terminalId: string): Promise<string | null>
 	/** The interactive Claude session running in this Okena terminal now (id compared case-insensitively). */
 	session(terminalId: string): Promise<ClaudeSessionFile | null>
+	/**
+	 * The Okena terminal running this Claude session now (an agent moved with `claude --resume <id>` keeps its
+	 * session id), the one updated last when several claim it; null when no terminal Helm can see runs it.
+	 */
+	terminalOf(sessionId: string): Promise<string | null>
 	/** The Claude config dirs it reads. */
 	readonly roots: readonly string[]
 }
@@ -224,9 +229,18 @@ export function createClaudeTerminalReader(
 		for (const [terminal, session] of sessions) if (terminal.toLowerCase() === wanted) return session
 		return null
 	}
+	const terminalOf = async (sessionId: string): Promise<string | null> => {
+		let best: { terminal: string; updatedAt: number } | null = null
+		for (const [terminal, session] of await map()) {
+			if (session.sessionId !== sessionId) continue
+			if (!best || session.updatedAt > best.updatedAt) best = { terminal, updatedAt: session.updatedAt }
+		}
+		return best?.terminal ?? null
+	}
 	return {
 		roots,
 		session: sessionOf,
+		terminalOf,
 		async lastMessage(terminalId) {
 			const session = (await map()).get(terminalId)
 			if (!session) return null

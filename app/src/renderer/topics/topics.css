@@ -790,13 +790,22 @@
 	gap: 8px;
 }
 
+/* Focus lands on the row itself after a confirmed close (TopicStatusActions): a place to continue from,
+   not a control, so it draws no ring. */
+.topic-status-actions:focus {
+	outline: none;
+}
+
 .topic-status-problem {
 	color: var(--danger);
 }
 
 /* Snooze (§9 ruling 138): the Pause menu's trigger is the same quiet small button; Pick a date… shows a date
    field with Snooze / Cancel beside the actions. */
-.topic-snooze-pick {
+/* Closing with open questions (§9 ruling 146): "Close and drop N open questions" and Cancel beside the
+   actions, like the snooze date field. */
+.topic-snooze-pick,
+.topic-close-confirm {
 	display: inline-flex;
 	align-items: center;
 	gap: 8px;

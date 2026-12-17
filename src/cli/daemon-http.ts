@@ -44,6 +44,8 @@ export class DaemonHttpError extends Error {
 	constructor(
 		readonly status: number,
 		message: string,
+		/** The daemon's whole error envelope (extra fields a route adds to its refusal), when it sent JSON. */
+		readonly body?: unknown,
 	) {
 		super(message)
 		this.name = 'DaemonHttpError'
@@ -87,6 +89,7 @@ export async function requestDaemon<T>(
 		throw new DaemonHttpError(
 			res.status,
 			typeof json.error === 'string' ? json.error : `Request failed: HTTP ${res.status}`,
+			json,
 		)
 	return json.data as T
 }

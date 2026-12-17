@@ -50,7 +50,10 @@ the topic (`helm topic show`) and the closed Signals ask.
     Pause / Resume / Reopen from the phone, written as `Jakub` (history line + `topic.status` live
     event). `from` is the status the phone showed: the store refuses with 409 when the topic is in
     another status now (`expectStatus`, the same compare-and-set Helm's desktop sends). Reopening is
-    refused (409) past the open-topic limit.
+    refused (409) past the open-topic limit. A close of a topic with open questions must carry `dropOpen`
+    (protocol 78: the ids of the open questions the phone shows, at most 100); they are dropped with the
+    close (`topic closed`, their Signals asks closed by Jakub). Any other open question, or no `dropOpen`,
+    is refused with 409 (`stale` on the phone).
   - `POST /api/topics/remote/:slug/write {text, as}` (strict; protocol 75; §9 ruling 143) → `{topic}`:
     Jakub's own field on the topic page. `as: 'note'` records a history note (live event `topic.note`),
     `as: 'decision'` a decision (`topic.decision`), both with writer `Jakub`. Text the store would cut
@@ -103,7 +106,7 @@ the topic (`helm topic show`) and the closed Signals ask.
   - `GET /v1/topics` → `RemoteTopicsResponse`.
   - `GET /v1/topics/:slug` → `RemoteTopicResponse`.
   - `POST /v1/topics/:slug/questions/:id/answer {text, hostEpoch}` → `RemoteTopicResponse`.
-  - `POST /v1/topics/:slug/status {status, from, hostEpoch}` → `RemoteTopicResponse` (grant
+  - `POST /v1/topics/:slug/status {status, from, hostEpoch, dropOpen?}` → `RemoteTopicResponse` (grant
     `answer`, same guards and error mapping as the answer; `stale` = the topic moved meanwhile).
   - `POST /v1/topics/:slug/write {text, as, hostEpoch}` → `RemoteTopicResponse` (grant `answer`, same
     guards and error mapping; the line and character rules are checked before the daemon).
@@ -120,7 +123,7 @@ Design: design-system §3.31 (Helm Remote) and §9 ruling 127 (D29 phone B). Cod
 - **Reads.** `RemoteTopicsController` reads the list once to learn whether the host has Topics, then every 5 s only while the destination is shown and the page is visible. Reads never overlap and are fenced by a generation. An open topic's page is read when it opens and again when the list's `updatedAt` or `observedAt` moves. 401/403 end access; a failed read keeps the last list with a stale note.
 - **Tiles.** One filled tile per topic, grouped by area (Other last): title, whose move, next step, counts, age. A topic waiting on others (turn `others`) closes its own area under a dim `Waiting on others` label (design §3.31, §9 ruling 142) and says on whom on its tile; the wire is unchanged (the browser reads `turn` and `turnText`).
 - **Topic page.** A pushed page with Back that owns one history entry (browser Back and Escape close it and return focus to the tile); from 800px the tiles stay as a 320px column beside it. Overview: state, Next / Waiting on, For you (with Answer, each question's references under it as new-tab links), References (its own section after For you, design §9 ruling 132), Waiting on others, Live (pull requests; a worktree whose agent waits for Jakub shows that agent's last message as Markdown and Open Okena, or `The agent is waiting for you: open its terminal.`), Decisions. Topic text (state, Next, questions, answers, decisions, history) is Markdown through the shared safe renderer: no raw HTML or images, links only credential-free http(s) and plain `mailto:`, opened as new-tab anchors with `noopener noreferrer`; a long state folds to eight lines with Show all (design §3.31 Text, §9 ruling 129). The wire is unchanged: the host still sends the text as written (line breaks kept), the browser renders it. History: hidden on load behind one quiet 44px `› History N` row closing the page (design §3.31, §9 ruling 141), then the desktop's filters, grouped by day.
-- **Status.** Close topic / Pause / Resume / Reopen under the whose-move line (design §3.31 Status actions, §9 ruling 134): one change per topic at a time, sent with the status on screen; a refusal says `Not changed …`, an unreadable response `Not confirmed …` (never sent again; OK clears it and re-reads). Closed topics fold under `N closed` after the areas (§9 ruling 135). Read-only devices get no actions.
+- **Status.** Close topic / Pause / Resume / Reopen under the whose-move line (design §3.31 Status actions, §9 ruling 134; closing with open questions asks first, §9 ruling 146): one change per topic at a time, sent with the status on screen; a refusal says `Not changed …`, an unreadable response `Not confirmed …` (never sent again; OK clears it and re-reads). Closed topics fold under `N closed` after the areas (§9 ruling 135). Read-only devices get no actions.
 - **What should happen** (design §3.31, §9 ruling 143). Under Next / Waiting on, Jakub's own field: Send records his note, Save as decision his decision. One write per topic at a time, admitted synchronously; text the daemon would cut is refused with the reason before sending; the draft stays in the controller per topic until the text that went is recorded (an edit made while sending stays). A not-confirmed write shows `Not confirmed …` and is never sent again by itself; `Checked` clears it and re-reads the topic. Read-only devices get no field.
 - **Answers.** Admitted synchronously, one per question; empty or over `TOPIC_LIMITS.answer` is refused before sending. Stale refusals re-read the page. An unknown outcome shows `Not confirmed` and is never sent again by itself; once Jakub has checked, `Answer again` clears it and re-reads the topic. Read-only devices get no Answer.
 - **Proof.** `tests/remote-topics-controller.test.ts`, `app/browser-tests/remote-topics.spec.ts` over the fixture host `topics-fixture.ts`, stories **Views / Helm Remote / Topics**. Fixture proof, not a physical phone.

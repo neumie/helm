@@ -25,7 +25,9 @@ import {
 	type TopicFindResult,
 	type TopicLink,
 	type TopicLive,
+	type TopicOpenQuestionsRefusal,
 	type TopicSummary,
+	type TopicUpdate,
 	type TopicsSnapshot,
 	toTopicSummary,
 	topicAnswerSchema,
@@ -45,6 +47,7 @@ import {
 	TopicInvalidError,
 	TopicLimitError,
 	TopicNotFoundError,
+	TopicOpenQuestionsError,
 	type TopicStore,
 } from '../../topics/store.js'
 import { reservedTopicSlug } from '../../topics/topic-id.js'
@@ -142,9 +145,26 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		if (err instanceof TopicNotFoundError) return c.json({ error: err.message }, 404)
 		if (err instanceof TopicInvalidError) return c.json({ error: err.message }, 400)
 		if (err instanceof TopicLimitError) return c.json({ error: err.message }, 429)
+		if (err instanceof TopicOpenQuestionsError) {
+			const refusal: TopicOpenQuestionsRefusal = {
+				error: err.message,
+				code: 'open_questions',
+				openQuestions: err.openQuestions,
+			}
+			return c.json(refusal, 409)
+		}
 		if (err instanceof TopicConflictError) return c.json({ error: err.message }, 409)
 		throw err
 	}
+
+	// A topic update; a close that drops its open questions (`dropOpen`) closes their Signals asks in the same
+	// transaction, so a question never stays dropped with its ask still waiting (or the other way round).
+	const close = (ref: string | number, input: TopicUpdate, at: Date, closer: 'jakub' | 'agent'): Topic =>
+		store().transaction(() => {
+			const { topic, dropped } = store().updateTopic(ref, input, at)
+			for (const question of dropped) closeQuestionAsk(db, question, at, closer)
+			return topic
+		})
 
 	const changed = (slug: string) => {
 		try {
@@ -274,15 +294,17 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		if (!topic) return c.json({ error: 'Topic not found' }, 404)
 		try {
 			const at = now()
-			const updated = store().update(
+			const updated = close(
 				topic.id,
 				{
 					status: parsed.data.status,
 					expectStatus: parsed.data.from,
 					...(parsed.data.until === undefined ? {} : { until: parsed.data.until }),
+					...(parsed.data.dropOpen === undefined ? {} : { dropOpen: parsed.data.dropOpen }),
 					by: 'Jakub',
 				},
 				at,
+				'jakub',
 			)
 			changed(updated.slug)
 			const projected = remoteDetail(updated, at)
@@ -343,7 +365,12 @@ export function topicRoutes(db: DB, deps?: TopicRouteDependencies): Hono {
 		const parsed = await parseBody(c, topicUpdateSchema)
 		if ('error' in parsed) return parsed.error
 		try {
-			const topic = store().update(c.req.param('ref'), { ...parsed.data, by: writer(c, parsed.data.by) }, now())
+			const topic = close(
+				c.req.param('ref'),
+				{ ...parsed.data, by: writer(c, parsed.data.by) },
+				now(),
+				isJakub(c) ? 'jakub' : 'agent',
+			)
 			changed(topic.slug)
 			return c.json({ data: detail(topic) })
 		} catch (err) {

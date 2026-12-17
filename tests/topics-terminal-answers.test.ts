@@ -433,7 +433,7 @@ test(
 		assert.equal(db.topics.question(question.id)?.resolvedAt, at(5).toISOString())
 
 		const other = askBound(db, 'Jiné?', at(0), TERM, 'hotove')
-		db.topics.update('hotove', { status: 'done' }, at(1))
+		db.topics.update('hotove', { status: 'done', dropOpen: [other.id] }, at(1))
 		assert.ok(!db.topics.openTerminalQuestions().some(q => q.id === other.id))
 	}),
 )

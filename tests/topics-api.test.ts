@@ -451,3 +451,92 @@ test('snoozeUntil: tomorrow, days, weeks and dates at 8:00 local; ISO as is; non
 	assert.throws(() => snoozeUntil('2026-02-31', now))
 	assert.throws(() => snoozeUntil('later', now))
 })
+
+test('closing a topic with open questions: refused with their ids; --drop-open drops them and their Signals asks', async () => {
+	await withApp(async ({ cli, db, app }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'dispatcher'])
+		await cli(['ask', 'udrzba', 'Žlutá?', '--by', 'dispatcher'])
+		await cli(['ask', 'udrzba', 'Pro jiné?', '--for', 'others', '--by', 'dispatcher'])
+		const askKey = `agent:${topicQuestionAskKey('udrzba', 1)}`
+		assert.equal(db.signals.getByThreadKey(askKey)?.state, 'new')
+
+		// Refused: nothing changes, the message names the questions and the way out.
+		let r = await cli(['set', 'udrzba', '--status', 'done'])
+		assert.equal(r.code, 1)
+		assert.match(r.err, /has 2 open questions: Q1, Q2/)
+		assert.match(r.err, /--status done --drop-open/)
+		assert.equal(db.topics.require('udrzba').status, 'active')
+		const refused = await app.request('/api/topics/udrzba', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify({ status: 'done' }),
+		})
+		assert.equal(refused.status, 409)
+		assert.deepEqual(await refused.json(), {
+			error:
+				'Topic udrzba (T·1) has 2 open questions: Q1, Q2. Answer or drop them first, or close it and drop them too.',
+			code: 'open_questions',
+			openQuestions: [1, 2],
+		})
+
+		// Usage errors.
+		r = await cli(['set', 'udrzba', '--drop-open'])
+		assert.notEqual(r.code, 0)
+		assert.match(r.err, /--drop-open goes with --status done/)
+		r = await cli(['set', 'udrzba', '--status', 'done', '--reason', 'x'])
+		assert.match(r.err, /--reason goes with --drop-open/)
+
+		// A list that misses a question (asked meanwhile) refuses too.
+		const stale = await app.request('/api/topics/udrzba', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', [JAKUB]: '1' },
+			body: JSON.stringify({ status: 'done', expectStatus: 'active', dropOpen: [1] }),
+		})
+		assert.equal(stale.status, 409)
+		assert.match(((await stale.json()) as { error: string }).error, /not only the ones to drop: Q2 is new/)
+		assert.equal(db.topics.question(1)?.state, 'open')
+
+		r = await cli(['set', 'udrzba', '--status', 'done', '--drop-open', '--reason', 'vyřešeno jinak'])
+		assert.equal(r.code, 0, r.err)
+		assert.match(r.out, /Dropped Q1, Q2\./)
+		assert.equal(db.topics.require('udrzba').status, 'done')
+		for (const id of [1, 2]) {
+			assert.equal(db.topics.question(id)?.state, 'dropped')
+			assert.equal(db.topics.question(id)?.answer, 'vyřešeno jinak')
+		}
+		const ask = db.signals.getByThreadKey(askKey)
+		assert.equal(ask?.state, 'done')
+		assert.equal(ask?.closedBy, 'agent')
+		const kinds = db.events.after(0).map(event => event.kind)
+		assert.ok(kinds.indexOf('topic.drop') < kinds.indexOf('topic.status'), 'drops come before the close')
+	})
+})
+
+test('closing from Helm drops exactly the open questions the page showed (as Jakub); a done topic closes clean', async () => {
+	await withApp(async ({ cli, db, app }) => {
+		await cli(['add', 'udrzba', '--title', 'Údržba', '--by', 'dispatcher'])
+		await cli(['ask', 'udrzba', 'Žlutá?', '--by', 'dispatcher'])
+		const res = await app.request('/api/topics/udrzba', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json', [JAKUB]: '1' },
+			body: JSON.stringify({ status: 'done', expectStatus: 'active', dropOpen: [1] }),
+		})
+		assert.equal(res.status, 200)
+		const question = db.topics.question(1)
+		assert.equal(question?.state, 'dropped')
+		assert.equal(question?.answer, 'topic closed')
+		assert.equal(question?.resolvedBy, 'Jakub')
+		const ask = db.signals.getByThreadKey(`agent:${topicQuestionAskKey('udrzba', 1)}`)
+		assert.equal(ask?.state, 'done')
+		assert.equal(ask?.closedBy, 'jakub')
+		// A topic closed before the guard, still holding an open question: any write that keeps it done must
+		// drop them, and closing it again with --drop-open cleans it up.
+		db.topics.update('udrzba', { status: 'active' }, T0)
+		await cli(['ask', 'udrzba', 'Další?', '--by', 'dispatcher'])
+		const raw = db as unknown as { db: { prepare(sql: string): { run(): void } } }
+		raw.db.prepare("UPDATE topics SET status = 'done' WHERE slug = 'udrzba'").run()
+		const r = await cli(['set', 'udrzba', '--status', 'done', '--drop-open'])
+		assert.equal(r.code, 0, r.err)
+		assert.equal(db.topics.question(2)?.state, 'dropped')
+	})
+})

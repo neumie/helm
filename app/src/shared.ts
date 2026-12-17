@@ -594,11 +594,15 @@ export interface TopicsApi {
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicQuestion>>
 	/** Opens a GitHub pull request URL (main checks it is one). */
 	open(url: string): Promise<import('./shared-helm').HelmResult<true>>
-	/** Closes, pauses or reopens a topic as Jakub; `from` = the status shown (refused when it moved). */
+	/**
+	 * Closes, pauses or reopens a topic as Jakub; `from` = the status shown (refused when it moved). `dropOpen`:
+	 * closing also drops these open questions (refused when another one is open).
+	 */
 	setStatus(
 		slug: string,
 		status: import('./shared-helm').TopicStatus,
 		from: import('./shared-helm').TopicStatus,
+		dropOpen?: number[],
 	): Promise<import('./shared-helm').HelmResult<import('./shared-helm').TopicDetail>>
 	/** Snoozes a topic as Jakub: paused until `until` (ISO; null = paused with no date). */
 	snooze(

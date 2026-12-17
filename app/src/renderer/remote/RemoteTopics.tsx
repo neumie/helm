@@ -902,7 +902,8 @@ function TopicPage({
 			problem={change && change.status !== 'sending' ? change.message : null}
 			hidden={!state.canAnswer}
 			blocked={change?.status === 'unknown'}
-			onChange={to => void controller.setStatus(topic.slug, to)}
+			onChange={(to, dropOpen) => void controller.setStatus(topic.slug, to, undefined, dropOpen)}
+			openQuestions={topic.openQuestionIds ?? topic.questions.map(question => question.id)}
 			onSnooze={until => void controller.setStatus(topic.slug, 'paused', until)}
 			snoozedUntil={topic.snoozedUntil ?? null}
 			now={now}

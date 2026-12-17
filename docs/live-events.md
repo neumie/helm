@@ -101,6 +101,29 @@ landed, or Helm restarted while sending: never sent twice). Okena answers 409 "N
 for a pane whose Claude Code it does not recognise (a native install without Okena's hooks): the answer
 then still lands in the topic, the event fires, and the delivery fails visibly.
 
+**An agent that moved.** Agents are restarted in a new Okena terminal with `claude --resume <session>`, which
+keeps the Claude session id. For a question asked with `--deliver` (it remembers the session), every try first
+looks up where that session runs now: Okena's `GET /v1/claude/sessions/{id}` in each profile (as `okena claude
+find`), then Claude Code's own session registry (`~/.claude/sessions/<pid>.json` matched to the pane by the
+process's `OKENA_TERMINAL_ID`, `src/topics/claude-session.ts`), which also sees panes Okena's hooks never
+reached. Found elsewhere, the answer is typed there, the outcome detail says `the asking agent moved to terminal
+T2 (was T1)`, the `topic.delivery` event names the new terminal with `detail.movedFrom`, and the store moves the
+question's binding, and that of every other open question of the same session in the old terminal, to it.
+Found nowhere while the old terminal is gone: retried (it may be resuming right now), then `failed` with
+"Okena has no open terminal … and the asking agent's Claude session … runs in no other terminal". When the
+registry shows another session in the old terminal, nothing is typed there.
+
+**A busy agent Okena cannot queue for.** A pane Okena has no hooks for (restarted by hand with `claude --resume`,
+not `okena claude start`) answers 409 "Claude is busy and Okena's hooks are not attached" while the agent works.
+Okena types the prompt itself once it sees the pane idle, so Helm asks again every minute without using up a try
+(`delivery.detail`: "Waiting for the agent to finish its work…"), for up to 12 hours after the answer, then
+`failed`. Helm never types into a busy pane itself (`okena send` + Enter): with no hooks nobody knows whether a
+permission dialog is open, and Enter would answer it.
+
+**Undelivered answers in Signals.** A final `failed` or `unconfirmed` outcome also files one Signals row (kind
+`answer`, from `helm`, key `delivery:<slug>:q<id>`, on the topic): `Answer not delivered: Q205 …` with why, the
+terminal and the answer, in Needs you, so Jakub can tell the agent himself.
+
 Jakub often answers the agent directly in that terminal instead. `TopicTerminalAnswers`
 (`src/topics/terminal-answers.ts`) reads the Claude Code session running in each bound terminal (matched by
 pid, start time and `OKENA_TERMINAL_ID`, `src/topics/claude-session.ts`) every 15 s, and closes each open

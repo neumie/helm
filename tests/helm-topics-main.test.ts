@@ -103,6 +103,17 @@ test('status changes are checked, sent with the status on screen, and refused by
 		path: '/topics/udrzba',
 		body: { status: 'done', expectStatus: 'active' },
 	})
+	// Closing with open questions: exactly the ones the page showed go along, only with a close.
+	assert.equal((await main.setStatus('udrzba', 'paused', 'active', [1])).status, 400)
+	assert.equal((await main.setStatus('udrzba', 'done', 'active', [])).status, 400)
+	assert.equal((await main.setStatus('udrzba', 'done', 'active', [0])).status, 400)
+	assert.equal((await main.setStatus('udrzba', 'done', 'active', ['1'] as never)).status, 400)
+	const posts = () => calls.filter(call => call.method === 'POST')
+	assert.equal(posts().length, 1)
+	assert.ok((await main.setStatus('udrzba', 'done', 'active', [3, 5])).data)
+	assert.deepEqual(posts()[1]?.body, { status: 'done', expectStatus: 'active', dropOpen: [3, 5] })
+	assert.ok((await main.setStatus('udrzba', 'done', 'active', null)).data)
+	assert.deepEqual(posts()[2]?.body, { status: 'done', expectStatus: 'active' })
 	const readOnly = harness({ readOnly: true })
 	assert.equal((await readOnly.main.setStatus('udrzba', 'done', 'active')).status, 403)
 	assert.equal(readOnly.calls.length, 0)

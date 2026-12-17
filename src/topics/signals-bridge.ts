@@ -7,6 +7,7 @@
 import { oneLine } from '../agent-dock/text.js'
 import type { DB } from '../db/client.js'
 import { SIGNAL_LIMITS, type SignalThread } from '../signals/contract.js'
+import { log } from '../util/logger.js'
 import type { Topic, TopicQuestion } from './contract.js'
 import { questionIdLabel, topicIdLabel } from './topic-id.js'
 
@@ -112,4 +113,64 @@ export function closeQuestionAsk(
 	if (!thread || thread.state === 'done') return
 	const reason = note ?? (question.state === 'dropped' ? TOPIC_ASK_DROPPED_NOTE : TOPIC_ASK_ANSWERED_NOTE)
 	db.signals.done(thread.id, reason, now, by)
+}
+
+/**
+ * After an answer to a question bound to the asking agent's terminal could not be typed in (`failed`) or may not
+ * have been (`unconfirmed`): one Signals row says so (kind `answer`, from `helm`, key `delivery:<slug>:q<id>`),
+ * shown in Needs you and on the topic, so Jakub can tell the agent himself. The question's own ask stays closed
+ * (it is answered, and Topics owns it). Next to the `topic.delivery` live event and the question's delivery line
+ * in `helm topic show`. Best effort: never throws.
+ */
+export function noteUndeliveredAnswer(
+	db: DB,
+	questionId: number,
+	outcome: { state: 'failed' | 'unconfirmed'; detail: string | null },
+	terminal: string,
+	now: Date,
+): SignalThread | null {
+	try {
+		const question = db.topics.question(questionId)
+		if (!question) return null
+		const topic = db.topics.get(question.topicId)
+		if (!topic) return null
+		// Closing a topic drops its open questions and tells their agents: a notice that did not land is not
+		// something Jakub needs to pass on (he closed the topic), so it never becomes a Signals row.
+		if (topic.status === 'done' && question.state === 'dropped') return null
+		const failed = outcome.state === 'failed'
+		const title = oneLine(
+			`${failed ? 'Answer not delivered' : 'Answer may not have reached the agent'}: ${questionIdLabel(question)} ${oneLine(question.text, 120)}`,
+			SIGNAL_LIMITS.askTitle,
+		)
+		const body = [
+			failed
+				? `Helm could not type the answer to ${question.askedBy || 'the asking agent'} into its terminal; tell it yourself.`
+				: `Okena did not confirm the answer reached ${question.askedBy || 'the asking agent'}; check its terminal.`,
+			outcome.detail ? `Why: ${outcome.detail}` : '',
+			`Terminal: ${terminal}`,
+			`Topic: ${topicIdLabel(topic)} ${topic.title}`,
+			question.answer ? `Answer (${question.state}):\n${question.answer}` : `Question ${question.state}.`,
+		]
+			.filter(Boolean)
+			.join('\n\n')
+		const { thread } = db.signals.upsertAsk(
+			{
+				kind: 'answer',
+				key: `delivery:${topic.slug}:q${question.id}`,
+				title,
+				body: body.slice(0, SIGNAL_LIMITS.answerBody),
+				from: 'helm',
+				topic: topic.slug,
+			},
+			now,
+		)
+		return thread
+	} catch (error) {
+		// The delivery outcome stays on the question and in the live event either way.
+		log.warn(
+			'topics',
+			`No Signals row for the undelivered answer to Q${questionId}: ${(error as Error)?.message ?? error}`,
+		)
+		return null
+	}
 }

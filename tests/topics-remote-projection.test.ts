@@ -384,6 +384,7 @@ test('detail: caps questions (Jakub kept first), events and decisions; every str
 	// Over the byte cap the oldest history goes first: what is left is the newest.
 	assert.equal(projected.events[0]?.id ?? 3000, 3000)
 	assert.ok(projected.questions.length <= TOPICS_QUESTIONS_MAX)
+	assert.equal(projected.openQuestionIds?.length, others.length + mine.length, 'every open question named')
 	assert.equal(projected.title.length, TOPIC_LIMITS.title)
 })
 
@@ -398,4 +399,13 @@ test('detail: Jakub questions survive the count cap', () => {
 	assert.equal(projected.questions.length, TOPICS_QUESTIONS_MAX)
 	assert.equal(projected.questions.at(-1)?.id, 5000)
 	assert.equal(projected.questions.filter(q => q.for === 'others').length, TOPICS_QUESTIONS_MAX - 1)
+	// The page cannot carry every open question: it names them all, so closing it drops exactly those.
+	assert.deepEqual(
+		[...(projected.openQuestionIds ?? [])].sort((a, b) => a - b),
+		[...others.map(q => q.id), 5000].sort((a, b) => a - b),
+	)
+	remoteTopicDetailSchema.parse(projected)
+	// Every open question shown: no list.
+	const few = projectRemoteTopicDetail(detail(s, { questions: [mine] }), NOW)
+	assert.equal(few?.openQuestionIds, undefined)
 })
