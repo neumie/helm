@@ -66,7 +66,7 @@ Co pokusem ověřit nejde, dokud Jakub neudělí grant: že náš podepsaný hos
 - **Po rebootu** (všechny masters jsou mrtvé) start s backoffem počká na host. Obnovovaný tab mezitím drží snapshot a ukazuje „čeká na terminal host / Zkusit znovu“, a až se host objeví, sám se připojí. Řádek registry ani snapshot se v tomto stavu nikdy nemaže. To je dnes díra: selhaný restore se tiše spolkne.
 - **Rollout podle stavu instalace, ne podle dostupnosti.** Dokud `helm terminal-host install` nezapíše `~/.helm/terminal-host/installed`, zůstává dnešní cesta `-A` a Settings/doctor ukáže varování „terminály nemají vlastní přístup k disku“. Blokuje se až tehdy, když je host nainstalovaný a rozbitý. Běžný restart po merge tak nemůže nic zablokovat.
 - Volitelně nouzová akce „Otevřít terminál bez přístupu k disku“ (výslovně, nikdy tiše). Rozhodne Jakub.
-- Hláška je viditelná změna, takže podle AGENTS.md půjde do `Proposals/` + All decisions (D48) a postaví se až podle Jakubova výběru. Health patří desktopu, ne Signals (ty vlastní daemon).
+- Hláška: Jakub 2026-12-21 vybral D48 B · lišta nahoře (design-system §3.14, §9 ruling 148): jedna lišta nahoře v panelu terminálů, Retry (u nenainstalované služby Dismiss jednou provždy); po restartu Macu čekají obnovené taby ztlumené a připojí se samy; „+“ bez služby tab nezaloží. Health patří desktopu, ne Signals (ty vlastní daemon).
 
 ### 2.5 `helm doctor`
 `src/cli/doctor.ts` (dnes nic takového není; `helm status` umí jen daemon) vypíše:

@@ -99,8 +99,9 @@ test('renderer wires explicit progress into visible, accessible tab state', () =
 	assert.equal(component.match(/'(top|middle|bottom)-(left|right)'/g)?.length, 6)
 	assert.match(component, /aria-label=\{label\}/)
 	// Every explicit tab/background close path plus PTY exit clears protocol-owned state.
-	// The mount disposer also clears protocol state before terminal teardown.
-	assert.equal(renderer.match(/progressTracker\.clear\(\)/g)?.length, 5)
+	// The mount disposer also clears protocol state before terminal teardown, and so does discarding a new
+	// terminal the terminal host refused (discardUnstartedTab, §9 ruling 148).
+	assert.equal(renderer.match(/progressTracker\.clear\(\)/g)?.length, 6)
 	assert.match(css, /\.activity-indicator\s*\{[^}]*grid-template-columns:\s*repeat\(2, 2px\)/s)
 	assert.match(css, /\.activity-indicator-dot\s*\{[^}]*background:\s*var\(--text-0\)/s)
 	// The cycles are tokens (§2.5): 1s / 0.9s / 1.8s; delays are fractions of their cycle.

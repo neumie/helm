@@ -1,0 +1,22 @@
+/* ---------- terminal host notice (§3.14, §9 ruling 148) ---------- */
+
+/* One actionable banner row (§3.12) at the top of the terminal pane, in #right's own grid row above the terminals
+ * (and above a dock on top): #terms refits below it and nothing is covered. Hidden, it takes no row. */
+#terminal-host-notice {
+	grid-area: notice;
+	padding: 8px 8px 0;
+}
+
+#terminal-host-notice[hidden] {
+	display: none;
+}
+
+/* With the agent dock on top the row sits above the dock, which then needs the same gap below the banner. */
+#right[data-agent-dock-position="top"] #terminal-host-notice {
+	padding-bottom: 8px;
+}
+
+/* A restored tab waiting for the terminal host: its last screen is not live and reads dimmed until it reconnects. */
+.term-holder[data-host-waiting] .term-mount {
+	opacity: 0.55;
+}

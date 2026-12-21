@@ -24,7 +24,7 @@ import {
 } from '../../src/terminal-host/protocol'
 import type { TerminalHostHealth, TerminalHostRouting, TerminalHostStatus } from './shared'
 
-/** Message prefixes the renderer can recognise (the outage notice is decision D47). */
+/** Message prefixes the renderer recognises (renderer/terminal-host-notice.tsx; design §9 ruling 148). */
 export const TERMINAL_HOST_UNAVAILABLE_PREFIX = 'Terminal host unavailable: '
 export const TERMINAL_HOST_UNCERTAIN_PREFIX = 'Terminal host did not confirm: '
 
@@ -149,6 +149,8 @@ export interface TerminalHostMain {
 	/** Host routing only (callers check routing() first). */
 	create(input: TerminalHostCreateInput): Promise<CreateResponse>
 	status(): TerminalHostStatus
+	/** The notice's Retry: ask the host now (host routing only; a healthy answer is reused for 5 s) and say how it went. */
+	retry(): Promise<TerminalHostStatus>
 	onChange(listener: (status: TerminalHostStatus) => void): () => void
 	/** Log the routing once and start the background health check. */
 	start(): void
@@ -366,6 +368,10 @@ export function createTerminalHostMain(options: TerminalHostMainOptions): Termin
 		ensureReady,
 		create,
 		status,
+		retry: async () => {
+			if (!disposed) await ensureReady().catch(() => undefined)
+			return status()
+		},
 		onChange: listener => {
 			listeners.add(listener)
 			return () => listeners.delete(listener)
