@@ -266,7 +266,7 @@ test("only the operator's own Helm may start terminals through the live terminal
 		{ screenshot: true },
 		{ attestation: true },
 		{ sideBySide: true, customUserData: true },
-		{ sideBySide: true, customUserData: true, isolatedHome: true },
+		{ sideBySide: true, customUserData: true, isolatedHome: true, screenshot: true },
 		{ customUserData: true },
 		{ tmpUserData: true },
 		{ socketDirOverride: true },
@@ -276,6 +276,14 @@ test("only the operator's own Helm may start terminals through the live terminal
 	// The dock switch does not decide it.
 	assert.equal(startupPolicy({ ...base, agentDockEnv: '0' }).terminalHost, true)
 	assert.equal(startupPolicy({ ...base, isolatedHome: true }).terminalHost, true)
+	// Side-by-side under an isolated HOME reads that HOME's host (terminalHostPaths() follows HOME), never the
+	// account's: a fake host there is how the outage notice is tried in a dev Helm.
+	assert.equal(
+		startupPolicy({ ...base, sideBySide: true, customUserData: true, socketDirOverride: true, isolatedHome: true })
+			.terminalHost,
+		true,
+	)
+	assert.match(main, /paths: terminalHostPaths\(\)/)
 	// main.ts feeds HELM_SOCKET_DIR (set for side-by-side before the policy is computed) and the policy into the host.
 	assert.match(main, /socketDirOverride: process\.env\.HELM_SOCKET_DIR !== undefined/)
 	assert.match(main, /enabled: launchPolicy\.terminalHost/)

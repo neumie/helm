@@ -12,6 +12,7 @@
 @import "./terminal-context-menu.css";
 @import "./panes.css";
 @import "./terminal-well.css";
+@import "./terminal-host-notice.css";
 @import "./toast.css";
 @import "./reduced-motion.css";
 @import "./no-terminals.css";

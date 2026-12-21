@@ -2,8 +2,7 @@
  * The explicit grid placement makes the terminal row (not all of #right) its
  * containing block, so the card stays centered over the terminals beside the dock. */
 #no-terms {
-	grid-row: 1;
-	grid-column: 1;
+	grid-area: terms;
 	position: absolute;
 	inset: 0;
 	z-index: var(--z-local-2);

@@ -12,6 +12,7 @@ import type {
 	TabGroup,
 	TabGroupActionIntent,
 	TabGroupSurface,
+	TerminalHostStatus,
 	TerminalPreferencesSnapshot,
 } from '../shared'
 import { effectiveShortcuts, matchesShortcut, shortcutDisplay } from '../shortcuts'
@@ -47,6 +48,14 @@ import {
 	type TerminalAgentStatus,
 	createTerminalAgentStateTracker,
 } from './terminal-agent-state'
+import { type MountedTerminalHostNotice, mountTerminalHostNotice } from './terminal-host-notice'
+import {
+	hostAcceptsTerminals,
+	hostRefusesNewTerminals,
+	isTerminalHostError,
+	terminalHostHintDismissed,
+	terminalHostNotice,
+} from './terminal-host-notice-model'
 import { InputModeGuard, REPORTING_MODES, recreatedShellReset, staleModesReset } from './terminal-input-modes'
 import { terminalInputShortcut } from './terminal-keybindings'
 import {
@@ -76,6 +85,7 @@ export type TerminalWorkspaceHelm = Pick<
 	| 'tabs'
 	| 'termCmd'
 	| 'termScroll'
+	| 'terminalHost'
 	| 'terminalTransfer'
 	| 'terminalPreferences'
 	| 'titleStickyMs'
@@ -225,6 +235,13 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		fullscreenRedrawOffered: boolean
 		/** The temporary narrower size is still in effect until the redraw has cells. */
 		fullscreenRedrawPending: boolean
+		/**
+		 * A restored session the terminal host refused to start (§9 ruling 148): the tab keeps its last screen,
+		 * dimmed, and reconnects by itself once the host answers. Null once attached (or never refused).
+		 */
+		hostWait: { sessionId: string } | null
+		/** A reconnect of this waiting tab is in flight. */
+		hostConnecting: boolean
 	}
 
 	// FitAddon measures getComputedStyle(term.element.parentElement).width, which
@@ -1514,6 +1531,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			inventoryPlacement(tab, 'remove')
 			runtimeById.delete(tab.visualId)
 			syncEmptyState()
+			// A waiting tab leaves the notice's count (the row goes away with the last one).
+			if (tab.hostWait) renderHostNotice()
 		}
 		const refuseClose = () => {
 			if (tab.ptyId === null) {
@@ -3323,7 +3342,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 					label: 'New terminal',
 					tone: 'primary',
 					onClick: () => {
-						if (tabsReady) void createTerminal()
+						if (tabsReady) void newTerminal()
 					},
 				})
 			: null
@@ -3380,6 +3399,217 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 	}
 	refreshEmptyCopy = syncEmptyState
 
+	// ---------- terminal host notice (design §3.14, §9 ruling 148) ----------
+	// Main's read-only status says whether the terminal host can start terminals (app/src/terminal-host-main.ts).
+	// While it cannot, a new terminal is never opened as a dead tab, and a restored tab it refused (after a reboot)
+	// keeps its last screen, dimmed, and reconnects by itself. One banner row above the terminals says which. Nothing
+	// here polls: main asks the host again every 30 s while it is unhealthy and publishes the change.
+	const hostApi = helm.terminalHost
+	const noticeHost =
+		root instanceof Document ? root.getElementById('terminal-host-notice') : root.querySelector('#terminal-host-notice')
+	const hostNotice: MountedTerminalHostNotice | null =
+		hostApi && noticeHost instanceof HTMLElement ? mountTerminalHostNotice(noticeHost) : null
+	let hostStatus: TerminalHostStatus | null = null
+	/** A pushed status arrived: the initial status() answer is older and must not replace it. */
+	let hostStatusPushed = false
+	let hostRetrying = false
+	let hostReconnecting: Promise<void> | null = null
+	let newTerminalPending = false
+	/** Retry stays visibly busy at least this long, so a check that answers at once still reads as done. */
+	const HOST_RETRY_FEEDBACK_MS = 600
+
+	function hostWaitingTabs(): Tab[] {
+		return [...runtimeById.values()].filter(tab => tab.hostWait !== null && !tab.closed)
+	}
+
+	// The keys were in the row: also while Retry is busy (a busy button is disabled, so focus fell to the body).
+	let noticeHeldFocus = false
+	const onNoticeFocusIn = () => {
+		noticeHeldFocus = true
+	}
+	const onNoticeFocusOut = (event: FocusEvent) => {
+		if (event.relatedTarget instanceof Node && !noticeHost?.contains(event.relatedTarget)) noticeHeldFocus = false
+	}
+	noticeHost?.addEventListener('focusin', onNoticeFocusIn)
+	noticeHost?.addEventListener('focusout', onNoticeFocusOut as EventListener)
+
+	function renderHostNotice(): void {
+		if (!hostNotice || disposed) return
+		const notice = terminalHostNotice(hostStatus, hostWaitingTabs().length, terminalHostHintDismissed.get())
+		const active = document.activeElement
+		const hadFocus =
+			noticeHost instanceof HTMLElement &&
+			noticeHeldFocus &&
+			(active === null || active === document.body || noticeHost.contains(active))
+		hostNotice.render(
+			notice
+				? {
+						notice,
+						busy: hostRetrying,
+						onRetry: () => void retryHost(),
+						onDismiss: () => terminalHostHintDismissed.set(true),
+					}
+				: null,
+		)
+		// The row went away under the keys (Dismiss, or the host came back): they go back to the terminal.
+		if (!notice && hadFocus) {
+			noticeHeldFocus = false
+			if (activeTab && !activeTab.closed) activeTab.term.focus()
+			else focusEmptyAction()
+		}
+	}
+	const unsubscribeHostHint = terminalHostHintDismissed.subscribe(renderHostNotice)
+
+	function applyHostStatus(status: TerminalHostStatus): void {
+		if (disposed) return
+		hostStatus = status
+		renderHostNotice()
+		if (hostAcceptsTerminals(status)) void reconnectWaitingTabs()
+	}
+	const unsubscribeHostStatus =
+		hostApi?.onChange(status => {
+			hostStatusPushed = true
+			applyHostStatus(status)
+		}) ?? (() => {})
+	void hostApi?.status().then(
+		status => {
+			if (status && !hostStatusPushed) applyHostStatus(status)
+		},
+		() => {},
+	)
+
+	/** The notice's Retry: main asks the host now; waiting tabs then reconnect if it answers. */
+	async function retryHost(): Promise<void> {
+		if (!hostApi || hostRetrying || disposed) return
+		hostRetrying = true
+		renderHostNotice()
+		const shown = new Promise(resolve => setTimeout(resolve, HOST_RETRY_FEEDBACK_MS))
+		try {
+			const status = await hostApi.retry()
+			if (status && !disposed) {
+				hostStatusPushed = true
+				hostStatus = status
+			}
+			if (hostAcceptsTerminals(hostStatus)) await reconnectWaitingTabs()
+		} catch {
+			// The status stays what main last published.
+		}
+		await shown
+		hostRetrying = false
+		renderHostNotice()
+	}
+
+	/** A restored tab the host refused: it keeps its last screen (dimmed by CSS) and waits for the host. */
+	function waitForHost(tab: Tab, sessionId: string): void {
+		tab.hostWait = { sessionId }
+		tab.holder.dataset.hostWaiting = ''
+		renderHostNotice()
+		// The host may have answered healthy while this tab asked; one more try, never a loop.
+		if (hostAcceptsTerminals(hostStatus)) void reconnectWaitingTabs()
+	}
+
+	/** Every waiting tab in turn; the first one the host refuses again stops the round (it is down again). */
+	function reconnectWaitingTabs(): Promise<void> {
+		hostReconnecting ??= (async () => {
+			try {
+				for (const tab of hostWaitingTabs()) {
+					if (disposed) return
+					if (!(await reconnectWaitingTab(tab))) return
+				}
+			} finally {
+				hostReconnecting = null
+			}
+		})()
+		return hostReconnecting
+	}
+
+	/** False when the host refused it again (the tab keeps waiting). */
+	async function reconnectWaitingTab(tab: Tab): Promise<boolean> {
+		const wait = tab.hostWait
+		if (!wait || tab.closed || tab.hostConnecting) return true
+		tab.hostConnecting = true
+		const cols = tab.term.cols
+		const rows = tab.term.rows
+		let spawned: PtySpawnResult
+		try {
+			spawned = await helm.pty.spawn(cols, rows, wait.sessionId)
+		} catch (error) {
+			// Anything else (e.g. the profile changed meanwhile) keeps this tab waiting but lets the others try.
+			return !isTerminalHostError(error)
+		} finally {
+			tab.hostConnecting = false
+		}
+		if (tab.closed || disposed) {
+			helm.pty.kill(spawned.id)
+			return true
+		}
+		tab.hostWait = null
+		delete tab.holder.dataset.hostWaiting
+		attachSpawned(tab, spawned, cols, rows, true)
+		renderHostNotice()
+		return true
+	}
+
+	/**
+	 * A new terminal the host refused after its tab was already built (the status said nothing yet): the tab goes
+	 * away without a trace and the pane shows what it showed before. Nothing of the old way starts in its place.
+	 */
+	function discardUnstartedTab(tab: Tab, previous: Tab | null): void {
+		tab.closed = true
+		tab.outputGuard.abort()
+		tab.progressTracker.clear()
+		tab.agentStateTracker.clear()
+		tab.term.dispose()
+		tab.holder.remove()
+		tab.tabButton.remove()
+		inventoryPlacement(tab, 'remove')
+		runtimeById.delete(tab.visualId)
+		if (!placementHydrated) {
+			for (const list of [tabs, parked]) {
+				const index = list.indexOf(tab)
+				if (index >= 0) list.splice(index, 1)
+			}
+			if (activeTab === tab) activeTab = null
+			renderTabGroups()
+		}
+		if (previous && !previous.closed && runtimeById.get(previous.visualId) === previous) activate(previous)
+		syncEmptyState()
+		renderHostNotice()
+		// The row explains the refusal; when no row does (the host answered but refused this one), a toast says it.
+		if (!terminalHostNotice(hostStatus, hostWaitingTabs().length, true))
+			showToast({
+				message: 'Terminal not started',
+				detail: 'The terminal host refused it. Run helm doctor for details.',
+			})
+	}
+
+	/**
+	 * New terminal (+, ⌘T, the empty pane's action, a startup with nothing to restore). While the host's last answer
+	 * refuses terminals, main is asked first and a tab opens only for a terminal that started: never a dead tab.
+	 */
+	async function newTerminal(startup = false): Promise<void> {
+		if ((!tabsReady && !startup) || disposed) return
+		if (!hostRefusesNewTerminals(hostStatus)) return createTerminal()
+		if (newTerminalPending) return
+		newTerminalPending = true
+		let started: PtySpawnResult
+		try {
+			started = await helm.pty.spawn(120, 40)
+		} catch (error) {
+			if (!isTerminalHostError(error)) throw error
+			// Refused: the row above the terminals already says why (main published the status first).
+			renderHostNotice()
+			return
+		} finally {
+			newTerminalPending = false
+		}
+		if (disposed) {
+			helm.pty.kill(started.id)
+			return
+		}
+		await createTerminal({ started })
+	}
+
 	interface TerminalOpts {
 		/** Durable/undone identity to reattach, or recreate after reboot; omitted = new workspace. */
 		sessionId?: string
@@ -3399,6 +3629,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		/** Set only by `helm term open`: false joins the strip without becoming the selected tab (no --focus), and a
 		 * refused spawn drops the tab. */
 		select?: boolean
+		/** A new terminal main already started (newTerminal() asks first while the terminal host refuses). */
+		started?: PtySpawnResult
 	}
 
 	const earlyPtyOutput = new Map<number, string>()
@@ -3435,12 +3667,18 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 	async function createTerminal(opts?: TerminalOpts): Promise<void> {
 		if (disposed) return
 		const startParked = opts?.parked === true
+		// What the pane showed before: a new terminal the host refuses gives it back (discardUnstartedTab).
+		const previouslyShown = activeTab
 		// Start a fresh shell before xterm construction so login startup overlaps
 		// the pane setup. Restores still wait for the snapshot write below.
 		const earlySpawn =
 			opts?.attachedPty || opts?.sessionId
 				? null
-				: helm.pty.spawn(120, 40).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+				: opts?.started
+					? Promise.resolve(opts.started)
+					: helm.pty
+							.spawn(120, 40)
+							.catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
 		// Every terminal link (plain-text URL or OSC 8 hyperlink) goes to the restricted
 		// main-process browser handoff, gated behind the explicit macOS Command-click.
 		// helm://topic/… OSC 8 links open the topic inside Helm; nothing else but http(s) opens at all.
@@ -3588,6 +3826,8 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			attachClearHeld: '',
 			fullscreenRedrawOffered: false,
 			fullscreenRedrawPending: false,
+			hostWait: null,
+			hostConnecting: false,
 		}
 		attachScrollbarInput(tab)
 		const terminalShortcut = (event: KeyboardEvent) =>
@@ -3745,7 +3985,15 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		if (opts?.attachedPty) spawned = opts.attachedPty
 		else if (earlySpawn) {
 			const result = await earlySpawn
-			if (result instanceof Error) throw result
+			if (result instanceof Error) {
+				// The terminal host refused a new terminal (§9 ruling 148): no dead tab is left behind and nothing
+				// of the old way starts in its place; the pane's notice says why.
+				if (isTerminalHostError(result) && !tab.closed) {
+					discardUnstartedTab(tab, previouslyShown)
+					return
+				}
+				throw result
+			}
 			spawned = result
 		} else {
 			try {
@@ -3753,6 +4001,11 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			} catch (error) {
 				// An external open main refused (withdrawn, profile changed): drop the empty tab instead of keeping it.
 				if (opts?.select !== undefined) closeTab(tab)
+				else if (opts?.sessionId && isTerminalHostError(error) && !tab.closed) {
+					// A restored tab the host cannot start yet (after a reboot): it keeps its last screen and waits.
+					waitForHost(tab, opts.sessionId)
+					return
+				}
 				throw error
 			}
 		}
@@ -3760,6 +4013,21 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			helm.pty.kill(spawned.id)
 			return
 		}
+		attachSpawned(tab, spawned, spawnCols, spawnRows, opts?.sessionId !== undefined || opts?.attachedPty !== undefined)
+	}
+
+	/**
+	 * Binds a started pty to its tab: input/output, the input-mode guard, the size handshake. Once per tab, right after
+	 * its pty:spawn (createTerminal) or, for a tab that waited for the terminal host, after its reconnect.
+	 */
+	function attachSpawned(
+		tab: Tab,
+		spawned: PtySpawnResult,
+		spawnCols: number,
+		spawnRows: number,
+		reattach: boolean,
+	): void {
+		const term = tab.term
 		const startupOutput = `${spawned.prelude ?? ''}${takeEarlyPtyOutput(spawned.id)}`
 		tab.ptyId = spawned.id
 		tab.sessionId = spawned.sessionId
@@ -3815,7 +4083,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		// false again), replaying the fitted size the lost-resize window ate.
 		if (!tab.parked) {
 			fitTab(tab)
-			syncPtySize(tab, spawnCols, spawnRows, opts?.sessionId !== undefined || opts?.attachedPty !== undefined)
+			syncPtySize(tab, spawnCols, spawnRows, reattach)
 		}
 	}
 
@@ -3898,11 +4166,11 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 	})
 
 	const onNewTabClick = () => {
-		if (tabsReady) void createTerminal()
+		if (tabsReady) void newTerminal()
 	}
 	newTabButton.addEventListener('click', onNewTabClick)
 	const unsubscribeTabNew = helm.tabs.onNew(() => {
-		if (tabsReady) void createTerminal()
+		if (tabsReady) void newTerminal()
 	})
 	const unsubscribeTabClose = helm.tabs.onClose(() => {
 		if (!activeTab) return
@@ -4152,7 +4420,7 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 		const stripSessions = restored.filter(s => !s.parked)
 		const parkedSessions = restored.filter(s => s.parked)
 		if (stripSessions.length === 0) {
-			await createTerminal().catch(() => {})
+			await newTerminal(true).catch(() => {})
 		} else {
 			for (const session of stripSessions) {
 				// One failed reattach must not sink the remaining sessions.
@@ -4233,6 +4501,11 @@ export function mountTerminalWorkspace(options: TerminalWorkspaceMountOptions): 
 			unsubscribeTabNext()
 			unsubscribeScheduledOpen()
 			unsubscribeExternalOpen()
+			unsubscribeHostStatus()
+			unsubscribeHostHint()
+			noticeHost?.removeEventListener('focusin', onNoticeFocusIn)
+			noticeHost?.removeEventListener('focusout', onNoticeFocusOut as EventListener)
+			hostNotice?.dispose()
 			window.removeEventListener('focus', onWindowFocus)
 			window.removeEventListener('keydown', onWorkspaceKeydown, { capture: true })
 			newTabButton.removeEventListener('click', onNewTabClick)

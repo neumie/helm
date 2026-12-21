@@ -303,6 +303,7 @@ const api: HelmApi = {
 	},
 	terminalHost: {
 		status: () => ipcRenderer.invoke('terminal-host:status', sessionProfileToken) as Promise<TerminalHostStatus | null>,
+		retry: () => ipcRenderer.invoke('terminal-host:retry', sessionProfileToken) as Promise<TerminalHostStatus | null>,
 		onChange: listener =>
 			subscribe<[TerminalHostStatus, string]>('terminal-host:changed', (status, profileToken) => {
 				if (profileToken === sessionProfileToken) listener(status)

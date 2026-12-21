@@ -23,17 +23,12 @@
 	/* The row's one text inset: every first text in the row (entry glyph, a note, the empty line) starts
 	 * on it and ⌘⇧J ends on it — the 16px column. Entries pad both sides by it (QUEUE_ENTRY_PAD = 2×). */
 	--dock-inset: 16px;
-	grid-row: 2;
-	grid-column: 1;
+	grid-area: dock;
 	position: relative;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
 	background: var(--chrome);
-}
-
-#right[data-agent-dock-position="top"] .agent-dock {
-	grid-row: 1;
 }
 
 /* The edge toward the terminal: the topbar's own border, mirrored. The change of surface

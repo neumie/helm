@@ -206,6 +206,30 @@ test('ensureReady: legacy asks nothing; a healthy hello is cached briefly; failu
 	)
 })
 
+test('retry asks the host once now and answers the status; legacy routing asks nothing', async () => {
+	let up = false
+	const h = harness({
+		hello: () =>
+			up
+				? Promise.resolve(HELLO)
+				: Promise.reject(new TerminalHostError('unreachable', 'The terminal host is not running.')),
+	})
+	assert.equal((await h.host.retry()).health, 'down', 'a failed hello is the answer, never a thrown error')
+	assert.equal(h.counts().hellos, 1)
+	assert.equal(h.counts().creates, 0, 'Retry never starts a terminal')
+	up = true
+	const changes: string[] = []
+	h.host.onChange(status => changes.push(status.health))
+	assert.equal((await h.host.retry()).health, 'ok')
+	assert.deepEqual(changes, ['ok'], 'the recovery is also published to every listener')
+	await h.host.retry()
+	assert.equal(h.counts().hellos, 2, 'a healthy answer is reused, so repeated clicks do not hammer the host')
+
+	const legacy = harness({ marker: null })
+	assert.equal((await legacy.host.retry()).legacyReason, 'not-installed')
+	assert.equal(legacy.counts().hellos, 0)
+})
+
 test('create maps client outcomes: unreachable/refused are definite, uncertain/malformed may have started a master', async () => {
 	const ok = harness()
 	assert.deepEqual(await ok.host.create(CREATE), { ok: true, result: 'created', masterPid: 777 })
@@ -531,6 +555,10 @@ test('main: the read-only status IPC is gated like every session IPC', () => {
 	assert.match(
 		main,
 		/ipcMain\.handle\('terminal-host:status', \(_event, profileToken: unknown\) =>\s*sessionIpcGate\.handle\(profileToken, null, \(\) => terminalHost\.status\(\)\),/,
+	)
+	assert.match(
+		main,
+		/ipcMain\.handle\('terminal-host:retry', \(_event, profileToken: unknown\) =>\s*sessionIpcGate\.handle\(profileToken, null, \(\) => terminalHost\.retry\(\)\),/,
 	)
 	assert.match(main, /sendToLiveRenderer\(win\.webContents, 'terminal-host:changed', status, sessionProfileToken\(\)\)/)
 	assert.match(main, /execFile\('\/bin\/sh', \['-c', 'ulimit -Sn'\]/)

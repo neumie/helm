@@ -8,6 +8,8 @@ import type {
 	TabGroupActionAuthorization,
 	TabGroupActionIntent,
 	TabGroupsApi,
+	TerminalHostApi,
+	TerminalHostStatus,
 	TerminalPlacementCommitCommand,
 	TerminalPlacementCommitResult,
 	TerminalPreferencesSnapshot,
@@ -100,6 +102,19 @@ export interface TerminalWorkspaceFixtureOptions {
 	}
 	/** Topic links in the terminals (`Q205`, `JVS·16`, helm://topic/…), as production wires them to the Topics column. */
 	topicLinks?: TerminalTopicLinks
+	/**
+	 * Opt-in terminal host proof (§9 ruling 148): main's read-only status as the workspace receives it. While it
+	 * refuses terminals (host routing, health down/no-fda/incompatible) a new terminal's pty:spawn is refused like
+	 * main refuses it; `restore: 'refused'` refuses restored sessions too (after a reboot no master is left to attach
+	 * to), `'live'` (default) attaches them (dtach -a needs no host). `snapshots`: each restored tab's last screen.
+	 */
+	terminalHost?: {
+		status: TerminalHostStatus
+		restore?: 'live' | 'refused'
+		snapshots?: Record<string, string>
+		/** How long the fixture's Retry takes to answer (default 300 ms). */
+		retryMs?: number
+	}
 }
 
 export type AgentDockOpenFixture = 'question' | 'permission' | 'plan' | 'turn' | 'orphaned' | 'agents'
@@ -120,8 +135,8 @@ export interface TerminalWorkspaceFixture {
 		placement: TerminalPlacementCommitCommand[]
 		/** PTY writes, including exact terminal shortcut bytes. */
 		writes: Array<{ id: number; data: string; binary?: boolean }>
-		/** Only the opt-in sidebar fixture records spawn calls. */
-		spawns: Array<{ sessionId: string | null }>
+		/** Only the opt-in sidebar and terminal host fixtures record spawn calls (`refused`: the host refused it). */
+		spawns: Array<{ sessionId: string | null; refused?: true }>
 	}
 	/** Pushes a stateful preference snapshot through the production subscription. */
 	emitPreferences(snapshot: TerminalPreferencesSnapshot): void
@@ -137,6 +152,10 @@ export interface TerminalWorkspaceFixture {
 	setAgentDockPosition?(position: AgentDockPosition): void
 	/** Present only with `agentDock`: the same notifications write Settings → Appearance makes. */
 	setAgentDockNotify?(on: boolean): void
+	/** Present only with `terminalHost`: main publishes a new status (e.g. the host is back). */
+	setTerminalHostStatus?(status: TerminalHostStatus): void
+	/** Present only with `terminalHost`: the next Retry finds the host in this state (main publishes it then). */
+	setTerminalHostRetryAnswer?(status: TerminalHostStatus): void
 	/** Emits raw PTY output through the production terminal write path. */
 	emitData(sessionId: string, data: string): void
 	emitExit(sessionId: string, code: number): void
@@ -230,7 +249,9 @@ function buildShell(root: HTMLElement, sidebarVisibility = false, agentDock = fa
 		left.append(title, note)
 	}
 	const right = shellNode('main', 'right')
-	right.append(shellNode('div', 'terms'))
+	const hostNotice = shellNode('div', 'terminal-host-notice')
+	hostNotice.hidden = true
+	right.append(hostNotice, shellNode('div', 'terms'))
 	if (agentDock) {
 		const dock = shellNode('section', 'agent-dock')
 		dock.hidden = true
@@ -409,9 +430,48 @@ export function createTerminalWorkspaceFixture(
 		},
 	}
 
+	// Main's terminal host status and its refusals (terminal-host-main.ts): published first, then the spawn rejects.
+	const hostOptions = options.terminalHost
+	let hostStatus = hostOptions?.status ?? null
+	let hostRetryAnswer: TerminalHostStatus | null = null
+	const hostListeners = new Set<(status: TerminalHostStatus) => void>()
+	const publishHostStatus = (status: TerminalHostStatus) => {
+		hostStatus = status
+		for (const listener of hostListeners) listener(status)
+	}
+	const hostRefuses = () =>
+		hostStatus?.routing === 'host' &&
+		(hostStatus.health === 'down' || hostStatus.health === 'no-fda' || hostStatus.health === 'incompatible')
+	const restoredLive = new Set(hostOptions?.restore === 'refused' ? [] : sessions.map(session => session.sessionId))
+	const terminalHost: TerminalHostApi | undefined = hostOptions
+		? {
+				status: async () => hostStatus,
+				retry: async () => {
+					await new Promise(resolve => setTimeout(resolve, hostOptions.retryMs ?? 300))
+					if (hostRetryAnswer) {
+						publishHostStatus(hostRetryAnswer)
+						hostRetryAnswer = null
+					}
+					return hostStatus
+				},
+				onChange: listener => {
+					hostListeners.add(listener)
+					return () => hostListeners.delete(listener)
+				},
+			}
+		: undefined
+
 	const pty: PtyApi = {
 		spawn: async (_cols, _rows, sessionId) => {
-			if (options.sidebarVisibility) calls.spawns.push({ sessionId: sessionId ?? null })
+			// A live master attaches without the host (dtach -a); a new one, or one gone after a reboot, needs it.
+			if (hostOptions && hostRefuses() && !(sessionId !== undefined && restoredLive.has(sessionId))) {
+				calls.spawns.push({ sessionId: sessionId ?? null, refused: true })
+				throw new Error(
+					"Error invoking remote method 'pty:spawn': Error: Terminal host unavailable: The terminal host is not running.",
+				)
+			}
+			if (options.sidebarVisibility || hostOptions) calls.spawns.push({ sessionId: sessionId ?? null })
+			if (sessionId !== undefined) restoredLive.add(sessionId)
 			const id = nextPty++
 			const bound = sessionId ?? `fresh-${id}`
 			ptyBySession.set(bound, id)
@@ -450,7 +510,7 @@ export function createTerminalWorkspaceFixture(
 		},
 	}
 	const buffers: BuffersApi = {
-		read: async () => null,
+		read: async sessionId => hostOptions?.snapshots?.[sessionId] ?? null,
 		save: () => {},
 		saveAndAck: async () => true,
 		onFlush: () => noOpUnsubscribe,
@@ -482,6 +542,7 @@ export function createTerminalWorkspaceFixture(
 			ack: async () => true,
 		},
 		buffers,
+		...(terminalHost ? { terminalHost } : {}),
 		external: { open: async () => true },
 		appearance: { listThemes: async () => [], onFontStep: () => noOpUnsubscribe, setUiScale: () => {} },
 		terminalPreferences: {
@@ -546,6 +607,14 @@ export function createTerminalWorkspaceFixture(
 			calls.writes.splice(0)
 		},
 		preferenceListenerCount: () => preferenceListeners.size,
+		...(hostOptions
+			? {
+					setTerminalHostStatus: publishHostStatus,
+					setTerminalHostRetryAnswer: (status: TerminalHostStatus) => {
+						hostRetryAnswer = status
+					},
+				}
+			: {}),
 		emitData(sessionId, data) {
 			const id = ptyBySession.get(sessionId)
 			if (id !== undefined) for (const listener of ptyDataListeners) listener(id, data)
@@ -845,4 +914,47 @@ export function fixtureGroups(): TabGroup[] {
 		{ id: 'group-000000a1', name: 'Build', color: 'blue', collapsedStrip: false, collapsedBackground: false },
 		{ id: 'group-000000b2', name: 'Review', color: 'purple', collapsedStrip: false, collapsedBackground: false },
 	]
+}
+
+/** Main's terminal host status in each state the notice knows (§9 ruling 148), for stories and browser tests. */
+export function fixtureTerminalHostStatus(
+	state: 'ok' | 'down' | 'no-fda' | 'incompatible' | 'not-installed' | 'disabled',
+): TerminalHostStatus {
+	if (state === 'not-installed' || state === 'disabled')
+		return {
+			routing: 'legacy',
+			health: 'legacy',
+			legacyReason: state,
+			detail: null,
+			fda: null,
+			build: null,
+			checkedAt: null,
+		}
+	return {
+		routing: 'host',
+		health: state,
+		legacyReason: null,
+		detail: state === 'ok' ? null : 'The terminal host is not running.',
+		fda: state === 'ok' ? 'granted' : state === 'no-fda' ? 'denied' : null,
+		build: state === 'ok' ? 'fixture' : null,
+		checkedAt: '2026-12-21T09:00:00.000Z',
+	}
+}
+
+/** Each fixture session's last screen, written before its pty attaches (the production restore path). */
+export const TERMINAL_HOST_SNAPSHOTS: Record<string, string> = {
+	shell: [
+		'~/Documents/code/neumie/helm main',
+		'❯ git status',
+		'On branch main',
+		"Your branch is up to date with 'origin/main'.",
+		'',
+		'nothing to commit, working tree clean',
+		'',
+		'~/Documents/code/neumie/helm main',
+		'❯ ',
+	].join('\r\n'),
+	compile: ['❯ npm run build', '', '> helm@0.1.0 build', '> tsc -p tsconfig.json', '', '❯ '].join('\r\n'),
+	tests: ['❯ npm test', '', '# tests 1204', '# pass 1204', '# fail 0', '', '❯ '].join('\r\n'),
+	logs: ['❯ helm logs -f', '[helm] daemon listening on :7474', '[helm] poller: 0 new tasks'].join('\r\n'),
 }

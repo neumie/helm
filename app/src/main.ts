@@ -261,7 +261,8 @@ const launchPolicy = startupPolicy({
 	socketDirOverride: process.env.HELM_SOCKET_DIR !== undefined,
 })
 // Who starts new dtach masters (terminal-host-main.ts): the terminal host once it is installed, in the operator's
-// own Helm only. Evaluated live per terminal; harness/side-by-side/isolated runs keep in-process `dtach -A`.
+// own Helm only (or a side-by-side run under an isolated HOME, whose host lives in that HOME). Evaluated live per
+// terminal; harness and other isolated runs keep in-process `dtach -A`.
 const terminalHost = createTerminalHostMain({ enabled: launchPolicy.terminalHost, paths: terminalHostPaths() })
 // The soft RLIMIT_NOFILE a node-pty child (and so a `dtach -A` shell) starts with; the host is a launchd job with
 // launchd's limit, so it applies this one to the shells it starts. Read once, asynchronously; unknown = not sent.
@@ -2798,10 +2799,14 @@ function killHostSocketNowAndLater(socket: string): void {
 // shell or another process group. Read from the process table only; scheduled run-owned clients and anything
 // unclear answer null, and the guard then never guesses.
 const ptyForeground = createForegroundProbe()
-// Read-only terminal host routing/health for the renderer (the outage notice itself is decision D47). No paths,
-// no environment; gated like every other session IPC.
+// Read-only terminal host routing/health for the renderer's notice (design §9 ruling 148). No paths, no
+// environment; gated like every other session IPC. `retry` is the notice's Retry: one hello now (deduplicated,
+// a healthy answer reused for 5 s), never a terminal start; the 30 s recheck while unhealthy stays the only timer.
 ipcMain.handle('terminal-host:status', (_event, profileToken: unknown) =>
 	sessionIpcGate.handle(profileToken, null, () => terminalHost.status()),
+)
+ipcMain.handle('terminal-host:retry', (_event, profileToken: unknown) =>
+	sessionIpcGate.handle(profileToken, null, () => terminalHost.retry()),
 )
 let lastTerminalHostRouting = terminalHost.routing()
 terminalHost.onChange(status => {

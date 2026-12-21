@@ -62,7 +62,7 @@ export type TerminalHostRouting = 'legacy' | 'host'
 /** `legacy` = in-process routing; `unknown` = host routing, not asked yet; the rest = the last hello's answer. */
 export type TerminalHostHealth = 'legacy' | 'unknown' | 'ok' | 'down' | 'no-fda' | 'incompatible'
 
-/** Read-only terminal host status (no paths, no environment). The outage notice UI is decision D47. */
+/** Read-only terminal host status (no paths, no environment). The renderer's notice: design §9 ruling 148. */
 export interface TerminalHostStatus {
 	routing: TerminalHostRouting
 	health: TerminalHostHealth
@@ -76,6 +76,8 @@ export interface TerminalHostStatus {
 
 export interface TerminalHostApi {
 	status(): Promise<TerminalHostStatus | null>
+	/** The notice's Retry: main asks the host once now, then answers the status (null when the gate refuses). */
+	retry(): Promise<TerminalHostStatus | null>
 	onChange(listener: (status: TerminalHostStatus) => void): () => void
 }
 

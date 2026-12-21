@@ -208,7 +208,8 @@ export interface StartupPolicy {
 	/**
 	 * New dtach masters may be started by the live terminal host (terminal-host-main.ts; it still needs the
 	 * installed marker). Only the operator's own Helm on its own userData and the live socket namespace: every
-	 * harness, side-by-side and isolated run keeps in-process `dtach -A` and never contacts the live host.
+	 * harness and isolated run keeps in-process `dtach -A` and never contacts the live host. A side-by-side run
+	 * under an isolated HOME may use the host of that HOME (never the account's own), to try the outage notice.
 	 */
 	terminalHost: boolean
 	windowTitle: string
@@ -244,7 +245,11 @@ export function startupPolicy(input: StartupPolicyInput): StartupPolicy {
 			!harness &&
 			(input.isolatedHome === true || (!input.sideBySide && !input.customUserData && !input.tmpUserData)),
 		signalsRemoteReplies: owner && agentDock && !input.customUserData && !input.tmpUserData,
-		terminalHost: owner && !input.customUserData && !input.tmpUserData && input.socketDirOverride !== true,
+		// A side-by-side run under an isolated HOME reads `$HOME/.helm/terminal-host` (terminalHostPaths() follows
+		// HOME), which is never the live host: there a fake host (or none) shows the outage notice for real.
+		terminalHost:
+			(owner && !input.customUserData && !input.tmpUserData && input.socketDirOverride !== true) ||
+			(input.sideBySide && !harness && input.isolatedHome === true),
 		windowTitle: input.sideBySide ? SIDE_BY_SIDE_TITLE : 'Helm',
 	}
 }
