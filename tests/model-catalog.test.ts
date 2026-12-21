@@ -21,6 +21,17 @@ test('Astra remains curated for Codex and Pi with frontier guidance', () => {
 	assert.match(modelGuidance('openai-codex/gpt-6-astra') ?? '', /Pi is running GPT-6 Astra/)
 })
 
+test('Opus 5.6 is offered first of the Opus models and has its own guidance', () => {
+	for (const [agent, prefix] of [
+		['claude', ''],
+		['pi', 'anthropic/'],
+	] as const) {
+		const opus = MODEL_CATALOG[agent].filter(model => model.id.startsWith(`${prefix}claude-opus-`))
+		assert.equal(opus[0]?.id, `${prefix}claude-opus-5-6`)
+		assert.match(modelGuidance(`${prefix}claude-opus-5-6`) ?? '', /Opus 5\.6/)
+	}
+})
+
 test('GPT-6 Sol and Opus 5.5 are available through the shared catalog and own their CLI', () => {
 	assert.ok(MODEL_CATALOG.codex.some(model => model.id === 'gpt-6-sol' && model.label === 'Sol (GPT-6)'))
 	assert.ok(MODEL_CATALOG.pi.some(model => model.id === 'openai-codex/gpt-6-sol'))
