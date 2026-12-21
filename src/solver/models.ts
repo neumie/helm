@@ -15,6 +15,7 @@ export interface ModelOption {
 export const MODEL_CATALOG: Record<SolverAgent, ModelOption[]> = {
 	claude: [
 		{ id: 'claude-fable-5', label: 'Fable 5' },
+		{ id: 'claude-opus-5-6', label: 'Opus 5.6' },
 		{ id: 'claude-opus-5-5', label: 'Opus 5.5' },
 		{ id: 'claude-opus-5', label: 'Opus 5' },
 		{ id: 'claude-opus-4-8', label: 'Opus 4.8' },
@@ -34,6 +35,7 @@ export const MODEL_CATALOG: Record<SolverAgent, ModelOption[]> = {
 	// Order is by provider, then that provider's own ladder — not a cross-provider ranking.
 	pi: [
 		{ id: 'anthropic/claude-fable-5', label: 'Anthropic · Fable 5' },
+		{ id: 'anthropic/claude-opus-5-6', label: 'Anthropic · Opus 5.6' },
 		{ id: 'anthropic/claude-opus-5-5', label: 'Anthropic · Opus 5.5' },
 		{ id: 'anthropic/claude-opus-5', label: 'Anthropic · Opus 5' },
 		{ id: 'anthropic/claude-opus-4-8', label: 'Anthropic · Opus 4.8' },
@@ -127,6 +129,10 @@ export const DEFAULT_MODEL_GUIDANCE: Record<string, string> = {
 		'- Keep your own context for architecture, tricky diagnosis, and reviewing what subagents return.',
 		'- Prefer one decisive, correct pass over cheap trial-and-error; verify with tools instead of re-deriving from memory.',
 	].join('\n'),
+	'claude-opus-5-6': [
+		'You are running as Opus 5.6 — a premium tier for complex work. Plan briefly, keep architectural decisions in the main thread, and verify the result with relevant checks.',
+		'Delegate only independent, substantial tracks when the available tooling supports it; do not add a review pipeline for routine changes.',
+	].join('\n'),
 	'claude-opus-5-5': [
 		'You are running as Opus 5.5 — a premium tier for complex work. Plan briefly, keep architectural decisions in the main thread, and verify the result with relevant checks.',
 		'Delegate only independent, substantial tracks when the available tooling supports it; do not add a review pipeline for routine changes.',
@@ -174,6 +180,8 @@ export const DEFAULT_MODEL_GUIDANCE: Record<string, string> = {
 const PI_MODEL_GUIDANCE: Record<string, string> = {
 	'anthropic/claude-fable-5':
 		'Pi is running Fable 5 — use this expensive tier for architecture and judgment, delegate only through extensions or tools that are actually available, and verify decisively.',
+	'anthropic/claude-opus-5-6':
+		'Pi is running Opus 5.6 — keep architecture and integration in the main context, delegate only through available tools when independent tracks warrant it, and verify decisively.',
 	'anthropic/claude-opus-5-5':
 		'Pi is running Opus 5.5 — keep architecture and integration in the main context, delegate only through available tools when independent tracks warrant it, and verify decisively.',
 	'anthropic/claude-opus-5':
